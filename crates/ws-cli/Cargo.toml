@@ -1,0 +1,22 @@
+[package]
+name = "ws-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "ws"
+path = "src/main.rs"
+
+[dependencies]
+ws-core = { workspace = true }
+ws-traffic = { workspace = true }
+ws-plugin = { workspace = true }
+ws-storage = { workspace = true }
+ws-server = { path = "../ws-server" }
+ws-mcp = { path = "../ws-mcp" }
+ws-generator = { workspace = true }
+clap = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+hex = { workspace = true }

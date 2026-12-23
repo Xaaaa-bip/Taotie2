@@ -1,0 +1,39 @@
+# 前后端分离控制台的审计日志上报（JSON body，JSON 响应）
+# 把 Origin/Referer/uris 改为目标控制台真实地址
+name: biz_json_log_report
+supportPayload:
+  - java
+requestEncryptionChain: "xor->gzip->base64->json"
+responseDecryptionChain: "xor->gzip->base64->json"
+staticVars:
+  xorKey: "a7c3e9f1b5d20468"
+  bindKey: "data"
+basicConfig:
+  mergeBasicHeader: true
+  mergeResponseCookie: true
+  enabledBalanceUris: true
+  uris:
+    - /api/v1/audit/log/report
+    - /api/v1/telemetry/events
+    - /gateway/collect/v1/trace
+request:
+  requestMethod: POST
+  requestBodyEnum: RAW
+  requestBody: "@@@CHANNEL"
+  requestHeaders:
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Accept: "application/json, text/plain, */*"
+    Accept-Language: "zh-CN,zh;q=0.9"
+    Content-Type: "application/json;charset=UTF-8"
+    Origin: "https://console.example-cloud.cn"
+    Referer: "https://console.example-cloud.cn/dashboard/overview"
+    X-Requested-With: "XMLHttpRequest"
+    X-Client-Version: "2.14.3"
+response:
+  responseBody: "@@@CHANNEL"
+  responseHeaders:
+    Content-Type: "application/json;charset=UTF-8"
+  responseCode: 200
+coreConfig:
+  enabledErrRetry: true
+  errRetryNum: 5

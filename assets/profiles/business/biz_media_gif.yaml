@@ -1,0 +1,37 @@
+# 媒体图片处理服务（POST 原始二进制请求，响应是真正的 GIF89a 图片）
+# 把 Origin/Referer/uris 改为目标媒体服务真实地址
+name: biz_media_gif
+supportPayload:
+  - java
+requestEncryptionChain: "xor->base64"
+responseDecryptionChain: "base64->gifdata"
+staticVars:
+  xorKey: "5e9a1c3f7b2d4086"
+basicConfig:
+  mergeBasicHeader: true
+  mergeResponseCookie: true
+  enabledBalanceUris: true
+  uris:
+    - /api/media/watermark/apply
+    - /api/image/thumbnail/generate
+    - /media-studio/preview/render
+request:
+  requestMethod: POST
+  requestBodyEnum: RAW
+  requestBody: "@@@CHANNEL"
+  requestHeaders:
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+    Accept-Language: "zh-CN,zh;q=0.9"
+    Content-Type: "application/octet-stream"
+    Origin: "https://media.example-corp.cn"
+    Referer: "https://media.example-corp.cn/media-studio/index.html"
+response:
+  responseBody: "@@@CHANNEL"
+  responseHeaders:
+    Content-Type: "image/gif"
+    Cache-Control: "no-cache"
+  responseCode: 200
+coreConfig:
+  enabledErrRetry: true
+  errRetryNum: 5

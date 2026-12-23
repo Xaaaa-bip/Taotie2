@@ -1,0 +1,38 @@
+# 开放平台订单同步接口（签名头 X-Signature 承载，固定 JSON body）
+# 把 X-App-Id、固定 body、uris 改为目标开放平台真实值
+name: biz_openapi_header
+supportPayload:
+  - java
+requestEncryptionChain: "aes128->hex"
+responseDecryptionChain: "gzip->base64->json"
+staticVars:
+  aes128Key: "8f2e6a9c4b1d7035"
+  bindKey: "data"
+basicConfig:
+  mergeBasicHeader: true
+  mergeResponseCookie: true
+  enabledBalanceUris: true
+  uris:
+    - /openapi/v1/sync/order
+    - /openapi/v2/order/push
+    - /gateway/open/order/sync
+request:
+  requestMethod: POST
+  requestBodyEnum: RAW
+  requestBody: "{\"method\":\"order.sync\",\"version\":\"1.0\",\"appId\":\"app_7f3c92d1\"}"
+  requestHeaders:
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Accept: "application/json, text/plain, */*"
+    Accept-Language: "zh-CN,zh;q=0.9"
+    Content-Type: "application/json;charset=UTF-8"
+    X-App-Id: "app_7f3c92d1"
+    X-Request-Id: "req-20261223-0001"
+    X-Signature: "@@@CHANNEL"
+response:
+  responseBody: "@@@CHANNEL"
+  responseHeaders:
+    Content-Type: "application/json;charset=UTF-8"
+  responseCode: 200
+coreConfig:
+  enabledErrRetry: true
+  errRetryNum: 5

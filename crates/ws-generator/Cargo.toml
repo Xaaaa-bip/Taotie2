@@ -1,0 +1,15 @@
+[package]
+name = "ws-generator"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-core = { workspace = true }
+ws-traffic = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+rand = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+flate2 = { workspace = true }

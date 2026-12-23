@@ -1,0 +1,39 @@
+# BI 报表导出（JSON 请求，响应为真正 PDF-1.4 文件）
+# 把 Origin/Referer/uris 改为目标 BI 系统真实地址
+name: biz_report_pdf
+supportPayload:
+  - java
+requestEncryptionChain: "xor->gzip->base64->json"
+responseDecryptionChain: "base64->pdfstream"
+staticVars:
+  xorKey: "d2f6a8b4c0e91537"
+  bindKey: "param"
+basicConfig:
+  mergeBasicHeader: true
+  mergeResponseCookie: true
+  enabledBalanceUris: true
+  uris:
+    - /api/report/export/pdf
+    - /bi/reports/download
+    - /api/v1/statement/export
+request:
+  requestMethod: POST
+  requestBodyEnum: RAW
+  requestBody: "@@@CHANNEL"
+  requestHeaders:
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Accept: "application/pdf,application/json;q=0.9,*/*;q=0.8"
+    Accept-Language: "zh-CN,zh;q=0.9"
+    Content-Type: "application/json;charset=UTF-8"
+    Origin: "https://bi.example-corp.cn"
+    Referer: "https://bi.example-corp.cn/report-center/list"
+    X-Requested-With: "XMLHttpRequest"
+response:
+  responseBody: "@@@CHANNEL"
+  responseHeaders:
+    Content-Type: "application/pdf"
+    Content-Disposition: "attachment; filename=\"report-20261223.pdf\""
+  responseCode: 200
+coreConfig:
+  enabledErrRetry: true
+  errRetryNum: 5

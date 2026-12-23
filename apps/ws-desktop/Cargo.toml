@@ -1,0 +1,56 @@
+[workspace]
+
+[package]
+name = "ws-next-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "ws-next pure Rust desktop console"
+default-run = "ws-next-desktop"
+
+[lib]
+name = "ws_next_desktop_lib"
+# Desktop-only build: rlib avoids mingw ld 16-bit export table overflow from cdylib.
+crate-type = ["rlib"]
+
+[[bin]]
+name = "ws-next-desktop"
+path = "src/main.rs"
+
+[dependencies]
+ws-core = { path = "../../crates/ws-core" }
+ws-protocol = { path = "../../crates/ws-protocol" }
+ws-traffic = { path = "../../crates/ws-traffic" }
+ws-transport = { path = "../../crates/ws-transport" }
+ws-runtime = { path = "../../crates/ws-runtime" }
+ws-shell = { path = "../../crates/ws-shell" }
+ws-plugin = { path = "../../crates/ws-plugin" }
+ws-storage = { path = "../../crates/ws-storage" }
+ws-generator = { path = "../../crates/ws-generator" }
+
+# Pure Rust GUI (eframe default glow backend; do NOT enable wgpu)
+eframe = "0.31"
+egui = "0.31"
+egui_extras = "0.31"
+rfd = "0.15"
+
+# Shared workspace dependencies
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+dashmap = "6"
+thiserror = "2"
+argon2 = "0.5"
+hmac = "0.12"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "http2", "json", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+async-trait = "0.1"
+flate2 = "1"
+
+[profile.dev]
+debug = 0

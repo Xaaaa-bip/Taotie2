@@ -1,0 +1,9 @@
+/target
+/apps/ws-desktop/target
+/ui_bad_20261223_backup
+/target_e2e
+**/*.rs.bk
+*.pdb
+*.i64
+*.idb
+.DS_Store

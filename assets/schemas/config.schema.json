@@ -1,0 +1,187 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ws-next.local/schemas/config.schema.json",
+  "title": "ws-next Configuration",
+  "description": "Unified configuration schema aligned with ws-server::ServerConfig and ws-mcp::McpConfig.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "db": {
+          "type": "string",
+          "minLength": 1,
+          "default": "ws-next.db"
+        }
+      }
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bind": {
+          "type": "string",
+          "minLength": 1,
+          "default": "127.0.0.1"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 8088
+        },
+        "require_auth": {
+          "type": "boolean",
+          "default": false
+        },
+        "api_token": {
+          "type": ["string", "null"],
+          "default": null
+        },
+        "session_ttl_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800
+        },
+        "task_ttl_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 600
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 12000
+        }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "require_auth": {
+          "type": "boolean",
+          "default": false
+        },
+        "api_token": {
+          "type": ["string", "null"],
+          "default": null
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "bind": {
+          "type": "string",
+          "minLength": 1,
+          "default": "127.0.0.1"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 9123
+        },
+        "token": {
+          "type": ["string", "null"],
+          "default": null
+        },
+        "read_only": {
+          "type": "boolean",
+          "default": false
+        },
+        "allowed_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "allowed_origins": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
+        "max_body_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1048576
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 12000
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_body_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1048576
+        },
+        "page_size": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 12000
+        },
+        "session_ttl_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800
+        },
+        "task_ttl_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 600
+        }
+      }
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1,
+          "default": "assets"
+        },
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "default": "assets/manifest.json"
+        },
+        "pack_file": {
+          "type": ["string", "null"],
+          "default": null
+        }
+      }
+    },
+    "logging": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": ["trace", "debug", "info", "warn", "error"],
+          "default": "info"
+        }
+      }
+    }
+  }
+}

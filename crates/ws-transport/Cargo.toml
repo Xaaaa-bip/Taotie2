@@ -1,0 +1,15 @@
+[package]
+name = "ws-transport"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-core = { workspace = true }
+ws-traffic = { workspace = true }
+async-trait = { workspace = true }
+reqwest = { workspace = true }
+rand = { workspace = true }
+flate2 = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

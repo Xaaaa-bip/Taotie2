@@ -1,0 +1,68 @@
+# ws-next Unified Configuration Example
+# Schema: assets/schemas/config.schema.json
+# Field names and defaults align with crates/ws-server (ServerConfig)
+# and crates/ws-mcp (McpConfig).
+
+storage:
+  # SQLite database file path (CLI: --db)
+  db: "ws-next.db"
+
+server:
+  # HTTP/WebSocket listen address and port (ServerConfig::bind / port)
+  bind: "127.0.0.1"
+  port: 8088
+  # Idle shell session cache TTL in seconds (ServerConfig::session_ttl_secs)
+  session_ttl_secs: 1800
+  # Background plugin task retention TTL in seconds (ServerConfig::task_ttl_secs)
+  task_ttl_secs: 600
+  # Default text output pagination window in bytes/chars (ServerConfig::page_size)
+  page_size: 12000
+
+auth:
+  # Require web user login with RBAC roles (admin/operator/viewer) (ServerConfig::require_auth)
+  require_auth: false
+  # Optional static bearer token; when set, enables bearer auth (ServerConfig::api_token)
+  api_token: null
+
+mcp:
+  # Enable MCP gateway (Streamable HTTP /mcp + legacy SSE /sse & /message)
+  enabled: true
+  # MCP server listen address and port (McpConfig::bind / port)
+  bind: "127.0.0.1"
+  port: 9123
+  # Optional static bearer token required for MCP endpoints (McpConfig::token)
+  token: null
+  # Read-only mode: rejects mutating MCP tools (McpConfig::read_only)
+  read_only: false
+  # Allowed HTTP Host headers; empty array allows any host (McpConfig::allowed_hosts)
+  allowed_hosts: []
+  # Example:
+  #   - "127.0.0.1:9123"
+  #   - "localhost:9123"
+  # Allowed HTTP Origin headers; empty array allows any origin (McpConfig::allowed_origins)
+  allowed_origins: []
+  # Example:
+  #   - "http://127.0.0.1:5173"
+  # Maximum JSON-RPC request body size in bytes (McpConfig::max_body_bytes)
+  max_body_bytes: 1048576
+  # Default text pagination size for MCP tool outputs (McpConfig::page_size)
+  page_size: 12000
+
+limits:
+  # Shared safety/pagination defaults mirroring server & mcp limits
+  max_body_bytes: 1048576
+  page_size: 12000
+  session_ttl_secs: 1800
+  task_ttl_secs: 600
+
+assets:
+  # Root directory for unpacked development assets
+  dir: "assets"
+  # Asset inventory manifest validated against assets/schemas/assetpack-manifest.schema.json
+  manifest: "assets/manifest.json"
+  # Optional compiled GOFF/GPAK asset pack (produced by scripts/build-assets.ps1)
+  pack_file: null
+
+logging:
+  # Filter level: trace | debug | info | warn | error
+  level: "info"

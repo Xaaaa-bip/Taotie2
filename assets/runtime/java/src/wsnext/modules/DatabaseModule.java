@@ -1,0 +1,613 @@
+package wsnext.modules;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.sql.Connection;
+import java.sql.Driver;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+
+/** ws-next runtime module: complete JDBC database helper with driver-jar loading and schema inspection. */
+public class DatabaseModule {
+
+    private static final List<Driver> EXTRA_DRIVERS = new ArrayList<Driver>();
+    private static final Map<String, ClassLoader> JAR_LOADERS = new LinkedHashMap<String, ClassLoader>();
+
+    public Object drivers(Map args) {
+        return detect_drivers(args);
+    }
+
+    public Object detect_drivers() {
+        return detect_drivers(new LinkedHashMap());
+    }
+
+    public Object detect_drivers(Map args) {
+        List<Object> list = new ArrayList<Object>();
+        try {
+            ensureJar(args);
+        } catch (Throwable ignore) {
+        }
+        try {
+            Enumeration<Driver> en = DriverManager.getDrivers();
+            while (en.hasMoreElements()) {
+                addDriverInfo(list, en.nextElement());
+            }
+        } catch (Throwable ignore) {
+        }
+        synchronized (EXTRA_DRIVERS) {
+            for (int i = 0; i < EXTRA_DRIVERS.size(); i++) {
+                addDriverInfo(list, EXTRA_DRIVERS.get(i));
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("success", Boolean.TRUE);
+        out.put("drivers", list);
+        out.put("count", Integer.valueOf(list.size()));
+        out.put("errorCode", "");
+        out.put("errorMessage", "");
+        return out;
+    }
+
+    private static void addDriverInfo(List<Object> list, Driver d) {
+        if (d == null) {
+            return;
+        }
+        Class<?> c = d.getClass();
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("name", c.getSimpleName());
+        m.put("type", c.getName());
+        Package p = c.getPackage();
+        m.put("source", p == null ? "" : p.getName());
+        m.put("version", d.getMajorVersion() + "." + d.getMinorVersion());
+        list.add(m);
+    }
+
+    public Object test(Map args) {
+        Map map = config(args);
+        String sql = str(pick(map, "sql", "query"));
+        if (sql.length() == 0) {
+            sql = "SELECT 1";
+        }
+        return executeSql(map, sql, false);
+    }
+
+    public Object databases(Map args) {
+        Map map = config(args);
+        String type = resolveDbType(map);
+        String sql;
+        if (type.equals("mysql") || type.equals("mariadb")) {
+            sql = "SHOW DATABASES";
+        } else if (type.equals("postgres") || type.equals("postgresql") || type.equals("pgsql")) {
+            sql = "SELECT datname FROM pg_database WHERE datistemplate = false ORDER BY datname";
+        } else if (type.equals("sqlserver") || type.equals("mssql")) {
+            sql = "SELECT name FROM sys.databases ORDER BY name";
+        } else if (type.equals("oracle")) {
+            sql = "SELECT username FROM all_users ORDER BY username";
+        } else if (type.equals("sqlite")) {
+            List<String> list = new ArrayList<String>();
+            String db = str(pick(map, "database", "dbName", "db"));
+            list.add(db);
+            return listResult("databases", "Database", list);
+        } else if (type.equals("h2")) {
+            sql = "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY SCHEMA_NAME";
+        } else {
+            sql = "SELECT 1";
+        }
+        Map<String, Object> raw = executeSql(map, sql, false);
+        if (Boolean.FALSE.equals(raw.get("success"))) {
+            return raw;
+        }
+        List<String> names = firstColumn(raw);
+        return listResult("databases", "Database", names);
+    }
+
+    public Object tables(Map args) {
+        Map map = config(args);
+        String type = resolveDbType(map);
+        String database = str(pick(map, "database", "dbName", "db"));
+        String sql;
+        if (type.equals("mysql") || type.equals("mariadb")) {
+            if (database.length() > 0) {
+                sql = "SHOW TABLES FROM `" + database.replace("`", "``") + "`";
+            } else {
+                sql = "SHOW TABLES";
+            }
+        } else if (type.equals("postgres") || type.equals("postgresql") || type.equals("pgsql")) {
+            sql = "SELECT table_name FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog','information_schema') ORDER BY table_name";
+        } else if (type.equals("sqlserver") || type.equals("mssql")) {
+            sql = "SELECT name FROM sys.tables ORDER BY name";
+        } else if (type.equals("oracle")) {
+            sql = "SELECT table_name FROM user_tables ORDER BY table_name";
+        } else if (type.equals("sqlite")) {
+            sql = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+        } else if (type.equals("h2")) {
+            String schema = str(pick(map, "schema"));
+            if (schema.length() == 0) {
+                schema = "PUBLIC";
+            }
+            sql = "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = '" + schema.replace("'", "''") + "' ORDER BY TABLE_NAME";
+        } else {
+            sql = "SELECT 1";
+        }
+        Map<String, Object> raw = executeSql(map, sql, false);
+        if (Boolean.FALSE.equals(raw.get("success"))) {
+            return raw;
+        }
+        List<String> names = firstColumn(raw);
+        return listResult("tables", "Table", names);
+    }
+
+    private static Map<String, Object> listResult(String key, String colName, List<String> names) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("success", Boolean.TRUE);
+        out.put(key, new ArrayList<Object>(names));
+        List<Object> rows = new ArrayList<Object>();
+        for (int i = 0; i < names.size(); i++) {
+            List<Object> row = new ArrayList<Object>();
+            row.add(names.get(i));
+            rows.add(row);
+        }
+        out.put("rows", rows);
+        List<Object> cols = new ArrayList<Object>();
+        cols.add(colName);
+        out.put("columns", cols);
+        out.put("count", Integer.valueOf(names.size()));
+        return out;
+    }
+
+    public Object query(Map args) {
+        return executeSQLQuery(args);
+    }
+
+    public Object select(Map args) {
+        return executeSQLQuery(args);
+    }
+
+    public Object executeSQLQuery(Map args) {
+        Map map = config(args);
+        String sql = str(pick(map, "sql", "query"));
+        if (sql.length() == 0) {
+            return error("invalid_args", "sql is required");
+        }
+        String action = str(pick(map, "action", "execMode", "mode")).toLowerCase();
+        boolean update = action.equals("execute") || action.equals("update") || action.equals("exec") || action.equals("nonquery");
+        return executeSql(map, sql, update && !startsQuery(sql));
+    }
+
+    public Object update(Map args) {
+        return executeSQLUpdate(args);
+    }
+
+    public Object executeSQLUpdate(Map args) {
+        Map map = config(args);
+        String sql = str(pick(map, "sql", "query"));
+        if (sql.length() == 0) {
+            return error("invalid_args", "sql is required");
+        }
+        return executeSql(map, sql, true);
+    }
+
+    public Object execute(Map args) {
+        Map map = config(args);
+        String sql = str(pick(map, "sql", "query"));
+        if (sql.length() == 0) {
+            return error("invalid_args", "sql is required");
+        }
+        String action = str(pick(map, "action", "execMode", "mode")).toLowerCase();
+        boolean update = action.equals("execute") || action.equals("update") || action.equals("exec") || action.equals("nonquery")
+                || (!action.equals("select") && !startsQuery(sql));
+        return executeSql(map, sql, update);
+    }
+
+    private static boolean startsQuery(String sql) {
+        String s = sql.trim().toLowerCase();
+        return s.startsWith("select") || s.startsWith("show") || s.startsWith("pragma") || s.startsWith("describe") || s.startsWith("explain") || s.startsWith("with");
+    }
+
+    private Map<String, Object> executeSql(Map map, String sql, boolean update) {
+        String url = buildJdbcUrl(map);
+        String user = str(pick(map, "user", "username"));
+        String pass = str(pick(map, "password", "pass"));
+        Connection conn = null;
+        try {
+            ensureJar(map);
+            Properties props = new Properties();
+            if (user.length() > 0) {
+                props.setProperty("user", user);
+            }
+            if (pass.length() > 0) {
+                props.setProperty("password", pass);
+            }
+            String explicitDriver = str(pick(map, "driverClassName", "driverClass"));
+            if (explicitDriver.length() == 0) {
+                String d = str(pick(map, "driver"));
+                if (d.indexOf('.') > 0 && !d.toLowerCase().startsWith("jdbc:")) {
+                    explicitDriver = d;
+                }
+            }
+            if (explicitDriver.length() > 0) {
+                try {
+                    Class.forName(explicitDriver.trim(), true, classLoader());
+                } catch (Throwable ignore) {
+                }
+            }
+            conn = openConnection(url, props, explicitDriver);
+            Statement st = conn.createStatement();
+            try {
+                if (update) {
+                    int count = st.executeUpdate(sql);
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("success", Boolean.TRUE);
+                    out.put("affectedRows", Integer.valueOf(count));
+                    out.put("updateCount", Integer.valueOf(count));
+                    out.put("errorCode", "");
+                    out.put("errorMessage", "");
+                    return out;
+                }
+                boolean has = st.execute(sql);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("success", Boolean.TRUE);
+                if (has) {
+                    ResultSet rs = st.getResultSet();
+                    try {
+                        ResultSetMetaData md = rs.getMetaData();
+                        int cols = md.getColumnCount();
+                        List<Object> headers = new ArrayList<Object>();
+                        List<Object> columns = new ArrayList<Object>();
+                        List<Object> table = new ArrayList<Object>();
+                        for (int i = 1; i <= cols; i++) {
+                            String label = md.getColumnLabel(i);
+                            if (label == null || label.length() == 0) {
+                                label = md.getColumnName(i);
+                            }
+                            headers.add(label);
+                            columns.add(label);
+                            Map<String, Object> col = new LinkedHashMap<String, Object>();
+                            col.put("name", label);
+                            col.put("type", Integer.valueOf(md.getColumnType(i)));
+                            col.put("typeName", md.getColumnTypeName(i));
+                            table.add(col);
+                        }
+                        List<Object> rows = new ArrayList<Object>();
+                        while (rs.next()) {
+                            List<Object> row = new ArrayList<Object>();
+                            for (int i = 1; i <= cols; i++) {
+                                Object v = rs.getObject(i);
+                                if (v == null) {
+                                    row.add(null);
+                                } else if (v instanceof byte[]) {
+                                    row.add(new String((byte[]) v, "UTF-8"));
+                                } else if (v instanceof java.sql.Clob) {
+                                    row.add(clobToString((java.sql.Clob) v));
+                                } else {
+                                    row.add(String.valueOf(v));
+                                }
+                            }
+                            rows.add(row);
+                        }
+                        out.put("headers", headers);
+                        out.put("columns", columns);
+                        out.put("table", table);
+                        out.put("rows", rows);
+                        out.put("rowCount", Integer.valueOf(rows.size()));
+                    } finally {
+                        rs.close();
+                    }
+                } else {
+                    int count = st.getUpdateCount();
+                    out.put("headers", new ArrayList<Object>());
+                    out.put("columns", new ArrayList<Object>());
+                    out.put("rows", new ArrayList<Object>());
+                    out.put("rowCount", Integer.valueOf(0));
+                    out.put("affectedRows", Integer.valueOf(count));
+                }
+                out.put("errorCode", "");
+                out.put("errorMessage", "");
+                return out;
+            } finally {
+                st.close();
+            }
+        } catch (Throwable t) {
+            Map<String, Object> out = error("error", String.valueOf(t));
+            out.put("errorCode", t.getClass().getName());
+            out.put("errorMessage", t.getMessage() == null ? String.valueOf(t) : t.getMessage());
+            return out;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.close();
+                } catch (Throwable ignore) {
+                }
+            }
+        }
+    }
+
+    private static String clobToString(java.sql.Clob clob) throws Exception {
+        java.io.Reader r = clob.getCharacterStream();
+        StringBuilder sb = new StringBuilder();
+        char[] buf = new char[1024];
+        int n;
+        while ((n = r.read(buf)) != -1) {
+            sb.append(buf, 0, n);
+        }
+        r.close();
+        return sb.toString();
+    }
+
+    private Connection openConnection(String url, Properties props, String explicitDriver) throws Exception {
+        Throwable last = null;
+        try {
+            if (explicitDriver.length() > 0) {
+                Class<?> c = Class.forName(explicitDriver.trim(), true, classLoader());
+                Driver d = (Driver) c.newInstance();
+                if (d.acceptsURL(url)) {
+                    return d.connect(url, props);
+                }
+            }
+        } catch (Throwable t) {
+            last = t;
+        }
+        List<Driver> candidates = new ArrayList<Driver>();
+        synchronized (EXTRA_DRIVERS) {
+            candidates.addAll(EXTRA_DRIVERS);
+        }
+        try {
+            Enumeration<Driver> en = DriverManager.getDrivers();
+            while (en.hasMoreElements()) {
+                candidates.add(en.nextElement());
+            }
+        } catch (Throwable ignore) {
+        }
+        for (int i = 0; i < candidates.size(); i++) {
+            try {
+                Driver d = candidates.get(i);
+                if (d.acceptsURL(url)) {
+                    Connection c = d.connect(url, props);
+                    if (c != null) {
+                        return c;
+                    }
+                }
+            } catch (Throwable t) {
+                last = t;
+            }
+        }
+        try {
+            return DriverManager.getConnection(url, props);
+        } catch (Throwable t) {
+            last = t;
+        }
+        throw new java.sql.SQLException("no suitable driver for " + url + (last == null ? "" : " (" + last + ")"));
+    }
+
+    private static void ensureJar(Map map) throws Exception {
+        String b64 = str(pick(map, "driverJarBase64", "driverJar", "jarBase64"));
+        if (b64.length() == 0) {
+            return;
+        }
+        String name = str(pick(map, "driverJarName", "jarName"));
+        if (name.length() == 0) {
+            name = "driver_" + Integer.toHexString(b64.hashCode()) + ".jar";
+        }
+        if (JAR_LOADERS.containsKey(name)) {
+            return;
+        }
+        byte[] bytes = wsnext.Wb64.decode(b64.replaceAll("\\s+", ""));
+        File f = File.createTempFile("wsnext_driver_", ".jar");
+        FileOutputStream fos = new FileOutputStream(f);
+        try {
+            fos.write(bytes);
+        } finally {
+            fos.close();
+        }
+        f.deleteOnExit();
+        URLClassLoader cl = new URLClassLoader(new URL[] {f.toURI().toURL()}, DatabaseModule.class.getClassLoader());
+        JAR_LOADERS.put(name, cl);
+        String hint = str(pick(map, "driver", "type", "dbType", "driverClassName"));
+        if (hint.length() == 0) {
+            hint = name;
+        }
+        String[] candidates = driverClassCandidates(hint);
+        for (int i = 0; i < candidates.length; i++) {
+            try {
+                Class<?> dc = Class.forName(candidates[i], true, cl);
+                Driver d = (Driver) dc.newInstance();
+                synchronized (EXTRA_DRIVERS) {
+                    EXTRA_DRIVERS.add(d);
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
+    private static ClassLoader classLoader() {
+        ClassLoader cl = Thread.currentThread().getContextClassLoader();
+        if (cl == null) {
+            cl = DatabaseModule.class.getClassLoader();
+        }
+        return cl;
+    }
+
+    private static String[] driverClassCandidates(String hint) {
+        String h = hint.toLowerCase();
+        if (h.indexOf("mysql") >= 0 || h.indexOf("mariadb") >= 0) {
+            return new String[] {"com.mysql.jdbc.Driver", "com.mysql.cj.jdbc.Driver", "com.mysql.fabric.jdbc.FabricMySQLDriver"};
+        }
+        if (h.indexOf("postgres") >= 0 || h.indexOf("pgsql") >= 0) {
+            return new String[] {"org.postgresql.Driver"};
+        }
+        if (h.indexOf("h2") >= 0) {
+            return new String[] {"org.h2.Driver"};
+        }
+        if (h.indexOf("sqlite") >= 0) {
+            return new String[] {"org.sqlite.JDBC"};
+        }
+        if (h.indexOf("sqlserver") >= 0 || h.indexOf("mssql") >= 0) {
+            return new String[] {"com.microsoft.sqlserver.jdbc.SQLServerDriver"};
+        }
+        if (h.indexOf("oracle") >= 0) {
+            return new String[] {"oracle.jdbc.OracleDriver", "oracle.jdbc.driver.OracleDriver"};
+        }
+        if (h.equals("dm") || h.indexOf("dameng") >= 0 || h.indexOf("dm dbms") >= 0) {
+            return new String[] {"dm.jdbc.driver.DmDriver"};
+        }
+        if (h.indexOf("kingbase") >= 0) {
+            return new String[] {"com.kingbase8.Driver", "com.kingbase.Driver"};
+        }
+        return new String[0];
+    }
+
+    private static Map config(Map args) {
+        if (args == null) {
+            return new LinkedHashMap();
+        }
+        Map merged = new LinkedHashMap();
+        Object cobj = args.get("connection");
+        if (cobj instanceof Map) {
+            merged.putAll((Map) cobj);
+        }
+        merged.putAll(args);
+        return merged;
+    }
+
+    private static String resolveDbType(Map map) {
+        String hint = str(pick(map, "driver", "type", "dbType", "driverClassName")).toLowerCase();
+        String url = str(pick(map, "jdbcUrl", "url", "connectionString")).toLowerCase();
+        String s = hint + " " + url;
+        if (s.indexOf("mysql") >= 0 || s.indexOf("mariadb") >= 0) return "mysql";
+        if (s.indexOf("postgres") >= 0 || s.indexOf("pgsql") >= 0) return "postgres";
+        if (s.indexOf("sqlserver") >= 0 || s.indexOf("mssql") >= 0 || s.indexOf("jtds") >= 0) return "sqlserver";
+        if (s.indexOf("oracle") >= 0) return "oracle";
+        if (s.indexOf("sqlite") >= 0) return "sqlite";
+        if (s.indexOf("h2") >= 0) return "h2";
+        if (s.indexOf("dameng") >= 0 || hint.equals("dm")) return "dm";
+        if (s.indexOf("kingbase") >= 0) return "kingbase";
+        return hint;
+    }
+
+    private static String buildJdbcUrl(Map map) {
+        String url = str(pick(map, "jdbcUrl", "url", "connectionString"));
+        if (url.startsWith("jdbc:")) {
+            return url;
+        }
+        String driver = str(pick(map, "driver", "type", "dbType", "driverClassName"));
+        if (driver.startsWith("jdbc:")) {
+            return driver;
+        }
+        String type = resolveDbType(map);
+        String host = str(pick(map, "host", "hostname"));
+        if (host.length() == 0) {
+            host = "127.0.0.1";
+        }
+        int port = 0;
+        Object portObj = pick(map, "port");
+        if (portObj != null) {
+            try {
+                port = Integer.parseInt(String.valueOf(portObj).trim());
+            } catch (Throwable ignore) {
+            }
+        }
+        String db = str(pick(map, "database", "dbName", "db", "schema"));
+        String charset = str(pick(map, "charset", "encoding"));
+        if (charset.length() == 0) {
+            charset = "utf8";
+        }
+        if (type.equals("mysql") || type.equals("mariadb")) {
+            if (port <= 0) port = 3306;
+            return "jdbc:mysql://" + host + ":" + port + "/" + db + "?useUnicode=true&characterEncoding=" + charset + "&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC";
+        }
+        if (type.equals("postgres") || type.equals("postgresql") || type.equals("pgsql")) {
+            if (port <= 0) port = 5432;
+            return "jdbc:postgresql://" + host + ":" + port + "/" + db;
+        }
+        if (type.equals("sqlserver") || type.equals("mssql")) {
+            if (port <= 0) port = 1433;
+            return "jdbc:sqlserver://" + host + ":" + port + ";databaseName=" + db;
+        }
+        if (type.equals("oracle")) {
+            if (port <= 0) port = 1521;
+            return "jdbc:oracle:thin:@" + host + ":" + port + ":" + db;
+        }
+        if (type.equals("sqlite")) {
+            return "jdbc:sqlite:" + db;
+        }
+        if (type.equals("h2")) {
+            if (db.length() == 0) {
+                db = "mem:wsnext";
+            }
+            if (db.startsWith("jdbc:h2:")) {
+                return db;
+            }
+            if (db.startsWith("mem:") && db.indexOf(';') < 0) {
+                return "jdbc:h2:" + db + ";DB_CLOSE_DELAY=-1";
+            }
+            return "jdbc:h2:" + db;
+        }
+        if (type.equals("dm")) {
+            if (port <= 0) port = 5236;
+            return "jdbc:dm://" + host + ":" + port + "/" + db;
+        }
+        if (type.equals("kingbase")) {
+            if (port <= 0) port = 54321;
+            return "jdbc:kingbase8://" + host + ":" + port + "/" + db;
+        }
+        return "jdbc:" + type + "://" + host + ":" + port + "/" + db;
+    }
+
+    private static Object pick(Map map, String... keys) {
+        if (map == null) {
+            return null;
+        }
+        for (int i = 0; i < keys.length; i++) {
+            Object v = map.get(keys[i]);
+            if (v != null && String.valueOf(v).length() > 0) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    private static List<String> firstColumn(Map<String, Object> raw) {
+        List<String> names = new ArrayList<String>();
+        Object rowsObj = raw.get("rows");
+        if (rowsObj instanceof List) {
+            List rows = (List) rowsObj;
+            for (int i = 0; i < rows.size(); i++) {
+                Object r = rows.get(i);
+                if (r instanceof List && !((List) r).isEmpty()) {
+                    Object v = ((List) r).get(0);
+                    if (v != null) {
+                        names.add(String.valueOf(v));
+                    }
+                }
+            }
+        }
+        return names;
+    }
+
+    private static String str(Object o) {
+        return o == null ? "" : String.valueOf(o);
+    }
+
+    private static Map<String, Object> error(String code, String message) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("success", Boolean.FALSE);
+        Map<String, Object> err = new LinkedHashMap<String, Object>();
+        err.put("code", code);
+        err.put("message", message);
+        out.put("error", err);
+        out.put("message", message);
+        out.put("errorCode", code);
+        out.put("errorMessage", message);
+        return out;
+    }
+}
