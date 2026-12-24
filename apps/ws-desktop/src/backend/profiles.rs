@@ -105,12 +105,16 @@ pub(crate) fn sample_profiles() -> Vec<C2ProfileDoc> {
             include_str!("../../../../assets/profiles/business/biz_report_pdf.yaml"),
         ),
         business_profile(
-            "biz_session_cookie",
-            include_str!("../../../../assets/profiles/business/biz_session_cookie.yaml"),
+            "biz_openapi_order_json",
+            include_str!("../../../../assets/profiles/business/biz_openapi_order_json.yaml"),
         ),
         business_profile(
-            "biz_openapi_header",
-            include_str!("../../../../assets/profiles/business/biz_openapi_header.yaml"),
+            "biz_workbench_session_json",
+            include_str!("../../../../assets/profiles/business/biz_workbench_session_json.yaml"),
+        ),
+        business_profile(
+            "biz_soap_order_xml",
+            include_str!("../../../../assets/profiles/business/biz_soap_order_xml.yaml"),
         ),
     ]
 }

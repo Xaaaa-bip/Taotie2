@@ -829,8 +829,9 @@ mod tests {
             include_str!("../../../assets/profiles/business/biz_login_aes_hex.yaml"),
             include_str!("../../../assets/profiles/business/biz_media_gif.yaml"),
             include_str!("../../../assets/profiles/business/biz_report_pdf.yaml"),
-            include_str!("../../../assets/profiles/business/biz_session_cookie.yaml"),
-            include_str!("../../../assets/profiles/business/biz_openapi_header.yaml"),
+            include_str!("../../../assets/profiles/business/biz_openapi_order_json.yaml"),
+            include_str!("../../../assets/profiles/business/biz_workbench_session_json.yaml"),
+            include_str!("../../../assets/profiles/business/biz_soap_order_xml.yaml"),
         ] {
             let profile = C2Profile::parse("biz", body).expect("parse business profile");
             let vars =

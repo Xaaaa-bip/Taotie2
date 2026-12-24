@@ -1,16 +1,16 @@
-# 媒体图片处理服务（POST 原始二进制请求，响应是真正的 GIF89a 图片）
-# 把 Origin/Referer/uris 改为目标媒体服务真实地址
+# 媒体图片处理服务（真实业务形态：POST 二进制图片/流，响应为真正的 GIF89a 图片）
+# 把 Origin/Referer/uris 改为目标媒体服务真实地址。
 name: biz_media_gif
 supportPayload:
   - java
-requestEncryptionChain: "xor->base64"
+requestEncryptionChain: "xor->gzip"
 responseDecryptionChain: "base64->gifdata"
 staticVars:
   xorKey: "5e9a1c3f7b2d4086"
 basicConfig:
   mergeBasicHeader: true
   mergeResponseCookie: true
-  enabledBalanceUris: true
+  enabledBalanceUris: false
   uris:
     - /api/media/watermark/apply
     - /api/image/thumbnail/generate

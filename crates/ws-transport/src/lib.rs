@@ -109,20 +109,11 @@ impl HttpClientConfig {
 }
 
 pub fn proxy_url(proxy: &ProxyConfig) -> Option<String> {
-    if !proxy.is_enabled() {
-        return None;
-    }
-    let scheme = match proxy.kind.trim().to_ascii_lowercase().as_str() {
-        "socks5" | "socks" => "socks5",
-        _ => "http",
-    };
-    if proxy.username.is_empty() {
-        Some(format!("{scheme}://{}:{}", proxy.host, proxy.port))
+    let (scheme, host, port, username, password) = proxy.resolved()?;
+    if username.is_empty() {
+        Some(format!("{scheme}://{host}:{port}"))
     } else {
-        Some(format!(
-            "{scheme}://{}:{}@{}:{}",
-            proxy.username, proxy.password, proxy.host, proxy.port
-        ))
+        Some(format!("{scheme}://{username}:{password}@{host}:{port}"))
     }
 }
 
@@ -671,5 +662,27 @@ mod tests {
         assert_eq!(proxy_url(&p).unwrap(), "http://127.0.0.1:8080");
         let off = ProxyConfig::default();
         assert!(proxy_url(&off).is_none());
+        // A full URL pasted into the host field must still resolve.
+        let pasted = ProxyConfig {
+            kind: "http".into(),
+            host: "http://127.0.0.1".into(),
+            port: 8081,
+            ..Default::default()
+        };
+        assert_eq!(proxy_url(&pasted).unwrap(), "http://127.0.0.1:8081");
+        let with_port = ProxyConfig {
+            kind: "http".into(),
+            host: "http://127.0.0.1:8081".into(),
+            port: 0,
+            ..Default::default()
+        };
+        assert_eq!(proxy_url(&with_port).unwrap(), "http://127.0.0.1:8081");
+        let socks = ProxyConfig {
+            kind: "socks5".into(),
+            host: "socks5://127.0.0.1:1080".into(),
+            port: 0,
+            ..Default::default()
+        };
+        assert_eq!(proxy_url(&socks).unwrap(), "socks5://127.0.0.1:1080");
     }
 }

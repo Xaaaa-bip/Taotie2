@@ -173,9 +173,84 @@ impl Default for ProxyConfig {
 }
 
 impl ProxyConfig {
+    /// Resolve a proxy config into `(scheme, host, port, username, password)`.
+    ///
+    /// Tolerates users pasting a full URL like `http://127.0.0.1:8081` into the
+    /// host field (as well as `host:port` without a separate port value).
+    pub fn resolved(&self) -> Option<(String, String, u16, String, String)> {
+        let mut kind = self.kind.trim().to_ascii_lowercase();
+        if kind.is_empty() || kind == "off" || kind == "none" {
+            return None;
+        }
+        let mut raw = self.host.trim().to_string();
+        if raw.is_empty() {
+            return None;
+        }
+        if let Some((scheme, rest)) = raw.split_once("://") {
+            let s = scheme.trim().to_ascii_lowercase();
+            if s.starts_with("socks") {
+                kind = "socks5".to_string();
+            } else if s == "http" || s == "https" {
+                kind = "http".to_string();
+            }
+            raw = rest.to_string();
+        }
+        // Strip path/query fragments if a full URL was pasted.
+        if let Some(idx) = raw.find(['/', '?', '#']) {
+            raw.truncate(idx);
+        }
+        // Optional userinfo (`user:pass@host:port`).
+        let mut url_user = String::new();
+        let mut url_pass = String::new();
+        if let Some((userinfo, rest)) = raw.rsplit_once('@') {
+            if let Some((u, p)) = userinfo.split_once(':') {
+                url_user = u.to_string();
+                url_pass = p.to_string();
+            } else {
+                url_user = userinfo.to_string();
+            }
+            raw = rest.to_string();
+        }
+        let mut host = raw;
+        let mut parsed_port: Option<u16> = None;
+        if host.starts_with('[') {
+            if let Some(end) = host.find(']') {
+                let rest = &host[end + 1..];
+                if let Some(p) = rest.strip_prefix(':') {
+                    parsed_port = p.parse::<u16>().ok();
+                }
+                host = host[..end + 1].to_string();
+            }
+        } else if let Some((h, p)) = host.rsplit_once(':') {
+            if let Ok(port) = p.parse::<u16>() {
+                host = h.to_string();
+                parsed_port = Some(port);
+            }
+        }
+        let port = parsed_port.or(if self.port > 0 { Some(self.port) } else { None })?;
+        if host.is_empty() || port == 0 {
+            return None;
+        }
+        let scheme = if kind == "socks5" || kind == "socks" {
+            "socks5"
+        } else {
+            "http"
+        };
+        let username = if self.username.is_empty() {
+            url_user
+        } else {
+            self.username.clone()
+        };
+        let password = if self.password.is_empty() && self.username.is_empty() {
+            url_pass
+        } else {
+            self.password.clone()
+        };
+        Some((scheme.to_string(), host, port, username, password))
+    }
+
     pub fn is_enabled(&self) -> bool {
-        let k = self.kind.trim().to_ascii_lowercase();
-        !k.is_empty() && k != "off" && k != "none" && !self.host.is_empty() && self.port > 0
+        self.resolved().is_some()
     }
 }
 

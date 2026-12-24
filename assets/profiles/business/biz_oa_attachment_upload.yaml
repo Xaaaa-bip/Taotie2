@@ -1,5 +1,5 @@
-# 企业 OA 附件上传（表单类型，字段 fileData 承载；响应像 JSON 接口返回）
-# 使用时把 Origin/Referer 与 basicConfig.uris 换成目标系统真实 OA 域名与接口路径
+# 企业 OA 附件上传（真实业务形态：POST urlencoded，fileData 字段承载，响应 JSON 包）
+# 使用时把 Origin/Referer 与 basicConfig.uris 换成目标系统真实 OA 域名与接口路径。
 name: biz_oa_attachment_upload
 supportPayload:
   - java
@@ -7,11 +7,11 @@ requestEncryptionChain: "xor->base64"
 responseDecryptionChain: "xor->base64->json"
 staticVars:
   xorKey: "b9e4c7a2f0158d36"
-  bindKey: "result"
+  bindKey: "data"
 basicConfig:
   mergeBasicHeader: true
   mergeResponseCookie: true
-  enabledBalanceUris: true
+  enabledBalanceUris: false
   uris:
     - /api/oa/attachments/upload
     - /api/portal/files/upload
@@ -23,6 +23,7 @@ request:
   requestFormParameters:
     fileId: "9f2c1a7e4b03"
     fileName: "2026年度预算明细.xlsx"
+    fileSize: "184320"
     fileData: "@@@CHANNEL"
   requestHeaders:
     User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
