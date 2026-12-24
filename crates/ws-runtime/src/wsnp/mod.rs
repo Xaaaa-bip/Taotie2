@@ -200,7 +200,9 @@ pub fn canonical_module_name(name: &str) -> &str {
     match name {
         "filemanager" => "fileman",
         "zip_list" | "zip_compress" | "zip_extract" => "zip",
-        "taskmanager_linux" | "taskmanager_win_x64" | "taskmanager_win_x86" => "taskmanager",
+        "taskmanager_linux" | "taskmanager_win_x64" | "taskmanager_win_x86" | "process_list" => {
+            "taskmanager"
+        }
         "bof_x64" | "bof_x86" => "bof",
         "reflective_dll_x64" | "reflective_dll_x86" => "reflective_dll",
         "peexec" => "reflective_dll",
@@ -220,9 +222,11 @@ pub fn normalize_module_call<'a>(module: &'a str, method: &'a str) -> (&'a str, 
         "zip_compress" => ("zip", Some("compress")),
         "zip_extract" => ("zip", Some("extract")),
         "database" => ("database", Some("query")),
-        "taskmanager" | "taskmanager_linux" | "taskmanager_win_x64" | "taskmanager_win_x86" => {
-            ("taskmanager", Some("list"))
-        }
+        "taskmanager"
+        | "taskmanager_linux"
+        | "taskmanager_win_x64"
+        | "taskmanager_win_x86"
+        | "process_list" => ("taskmanager", Some("list")),
         "bof" | "bof_x64" | "bof_x86" => (
             "bof",
             Some(match method.to_ascii_lowercase().as_str() {
@@ -270,7 +274,12 @@ pub fn normalize_module_call<'a>(module: &'a str, method: &'a str) -> (&'a str, 
     };
     let method_mapped = matches!(
         module,
-        "bof"
+        "process_list"
+            | "taskmanager"
+            | "taskmanager_linux"
+            | "taskmanager_win_x64"
+            | "taskmanager_win_x86"
+            | "bof"
             | "bof_x64"
             | "bof_x86"
             | "reflective_dll"

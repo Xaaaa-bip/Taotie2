@@ -78,7 +78,7 @@ impl Default for TaskManagerState {
         Self {
             initialized: false,
             user_picked_module: false,
-            module_name: "process_list".to_string(),
+            module_name: "taskmanager".to_string(),
             filter_text: String::new(),
             raw_mode: false,
             sort_col: TaskSortCol::Pid,
@@ -686,7 +686,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
             st.module_name = match runtime {
                 Some(RuntimeKind::NetFramework | RuntimeKind::NetCore) => "taskmanager".to_string(),
                 Some(RuntimeKind::Java) => java_default.to_string(),
-                _ => "process_list".to_string(),
+                _ => "taskmanager".to_string(),
             };
             if is_online {
                 do_refresh = true;
@@ -837,11 +837,10 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                 .width(150.0)
                 .show_ui(ui, |ui| {
                     for m in [
-                        "taskmanager_linux",
-                        "taskmanager_win_x64",
-                        "taskmanager_win_x86",
                         "taskmanager",
-                        "process_list",
+                        "taskmanager_win_x64",
+                        "taskmanager_linux",
+                        "taskmanager_win_x86",
                     ] {
                         if ui
                             .selectable_value(
@@ -1583,11 +1582,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
             .workbench_store
             .get_or_default::<TaskManagerState>(shell_id);
         let mod_name = st.module_name.clone();
-        let params = if mod_name == "process_list" {
-            json!({})
-        } else {
-            build_module_params("list", json!({}))
-        };
+        let params = build_module_params("list", json!({}));
         st.list_started_at = Some(Instant::now());
         st.pending_list = Some(backend.invoke_module(shell_id, mod_name, params));
     }
