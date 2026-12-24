@@ -5,15 +5,15 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, 
 
 use crate::backend::{C2ProfileDoc, C2ProfileSummary, PendingResult};
 use crate::ui::components::{
-    danger_button, error_banner, primary_button, secondary_button, status_badge, underline_tab,
-    BadgeTone,
+    danger_button, error_banner, flat_section_header, ghost_button, primary_button,
+    secondary_button, underline_tab,
 };
 use crate::ui::pages::{
-    compact_toolbar, copy_with_toast, ctrl_f_pressed, hline, numbered_code_area, save_page_state,
-    search_input_focusable, take_page_state, vline, CodeAreaSpec, CodeLang,
+    compact_toolbar, copy_with_toast, ctrl_f_pressed, hline, numbered_code_area, responsive_bar,
+    save_page_state, search_input_focusable, take_page_state, vline, CodeAreaSpec, CodeLang,
 };
 use crate::ui::state::{DesktopAppState, UiEvent};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, metrics, Palette};
 
 const STATE_KEY: &str = "page:profiles";
 const CHANNEL_TOKEN: &str = "@@@CHANNEL";
@@ -971,6 +971,270 @@ fn root_lines(v: Option<&serde_yaml::Value>) -> String {
         .join("\n")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StaticVarKey {
+    XorKey,
+    Rc4Key,
+    Aes128Key,
+    Aes256Key,
+    Aes256Iv,
+    BindKey,
+}
+
+impl StaticVarKey {
+    const ALL: [StaticVarKey; 6] = [
+        StaticVarKey::XorKey,
+        StaticVarKey::Rc4Key,
+        StaticVarKey::Aes128Key,
+        StaticVarKey::Aes256Key,
+        StaticVarKey::Aes256Iv,
+        StaticVarKey::BindKey,
+    ];
+
+    fn yaml_name(self) -> &'static str {
+        match self {
+            StaticVarKey::XorKey => "xorKey",
+            StaticVarKey::Rc4Key => "rc4Key",
+            StaticVarKey::Aes128Key => "aes128Key",
+            StaticVarKey::Aes256Key => "aes256Key",
+            StaticVarKey::Aes256Iv => "aes256IV",
+            StaticVarKey::BindKey => "bindKey",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            StaticVarKey::XorKey => "16+ chars",
+            StaticVarKey::Rc4Key => "可留空沿用 xorKey",
+            StaticVarKey::Aes128Key => "16 bytes",
+            StaticVarKey::Aes256Key => "32 bytes",
+            StaticVarKey::Aes256Iv => "16 bytes",
+            StaticVarKey::BindKey => "wsnext-bind-key!",
+        }
+    }
+
+    fn byte_hint(self, byte_len: usize, palette: &Palette) -> (String, egui::Color32) {
+        match self {
+            StaticVarKey::XorKey => {
+                if byte_len == 0 {
+                    (
+                        "留空沿用目标密钥（推荐 ≥16 B）".to_string(),
+                        palette.text_muted,
+                    )
+                } else if byte_len < 16 {
+                    (format!("{byte_len} B · MD5 派生"), palette.warning)
+                } else {
+                    (format!("{byte_len} B"), palette.text_muted)
+                }
+            }
+            StaticVarKey::Rc4Key => {
+                if byte_len == 0 {
+                    ("留空沿用 xorKey".to_string(), palette.text_muted)
+                } else {
+                    (format!("{byte_len} B"), palette.text_muted)
+                }
+            }
+            StaticVarKey::Aes128Key => {
+                if byte_len == 0 {
+                    (
+                        "留空沿用目标密钥（推荐 16 B）".to_string(),
+                        palette.text_muted,
+                    )
+                } else if byte_len == 16 {
+                    ("16 B".to_string(), palette.text_muted)
+                } else {
+                    (format!("{byte_len} B · MD5→16 B"), palette.warning)
+                }
+            }
+            StaticVarKey::Aes256Iv => {
+                if byte_len == 0 {
+                    (
+                        "留空使用默认 IV（推荐 16 B）".to_string(),
+                        palette.text_muted,
+                    )
+                } else if byte_len == 16 {
+                    ("16 B".to_string(), palette.text_muted)
+                } else {
+                    (format!("{byte_len} B · MD5→16 B"), palette.warning)
+                }
+            }
+            StaticVarKey::Aes256Key => {
+                if byte_len == 0 {
+                    (
+                        "留空沿用目标密钥（推荐 32 B）".to_string(),
+                        palette.text_muted,
+                    )
+                } else if byte_len == 32 {
+                    ("32 B".to_string(), palette.text_muted)
+                } else {
+                    (format!("{byte_len} B · MD5→32 B"), palette.warning)
+                }
+            }
+            StaticVarKey::BindKey => {
+                if byte_len == 0 {
+                    ("留空使用默认绑定键".to_string(), palette.text_muted)
+                } else {
+                    (format!("{byte_len} B"), palette.text_muted)
+                }
+            }
+        }
+    }
+}
+
+fn required_static_keys(request_chain: &[String], response_chain: &[String]) -> Vec<&'static str> {
+    let mut need_xor = false;
+    let mut need_rc4 = false;
+    let mut need_aes128 = false;
+    let mut need_aes256 = false;
+    let mut need_bind = false;
+
+    for step in request_chain.iter().chain(response_chain.iter()) {
+        match step.trim().to_ascii_lowercase().as_str() {
+            "xor" => need_xor = true,
+            "rc4" => need_rc4 = true,
+            "aes128" => need_aes128 = true,
+            "aes256" => need_aes256 = true,
+            "json" | "form" | "xml" => need_bind = true,
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    if need_xor {
+        out.push("xorKey");
+    }
+    if need_rc4 {
+        out.push("rc4Key");
+    }
+    if need_aes128 {
+        out.push("aes128Key");
+    }
+    if need_aes256 {
+        out.push("aes256Key");
+        out.push("aes256IV");
+    }
+    if need_bind {
+        out.push("bindKey");
+    }
+    out
+}
+
+impl ProfileForm {
+    fn required_static_keys(&self) -> Vec<&'static str> {
+        required_static_keys(&self.request_chain, &self.response_chain)
+    }
+
+    fn key_value(&self, key: StaticVarKey) -> &str {
+        match key {
+            StaticVarKey::XorKey => &self.xor_key,
+            StaticVarKey::Rc4Key => &self.rc4_key,
+            StaticVarKey::Aes128Key => &self.aes128_key,
+            StaticVarKey::Aes256Key => &self.aes256_key,
+            StaticVarKey::Aes256Iv => &self.aes256_iv,
+            StaticVarKey::BindKey => &self.bind_key,
+        }
+    }
+
+    fn key_value_mut(&mut self, key: StaticVarKey) -> &mut String {
+        match key {
+            StaticVarKey::XorKey => &mut self.xor_key,
+            StaticVarKey::Rc4Key => &mut self.rc4_key,
+            StaticVarKey::Aes128Key => &mut self.aes128_key,
+            StaticVarKey::Aes256Key => &mut self.aes256_key,
+            StaticVarKey::Aes256Iv => &mut self.aes256_iv,
+            StaticVarKey::BindKey => &mut self.bind_key,
+        }
+    }
+
+    fn visible_static_keys(&self, show_all: bool) -> Vec<StaticVarKey> {
+        if show_all {
+            return StaticVarKey::ALL.to_vec();
+        }
+        let req = self.required_static_keys();
+        StaticVarKey::ALL
+            .into_iter()
+            .filter(|k| req.contains(&k.yaml_name()) || !self.key_value(*k).is_empty())
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingSwitch {
+    SavedProfile(String),
+    Preset { name: String, body: String },
+    NewBlank,
+    NewFromTemplate { name: String, body: String },
+    DuplicateSaved(String),
+}
+
+impl PendingSwitch {
+    fn label(&self) -> String {
+        match self {
+            PendingSwitch::SavedProfile(name) => format!("配置 \"{name}\""),
+            PendingSwitch::Preset { name, .. } => format!("预设 \"{name}\""),
+            PendingSwitch::NewBlank => "新建配置".to_string(),
+            PendingSwitch::NewFromTemplate { name, .. } => format!("新建 \"{name}\""),
+            PendingSwitch::DuplicateSaved(name) => format!("复制 \"{name}\""),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PostGetAction {
+    #[default]
+    Edit,
+    Duplicate,
+    Export,
+}
+
+fn next_custom_name(existing: &[String]) -> String {
+    let mut n = existing.len() + 1;
+    loop {
+        let cand = format!("custom_{n}");
+        if !existing.iter().any(|p| p == &cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn unique_profile_name(existing: &[String], base: &str) -> String {
+    let stem = base.trim();
+    let prefix = if stem.is_empty() { "custom" } else { stem };
+    let first = format!("{prefix}_copy");
+    if !existing.iter().any(|p| p == &first) {
+        return first;
+    }
+    for i in 2..1000 {
+        let cand = format!("{prefix}_copy_{i}");
+        if !existing.iter().any(|p| p == &cand) {
+            return cand;
+        }
+    }
+    first
+}
+
+fn export_yaml_dialog(state: &mut DesktopAppState, suggested_name: &str, body: &str) {
+    if body.is_empty() {
+        return;
+    }
+    let fname = if suggested_name.trim().is_empty() {
+        "profile.yaml".to_string()
+    } else {
+        format!("{}.yaml", suggested_name.trim())
+    };
+    if let Some(path) = rfd::FileDialog::new()
+        .set_title("导出 C2Profile YAML")
+        .set_file_name(&fname)
+        .save_file()
+    {
+        match std::fs::write(&path, body.as_bytes()) {
+            Ok(_) => state.toast_success(format!("已导出至 {}", path.display())),
+            Err(e) => state.toast_error(format!("导出失败: {e}")),
+        }
+    }
+}
+
 #[derive(Default)]
 struct ProfilesPageState {
     initialized: bool,
@@ -984,9 +1248,14 @@ struct ProfilesPageState {
     viewing_sample: bool,
     wrap_lines: bool,
     confirm_delete: Option<String>,
+    pending_switch: Option<PendingSwitch>,
+    switch_after_save: Option<PendingSwitch>,
+    post_get_action: PostGetAction,
 
     editor_tab: EditorTab,
     form: Option<ProfileForm>,
+    form_parse_error: Option<String>,
+    show_all_keys: bool,
 
     last_summary: Option<C2ProfileSummary>,
     error_message: Option<String>,
@@ -1001,8 +1270,88 @@ struct ProfilesPageState {
 impl ProfilesPageState {
     fn sync_form_from_yaml(&mut self) {
         match ProfileForm::from_yaml(&self.yaml_body) {
-            Ok(f) => self.form = Some(f),
-            Err(_) => self.form = None,
+            Ok(f) => {
+                self.form = Some(f);
+                self.form_parse_error = None;
+            }
+            Err(err) => {
+                self.form = None;
+                self.form_parse_error = Some(err);
+            }
+        }
+    }
+
+    /// Dirty switch guard: records `pending_switch` instead of discarding edits when `dirty`.
+    fn guard_or_take_switch(&mut self, target: PendingSwitch) -> Option<PendingSwitch> {
+        if self.dirty {
+            self.pending_switch = Some(target);
+            None
+        } else {
+            self.pending_switch = None;
+            Some(target)
+        }
+    }
+
+    fn request_switch(&mut self, target: PendingSwitch, state: &mut DesktopAppState) {
+        if let Some(immediate) = self.guard_or_take_switch(target) {
+            self.apply_switch(immediate, state);
+        }
+    }
+
+    fn apply_switch(&mut self, target: PendingSwitch, state: &mut DesktopAppState) {
+        self.pending_switch = None;
+        self.switch_after_save = None;
+        match target {
+            PendingSwitch::SavedProfile(name) => {
+                self.post_get_action = PostGetAction::Edit;
+                self.active_name = name.clone();
+                self.viewing_sample = false;
+                self.pending_get = Some(state.backend.get_c2_profile(name));
+            }
+            PendingSwitch::DuplicateSaved(name) => {
+                self.post_get_action = PostGetAction::Duplicate;
+                self.pending_get = Some(state.backend.get_c2_profile(name));
+            }
+            PendingSwitch::Preset { name, body } => {
+                self.active_name = name.clone();
+                self.yaml_body = body.clone();
+                self.original_body = body.clone();
+                self.dirty = false;
+                self.viewing_sample = true;
+                self.error_message = None;
+                self.last_summary = None;
+                self.sync_form_from_yaml();
+                self.pending_validate = Some(state.backend.validate_c2_profile(name, body));
+            }
+            PendingSwitch::NewBlank => {
+                let next_name = next_custom_name(&self.profiles);
+                self.active_name = next_name.clone();
+                self.yaml_body = NEW_PROFILE_TEMPLATE.to_string();
+                self.original_body = self.yaml_body.clone();
+                self.dirty = true;
+                self.viewing_sample = false;
+                self.error_message = None;
+                self.last_summary = None;
+                self.editor_tab = EditorTab::Form;
+                self.sync_form_from_yaml();
+                self.pending_validate = Some(
+                    state
+                        .backend
+                        .validate_c2_profile(next_name, self.yaml_body.clone()),
+                );
+            }
+            PendingSwitch::NewFromTemplate { name, body } => {
+                self.active_name = name.clone();
+                self.yaml_body = body.clone();
+                self.original_body = body.clone();
+                self.dirty = true;
+                self.viewing_sample = false;
+                self.error_message = None;
+                self.last_summary = None;
+                self.editor_tab = EditorTab::Form;
+                self.sync_form_from_yaml();
+                self.pending_validate = Some(state.backend.validate_c2_profile(name, body));
+            }
         }
     }
 }
@@ -1030,60 +1379,74 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
     let palette = state.palette();
 
     if let Some(err) = page.error_message.clone() {
-        if error_banner(ui, &palette, &err) {
-            page.error_message = None;
-        }
-        ui.add_space(4.0);
+        Frame::NONE
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                if error_banner(ui, &palette, &err) {
+                    page.error_message = None;
+                }
+            });
     }
 
     if let Some(target_del) = page.confirm_delete.clone() {
         Frame::NONE
-            .fill(palette.danger_soft)
-            .stroke(Stroke::new(1.0_f32, palette.danger))
-            .corner_radius(CornerRadius::same(3))
             .inner_margin(Margin::symmetric(8, 4))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("确认删除流量配置 \"{target_del}\" 吗？"))
-                            .size(12.5)
-                            .strong()
-                            .color(palette.text_primary),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if secondary_button(ui, &palette, "取消").clicked() {
-                            page.confirm_delete = None;
-                        }
-                        if danger_button(ui, &palette, "确认删除").clicked() {
-                            page.pending_delete = Some(state.backend.delete_c2_profile(target_del));
-                            page.confirm_delete = None;
-                        }
+                Frame::NONE
+                    .fill(palette.danger_soft)
+                    .stroke(Stroke::new(
+                        metrics::STROKE_UI,
+                        palette.danger.linear_multiply(0.55),
+                    ))
+                    .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+                    .inner_margin(Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("确认删除流量配置 \"{target_del}\" 吗？"))
+                                    .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                                    .color(palette.text_primary),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if secondary_button(ui, &palette, "取消").clicked() {
+                                    page.confirm_delete = None;
+                                }
+                                if danger_button(ui, &palette, "确认删除").clicked() {
+                                    page.pending_delete =
+                                        Some(state.backend.delete_c2_profile(target_del));
+                                    page.confirm_delete = None;
+                                }
+                            });
+                        });
                     });
-                });
             });
-        ui.add_space(6.0);
     }
 
     let avail_w = ui.available_width();
-    let avail_h = ui.available_height().max(380.0);
+    let avail_h = ui.available_height().max(320.0);
 
     if avail_w >= 760.0 {
+        let orig_spacing = ui.spacing().item_spacing;
         ui.horizontal_top(|ui| {
-            let left_w = 232.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let left_w = (avail_w * 0.20)
+                .clamp(188.0, 236.0)
+                .min((avail_w - 360.0).max(160.0));
             ui.allocate_ui_with_layout(
                 egui::vec2(left_w, avail_h),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    render_left_sidebar(ui, &palette, state, &mut page, avail_h);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    render_left_sidebar(ui, &palette, state, &mut page, avail_h, None);
                 },
             );
             vline(ui, &palette);
-            ui.add_space(4.0);
             ui.allocate_ui_with_layout(
-                egui::vec2((avail_w - left_w - 8.0).max(340.0), avail_h),
+                egui::vec2((avail_w - left_w - 1.0).max(320.0), avail_h),
                 Layout::top_down(Align::LEFT),
                 |ui| {
-                    render_editor_pane(ui, &palette, state, &mut page, avail_h);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    render_editor_pane(ui, &palette, state, &mut page, Some(avail_h), 180.0);
                 },
             );
         });
@@ -1092,9 +1455,9 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
             .id_salt("profiles_compact_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                render_left_sidebar(ui, &palette, state, &mut page, 240.0);
-                ui.add_space(8.0);
-                render_editor_pane(ui, &palette, state, &mut page, 400.0);
+                render_left_sidebar(ui, &palette, state, &mut page, 220.0, Some(156.0));
+                hline(ui, &palette);
+                render_editor_pane(ui, &palette, state, &mut page, None, 360.0);
             });
     }
 
@@ -1109,6 +1472,7 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut ProfilesPageState) {
                 page.error_message = None;
                 if page.active_name.is_empty() && page.yaml_body.is_empty() {
                     if let Some(first) = list.first().cloned() {
+                        page.post_get_action = PostGetAction::Edit;
                         page.active_name = first.clone();
                         page.pending_get = Some(state.backend.get_c2_profile(first));
                     } else if let Some(sample) =
@@ -1132,17 +1496,38 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut ProfilesPageState) {
     }
 
     if let Some(res) = PendingResult::poll_slot(&mut page.pending_get) {
+        let action = std::mem::take(&mut page.post_get_action);
         match res {
-            Ok(doc) => {
-                page.active_name = doc.name.clone();
-                page.yaml_body = doc.body.clone();
-                page.original_body = doc.body.clone();
-                page.dirty = false;
-                page.viewing_sample = false;
-                page.error_message = None;
-                page.sync_form_from_yaml();
-                page.pending_validate = Some(state.backend.validate_c2_profile(doc.name, doc.body));
-            }
+            Ok(doc) => match action {
+                PostGetAction::Edit => {
+                    page.active_name = doc.name.clone();
+                    page.yaml_body = doc.body.clone();
+                    page.original_body = doc.body.clone();
+                    page.dirty = false;
+                    page.viewing_sample = false;
+                    page.error_message = None;
+                    page.sync_form_from_yaml();
+                    page.pending_validate =
+                        Some(state.backend.validate_c2_profile(doc.name, doc.body));
+                }
+                PostGetAction::Duplicate => {
+                    let copy_name = unique_profile_name(&page.profiles, &doc.name);
+                    page.active_name = copy_name.clone();
+                    page.yaml_body = doc.body.clone();
+                    page.original_body = doc.body.clone();
+                    page.dirty = true;
+                    page.viewing_sample = false;
+                    page.error_message = None;
+                    page.last_summary = None;
+                    page.editor_tab = EditorTab::Form;
+                    page.sync_form_from_yaml();
+                    page.pending_validate =
+                        Some(state.backend.validate_c2_profile(copy_name, doc.body));
+                }
+                PostGetAction::Export => {
+                    export_yaml_dialog(state, &doc.name, &doc.body);
+                }
+            },
             Err(e) => {
                 page.error_message = Some(e.to_string());
             }
@@ -1152,11 +1537,6 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut ProfilesPageState) {
     if let Some(res) = PendingResult::poll_slot(&mut page.pending_validate) {
         match res {
             Ok(summary) => {
-                if !summary.valid {
-                    page.error_message = summary.error.clone();
-                } else {
-                    page.error_message = None;
-                }
                 page.last_summary = Some(summary);
             }
             Err(e) => {
@@ -1177,8 +1557,14 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut ProfilesPageState) {
                 state.toast_success(format!("流量配置 \"{saved_name}\" 已校验并保存"));
                 page.pending_list = Some(state.backend.list_c2_profiles());
                 state.emit_event(UiEvent::RefreshC2Profiles);
+                if let Some(next_target) = page.switch_after_save.take() {
+                    page.apply_switch(next_target, state);
+                }
             }
             Err(e) => {
+                if let Some(queued) = page.switch_after_save.take() {
+                    page.pending_switch = Some(queued);
+                }
                 page.error_message = Some(e.to_string());
             }
         }
@@ -1194,8 +1580,11 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut ProfilesPageState) {
                     page.original_body.clear();
                     page.last_summary = None;
                     page.form = None;
+                    page.form_parse_error = None;
                     page.dirty = false;
                     page.viewing_sample = false;
+                    page.pending_switch = None;
+                    page.switch_after_save = None;
                 } else {
                     state.toast_warning("未找到要删除的配置");
                 }
@@ -1215,171 +1604,311 @@ fn render_left_sidebar(
     state: &mut DesktopAppState,
     page: &mut ProfilesPageState,
     avail_h: f32,
+    scroll_cap: Option<f32>,
 ) {
-    Frame::NONE.fill(palette.bg_surface).show(ui, |ui| {
+    Frame::NONE.fill(palette.bg_elevated).show(ui, |ui| {
         ui.set_min_height(avail_h);
+        ui.spacing_mut().item_spacing.y = 0.0;
 
-        compact_toolbar(ui, palette, |ui| {
-            ui.horizontal(|ui| {
-                ui.set_height(24.0);
-                ui.label(
-                    RichText::new("配置列表")
-                        .size(13.0)
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if secondary_button(ui, palette, "刷新").clicked()
-                        && page.pending_list.is_none()
-                    {
-                        page.pending_list = Some(state.backend.list_c2_profiles());
-                    }
-                    if secondary_button(ui, palette, "新建").clicked() {
-                        let next_name = format!("custom_{}", page.profiles.len() + 1);
-                        page.active_name = next_name.clone();
-                        page.yaml_body = NEW_PROFILE_TEMPLATE.to_string();
-                        page.original_body = page.yaml_body.clone();
-                        page.dirty = true;
-                        page.viewing_sample = false;
-                        page.error_message = None;
-                        page.last_summary = None;
-                        page.editor_tab = EditorTab::Form;
-                        page.sync_form_from_yaml();
-                        page.pending_validate = Some(
-                            state
-                                .backend
-                                .validate_c2_profile(next_name, page.yaml_body.clone()),
-                        );
-                    }
+        // Flat elevated header strip matching toolbar_strip height (TOOLBAR_H) + 1px bottom hairline
+        let pad_y = ((metrics::TOOLBAR_H - metrics::CONTROL_H) * 0.5)
+            .round()
+            .clamp(1.0, 6.0) as i8;
+        let inner_min_h = (metrics::TOOLBAR_H - f32::from(pad_y) * 2.0).max(metrics::CONTROL_H);
+        let hdr_resp = Frame::NONE
+            .fill(palette.bg_elevated)
+            .inner_margin(Margin::symmetric(8, pad_y))
+            .show(ui, |ui| {
+                let w = ui.available_width();
+                if w.is_finite() && w > 0.0 {
+                    ui.set_min_width(w);
+                }
+                ui.set_min_height(inner_min_h);
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                ui.horizontal(|ui| {
+                    ui.set_height(metrics::CONTROL_H);
+                    ui.label(
+                        RichText::new("配置列表")
+                            .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                            .color(palette.text_primary),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if secondary_button(ui, palette, "刷新").clicked()
+                            && page.pending_list.is_none()
+                        {
+                            page.pending_list = Some(state.backend.list_c2_profiles());
+                        }
+                        if secondary_button(ui, palette, "新建").clicked() {
+                            page.request_switch(PendingSwitch::NewBlank, state);
+                        }
+                    });
                 });
             });
-        });
+        let hr = hdr_resp.response.rect;
+        ui.painter().line_segment(
+            [
+                egui::pos2(hr.left(), hr.bottom()),
+                egui::pos2(hr.right(), hr.bottom()),
+            ],
+            Stroke::new(metrics::STROKE_UI, palette.divider),
+        );
 
         Frame::NONE
-            .inner_margin(Margin::symmetric(8, 8))
+            .inner_margin(Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 let focus_search = ctrl_f_pressed(ui);
-                let search_w = ui.available_width().max(150.0);
+                let search_w = ui.available_width().max(120.0);
                 search_input_focusable(
                     ui,
                     &mut page.filter_text,
                     search_w,
-                    "过滤名称...",
+                    "过滤配置与预设...",
                     focus_search,
                 );
-                ui.add_space(6.0);
+            });
 
-                let q = page.filter_text.trim().to_ascii_lowercase();
-                let filtered: Vec<_> = page
-                    .profiles
-                    .iter()
-                    .filter(|n| q.is_empty() || n.to_ascii_lowercase().contains(&q))
-                    .cloned()
-                    .collect();
+        let q = page.filter_text.trim().to_ascii_lowercase();
+        let filtered_saved: Vec<String> = page
+            .profiles
+            .iter()
+            .filter(|n| q.is_empty() || n.to_ascii_lowercase().contains(&q))
+            .cloned()
+            .collect();
 
-                let item_w = ui.available_width().max(120.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("profiles_saved_list")
-                    .max_height(210.0)
-                    .auto_shrink([false, true])
+        let mut all_samples = state.backend.sample_c2_profiles();
+        for (name, body) in EXTRA_SAMPLES {
+            if !all_samples.iter().any(|s| s.name == *name) {
+                all_samples.push(C2ProfileDoc {
+                    name: (*name).to_string(),
+                    body: (*body).to_string(),
+                });
+            }
+        }
+        let filtered_samples: Vec<C2ProfileDoc> = all_samples
+            .into_iter()
+            .filter(|s| q.is_empty() || s.name.to_ascii_lowercase().contains(&q))
+            .collect();
+
+        let scroll_h = scroll_cap.unwrap_or_else(|| ui.available_height().max(120.0));
+        egui::ScrollArea::vertical()
+            .id_salt("profiles_sidebar_scroll")
+            .max_height(scroll_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let item_w = ui.available_width().max(96.0);
+                Frame::NONE
+                    .inner_margin(Margin {
+                        left: 10,
+                        right: 10,
+                        top: 2,
+                        bottom: 4,
+                    })
                     .show(ui, |ui| {
-                        if filtered.is_empty() {
+                        ui.label(
+                            RichText::new(format!("已保存配置 ({})", filtered_saved.len()))
+                                .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                                .color(palette.text_muted),
+                        );
+                    });
+
+                if filtered_saved.is_empty() {
+                    let empty_msg = if q.is_empty() {
+                        "暂无已保存配置"
+                    } else {
+                        "无匹配已保存配置"
+                    };
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(12, 4))
+                        .show(ui, |ui| {
                             ui.label(
-                                RichText::new("暂无已保存配置，可新建或选用预设模板")
-                                    .size(11.5)
+                                RichText::new(empty_msg)
+                                    .size(metrics::FONT_SM)
                                     .color(palette.text_muted),
                             );
-                        } else {
-                            for name in filtered {
-                                let selected = !page.viewing_sample && page.active_name == name;
-                                let resp = sidebar_profile_item(
-                                    ui,
-                                    palette,
-                                    (item_w - 22.0).max(90.0),
-                                    &name,
-                                    selected,
-                                    "载入该配置至编辑器",
-                                );
-                                if resp.clicked() {
-                                    page.active_name = name.clone();
-                                    page.viewing_sample = false;
+                        });
+                } else {
+                    for name in filtered_saved {
+                        let selected = !page.viewing_sample && page.active_name == name;
+                        let is_dirty = selected && page.dirty;
+                        let resp =
+                            sidebar_profile_item(ui, palette, item_w, &name, selected, is_dirty);
+                        if resp.clicked() && !selected {
+                            page.request_switch(PendingSwitch::SavedProfile(name.clone()), state);
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button("载入编辑").clicked() {
+                                if !selected || !page.dirty {
+                                    page.request_switch(
+                                        PendingSwitch::SavedProfile(name.clone()),
+                                        state,
+                                    );
+                                }
+                                ui.close_menu();
+                            }
+                            if ui.button("复制为新配置").clicked() {
+                                if selected {
+                                    let copy_name = unique_profile_name(&page.profiles, &name);
+                                    page.request_switch(
+                                        PendingSwitch::NewFromTemplate {
+                                            name: copy_name,
+                                            body: page.yaml_body.clone(),
+                                        },
+                                        state,
+                                    );
+                                } else {
+                                    page.request_switch(
+                                        PendingSwitch::DuplicateSaved(name.clone()),
+                                        state,
+                                    );
+                                }
+                                ui.close_menu();
+                            }
+                            if ui.button("导出 YAML...").clicked() {
+                                if selected {
+                                    export_yaml_dialog(state, &name, &page.yaml_body);
+                                } else {
+                                    page.post_get_action = PostGetAction::Export;
                                     page.pending_get =
                                         Some(state.backend.get_c2_profile(name.clone()));
                                 }
-                                resp.context_menu(|ui| {
-                                    if ui.button("载入编辑").clicked() {
-                                        page.active_name = name.clone();
-                                        page.viewing_sample = false;
-                                        page.pending_get =
-                                            Some(state.backend.get_c2_profile(name.clone()));
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("复制名称").clicked() {
-                                        copy_with_toast(state, name.clone());
-                                        ui.close_menu();
-                                    }
-                                    ui.separator();
-                                    if ui
-                                        .button(RichText::new("删除").color(palette.danger))
-                                        .clicked()
-                                    {
-                                        page.confirm_delete = Some(name.clone());
-                                        ui.close_menu();
-                                    }
-                                });
-                                ui.add_space(2.0);
+                                ui.close_menu();
                             }
-                        }
-                    });
-
-                ui.add_space(8.0);
-                hline(ui, palette);
-                ui.add_space(6.0);
-
-                ui.label(
-                    RichText::new("内置预设模板")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.text_muted),
-                );
-                ui.add_space(4.0);
-
-                let mut samples = state.backend.sample_c2_profiles();
-                for (name, body) in EXTRA_SAMPLES {
-                    if !samples.iter().any(|s| s.name == *name) {
-                        samples.push(C2ProfileDoc {
-                            name: (*name).to_string(),
-                            body: (*body).to_string(),
+                            if ui.button("复制名称").clicked() {
+                                copy_with_toast(state, name.clone());
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui
+                                .button(RichText::new("删除").color(palette.danger))
+                                .clicked()
+                            {
+                                page.confirm_delete = Some(name.clone());
+                                ui.close_menu();
+                            }
                         });
                     }
                 }
 
-                for sample in samples {
-                    let is_active = page.viewing_sample && page.active_name == sample.name;
-                    let resp = sidebar_profile_item(
-                        ui,
-                        palette,
-                        item_w,
-                        &sample.name,
-                        is_active,
-                        "载入该预设模板至编辑器",
-                    );
-                    if resp.clicked() {
-                        page.active_name = sample.name.clone();
-                        page.yaml_body = sample.body.clone();
-                        page.original_body = sample.body.clone();
-                        page.dirty = false;
-                        page.viewing_sample = true;
-                        page.error_message = None;
-                        page.last_summary = None;
-                        page.sync_form_from_yaml();
-                        page.pending_validate =
-                            Some(state.backend.validate_c2_profile(sample.name, sample.body));
+                ui.add_space(6.0);
+                hline(ui, palette);
+                Frame::NONE
+                    .inner_margin(Margin {
+                        left: 10,
+                        right: 10,
+                        top: 8,
+                        bottom: 4,
+                    })
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("内置预设模板 ({})", filtered_samples.len()))
+                                .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                                .color(palette.text_muted),
+                        );
+                    });
+
+                if filtered_samples.is_empty() {
+                    Frame::NONE
+                        .inner_margin(Margin::symmetric(12, 4))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("无匹配预设模板")
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.text_muted),
+                            );
+                        });
+                } else {
+                    for sample in filtered_samples {
+                        let is_active = page.viewing_sample && page.active_name == sample.name;
+                        let is_dirty = is_active && page.dirty;
+                        let resp = sidebar_profile_item(
+                            ui,
+                            palette,
+                            item_w,
+                            &sample.name,
+                            is_active,
+                            is_dirty,
+                        );
+                        if resp.clicked() && !is_active {
+                            page.request_switch(
+                                PendingSwitch::Preset {
+                                    name: sample.name.clone(),
+                                    body: sample.body.clone(),
+                                },
+                                state,
+                            );
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button("载入预设").clicked() {
+                                page.request_switch(
+                                    PendingSwitch::Preset {
+                                        name: sample.name.clone(),
+                                        body: sample.body.clone(),
+                                    },
+                                    state,
+                                );
+                                ui.close_menu();
+                            }
+                            if ui.button("基于此预设新建").clicked() {
+                                let next_name = unique_profile_name(&page.profiles, &sample.name);
+                                page.request_switch(
+                                    PendingSwitch::NewFromTemplate {
+                                        name: next_name,
+                                        body: sample.body.clone(),
+                                    },
+                                    state,
+                                );
+                                ui.close_menu();
+                            }
+                            if ui.button("导出 YAML...").clicked() {
+                                export_yaml_dialog(state, &sample.name, &sample.body);
+                                ui.close_menu();
+                            }
+                            if ui.button("复制名称").clicked() {
+                                copy_with_toast(state, sample.name.clone());
+                                ui.close_menu();
+                            }
+                        });
                     }
-                    ui.add_space(2.0);
                 }
+                ui.add_space(8.0);
             });
     });
+}
+
+fn layout_truncated_single_line(
+    ui: &Ui,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let full = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), color));
+    if full.size().x <= max_w || max_w <= 12.0 {
+        return full;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut lo = 0usize;
+    let mut hi = chars.len();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let mut cand: String = chars[..mid].iter().collect();
+        cand.push('…');
+        let w = ui.fonts(|f| f.layout_no_wrap(cand, font.clone(), color).size().x);
+        if w <= max_w {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let truncated = if lo == 0 {
+        "…".to_string()
+    } else {
+        let mut s: String = chars[..lo].iter().collect();
+        s.push('…');
+        s
+    };
+    ui.fonts(|f| f.layout_no_wrap(truncated, font, color))
 }
 
 fn sidebar_profile_item(
@@ -1388,34 +1917,56 @@ fn sidebar_profile_item(
     width: f32,
     label: &str,
     selected: bool,
-    tooltip: &str,
+    is_dirty: bool,
 ) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 25.0), Sense::click());
-    let hovered = resp.hovered();
-    let bg = if selected {
-        palette.bg_selected
-    } else if hovered {
-        palette.bg_hover
-    } else {
-        egui::Color32::TRANSPARENT
-    };
-    if bg != egui::Color32::TRANSPARENT {
-        ui.painter().rect_filled(rect, CornerRadius::same(3), bg);
-    }
-    if selected {
-        let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 2.5, rect.max.y));
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(width, metrics::TAB_H_SUB), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered();
+        let bg = if selected {
+            palette.bg_selected
+        } else if hovered {
+            palette.bg_hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        if bg != egui::Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, CornerRadius::ZERO, bg);
+        }
+        if selected {
+            let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 2.0, rect.max.y));
+            ui.painter()
+                .rect_filled(bar, CornerRadius::ZERO, palette.accent);
+        }
+
+        let left_pad = 12.0;
+        let right_pad = if is_dirty { 18.0 } else { 10.0 };
+        let text_max_w = (rect.width() - left_pad - right_pad).max(16.0);
+        let font = egui::FontId::monospace(metrics::FONT_SM);
+        let fg = if selected || hovered {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
+        let galley = layout_truncated_single_line(ui, label, font, fg, text_max_w);
+        let text_y = rect.center().y - galley.size().y * 0.5;
         ui.painter()
-            .rect_filled(bar, CornerRadius::same(1), palette.accent);
+            .galley(egui::pos2(rect.left() + left_pad, text_y), galley, fg);
+
+        if is_dirty {
+            ui.painter().circle_filled(
+                egui::pos2(rect.right() - 10.0, rect.center().y),
+                3.0,
+                palette.warning,
+            );
+        }
     }
-    let font = egui::TextStyle::Monospace.resolve(ui.style());
-    ui.painter().text(
-        egui::pos2(rect.min.x + 10.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        font,
-        palette.text_primary,
-    );
-    resp.on_hover_text(tooltip)
+    let tip = if is_dirty {
+        format!("{label}（未保存修改）")
+    } else {
+        label.to_string()
+    };
+    resp.on_hover_text(tip)
 }
 
 fn render_editor_pane(
@@ -1423,129 +1974,337 @@ fn render_editor_pane(
     palette: &Palette,
     state: &mut DesktopAppState,
     page: &mut ProfilesPageState,
-    avail_h: f32,
+    pane_h: Option<f32>,
+    min_editor_h: f32,
 ) {
-    compact_toolbar(ui, palette, |ui| {
-        if ui.available_width() >= 680.0 {
-            ui.horizontal(|ui| {
-                render_profile_name_bar(ui, palette, page);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.horizontal(|ui| render_profile_actions_bar(ui, palette, state, page));
-                });
-            });
-        } else {
-            ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| render_profile_name_bar(ui, palette, page));
-                ui.horizontal_wrapped(|ui| render_profile_actions_bar(ui, palette, state, page));
-            });
+    Frame::NONE.fill(palette.bg_surface).show(ui, |ui| {
+        if let Some(h) = pane_h {
+            ui.set_min_height(h);
         }
-    });
+        ui.spacing_mut().item_spacing.y = 0.0;
 
-    ui.add_space(6.0);
-
-    // Inline single-line validation strip
-    if let Some(ref sum) = page.last_summary {
-        ui.horizontal_wrapped(|ui| {
-            let (dot_pos, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
-            let dot_color = if sum.valid {
-                palette.success
-            } else {
-                palette.danger
-            };
-            ui.painter().circle_filled(dot_pos.center(), 3.5, dot_color);
-
-            if sum.valid {
-                ui.label(
-                    RichText::new("校验通过")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.success),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "·  {}  ·  信道: {}  ·  请求链: {}  ·  响应链: {}",
-                        sum.method, sum.response_channel, sum.request_chain, sum.response_chain
-                    ))
-                    .size(12.0)
-                    .color(palette.text_muted),
-                );
-            } else {
-                ui.label(
-                    RichText::new("校验失败")
-                        .size(12.0)
-                        .strong()
-                        .color(palette.danger),
-                );
-                if let Some(ref e) = sum.error {
-                    ui.label(RichText::new(e).size(12.0).color(palette.danger));
-                }
-            }
-        });
-        ui.add_space(6.0);
-    }
-
-    // Editor tabs: structured form vs raw YAML source.
-    ui.horizontal(|ui| {
-        if underline_tab(ui, palette, "表单配置", page.editor_tab == EditorTab::Form).clicked()
-            && page.editor_tab != EditorTab::Form
-        {
-            page.editor_tab = EditorTab::Form;
-            page.sync_form_from_yaml();
-        }
-        if underline_tab(ui, palette, "YAML 源码", page.editor_tab == EditorTab::Yaml).clicked() {
-            page.editor_tab = EditorTab::Yaml;
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(
-                RichText::new(if page.dirty {
-                    "已修改 · 未保存"
-                } else {
-                    "已同步"
-                })
-                .size(11.5)
-                .color(if page.dirty {
-                    palette.warning
-                } else {
-                    palette.text_muted
-                }),
+        let mut name_draft = page.active_name.clone();
+        let mut name_changed = false;
+        let is_dirty = page.dirty;
+        let is_sample = page.viewing_sample;
+        compact_toolbar(ui, palette, |ui| {
+            responsive_bar(
+                ui,
+                660.0,
+                |ui| {
+                    name_changed =
+                        render_profile_name_bar(ui, palette, &mut name_draft, is_dirty, is_sample);
+                },
+                |ui| render_profile_actions_bar(ui, palette, state, page),
             );
         });
+        if name_changed {
+            page.active_name = name_draft;
+            page.dirty = true;
+        }
+
+        if let Some(target_switch) = page.pending_switch.clone() {
+            let current_lbl = if page.active_name.trim().is_empty() {
+                "当前草稿".to_string()
+            } else {
+                page.active_name.trim().to_string()
+            };
+            let prompt_text = format!(
+                "\"{current_lbl}\" 有未保存修改，切换至 {} 前请选择：",
+                target_switch.label()
+            );
+            Frame::NONE
+                .inner_margin(Margin {
+                    left: 16,
+                    right: 16,
+                    top: 6,
+                    bottom: 2,
+                })
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    Frame::NONE
+                        .fill(palette.warning_soft)
+                        .stroke(Stroke::new(
+                            metrics::STROKE_UI,
+                            palette.warning.linear_multiply(0.55),
+                        ))
+                        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+                        .inner_margin(Margin::symmetric(8, 4))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            responsive_bar(
+                                ui,
+                                640.0,
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(prompt_text.as_str())
+                                            .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                                            .color(palette.text_primary),
+                                    );
+                                },
+                                |ui| {
+                                    let rtl =
+                                        ui.layout().main_dir() == egui::Direction::RightToLeft;
+                                    let order = [0u8, 1u8, 2u8];
+                                    for step in 0..order.len() {
+                                        let idx = if rtl {
+                                            order[order.len() - 1 - step]
+                                        } else {
+                                            order[step]
+                                        };
+                                        match idx {
+                                            0 => {
+                                                if secondary_button(ui, palette, "取消").clicked()
+                                                {
+                                                    page.pending_switch = None;
+                                                }
+                                            }
+                                            1 => {
+                                                if danger_button(
+                                                    ui,
+                                                    palette,
+                                                    "放弃未保存修改并切换",
+                                                )
+                                                .clicked()
+                                                {
+                                                    page.apply_switch(target_switch.clone(), state);
+                                                }
+                                            }
+                                            _ => {
+                                                let can_save = !page.active_name.trim().is_empty()
+                                                    && !page.yaml_body.trim().is_empty()
+                                                    && page.pending_save.is_none();
+                                                if ui
+                                                    .add_enabled_ui(can_save, |ui| {
+                                                        primary_button(ui, palette, "先保存")
+                                                    })
+                                                    .inner
+                                                    .clicked()
+                                                {
+                                                    let name = page.active_name.trim().to_string();
+                                                    page.switch_after_save =
+                                                        page.pending_switch.take();
+                                                    page.pending_save =
+                                                        Some(state.backend.save_c2_profile(
+                                                            name,
+                                                            page.yaml_body.clone(),
+                                                        ));
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                });
+        }
+
+        // Editor tabs (strictly 2 tabs: 表单配置 | YAML 源码) + restrained validation summary on right
+        Frame::NONE
+            .fill(palette.bg_surface)
+            .inner_margin(Margin {
+                left: 6,
+                right: 8,
+                top: 2,
+                bottom: 0,
+            })
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.set_min_height(metrics::TAB_H_SUB);
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if underline_tab(ui, palette, "表单配置", page.editor_tab == EditorTab::Form)
+                        .clicked()
+                        && page.editor_tab != EditorTab::Form
+                    {
+                        page.editor_tab = EditorTab::Form;
+                        page.sync_form_from_yaml();
+                    }
+                    if underline_tab(ui, palette, "YAML 源码", page.editor_tab == EditorTab::Yaml)
+                        .clicked()
+                    {
+                        page.editor_tab = EditorTab::Yaml;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if let Some(ref sum) = page.last_summary {
+                            if sum.valid {
+                                let req_c = sum.request_chain.replace("->", " → ");
+                                let resp_c = sum.response_chain.replace("->", " → ");
+                                let detail = if req_c == resp_c {
+                                    format!("{} · {} · {}", sum.method, sum.response_channel, req_c)
+                                } else {
+                                    format!(
+                                        "{} · {} · {} / {}",
+                                        sum.method, sum.response_channel, req_c, resp_c
+                                    )
+                                };
+                                let max_detail_w = (ui.available_width() - 86.0).max(0.0);
+                                if max_detail_w >= 48.0 {
+                                    let detail_w = ui
+                                        .fonts(|f| {
+                                            f.layout_no_wrap(
+                                                detail.clone(),
+                                                egui::FontId::proportional(metrics::FONT_SM),
+                                                palette.text_muted,
+                                            )
+                                            .size()
+                                            .x
+                                        })
+                                        .ceil();
+                                    let slot_w = (detail_w + 2.0).min(max_detail_w);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(slot_w, metrics::TAB_H_SUB),
+                                        Layout::left_to_right(Align::Center),
+                                        |ui| {
+                                            ui.set_max_width(slot_w);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(detail.clone())
+                                                        .size(metrics::FONT_SM)
+                                                        .color(palette.text_muted),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(detail);
+                                        },
+                                    );
+                                }
+                                status_dot_label(
+                                    ui,
+                                    palette.success,
+                                    "校验通过",
+                                    palette.text_muted,
+                                );
+                            } else {
+                                status_dot_label(ui, palette.danger, "校验失败", palette.danger);
+                            }
+                        } else if page.pending_validate.is_some() {
+                            ui.label(
+                                RichText::new("校验中...")
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.text_muted),
+                            );
+                        }
+                    });
+                });
+            });
+        hline(ui, palette);
+
+        // Compact single-line validation error strip (not duplicated into error_message)
+        if let Some(err) = page
+            .last_summary
+            .as_ref()
+            .filter(|s| !s.valid)
+            .and_then(|s| s.error.as_deref())
+        {
+            Frame::NONE
+                .inner_margin(Margin {
+                    left: 16,
+                    right: 16,
+                    top: 6,
+                    bottom: 0,
+                })
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                    Frame::NONE
+                        .fill(palette.danger_soft)
+                        .stroke(Stroke::new(
+                            metrics::STROKE_UI,
+                            palette.danger.linear_multiply(0.45),
+                        ))
+                        .corner_radius(CornerRadius::same(metrics::RADIUS_INSET))
+                        .inner_margin(Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.set_min_height((metrics::SUB_BAR_H - 6.0).max(18.0));
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("校验失败:")
+                                        .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                                        .color(palette.danger),
+                                );
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(err)
+                                            .size(metrics::FONT_SM)
+                                            .color(palette.text_primary),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(err);
+                            });
+                        });
+                });
+        }
+
+        let editor_h = ui.available_height().max(min_editor_h);
+        match page.editor_tab {
+            EditorTab::Form => render_form_tab(ui, palette, page, editor_h),
+            EditorTab::Yaml => render_yaml_tab(ui, palette, state, page, editor_h),
+        }
     });
-    hline(ui, palette);
-    ui.add_space(6.0);
-
-    let editor_h = (ui.available_height() - 38.0)
-        .max(avail_h - 106.0)
-        .max(240.0);
-
-    match page.editor_tab {
-        EditorTab::Form => render_form_tab(ui, palette, page, editor_h),
-        EditorTab::Yaml => render_yaml_tab(ui, palette, page, editor_h),
-    }
 }
 
 fn render_form_tab(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState, editor_h: f32) {
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
     let Some(mut form) = page.form.take() else {
+        if page.yaml_body.trim().is_empty() && page.form_parse_error.is_none() {
+            Frame::NONE
+                .inner_margin(Margin::symmetric(16, 14))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("请从左侧选择已有配置、内置预设，或点击「新建」开始编辑。")
+                            .size(metrics::FONT_MD)
+                            .color(palette.text_muted),
+                    );
+                });
+            return;
+        }
+        let err_detail = page.form_parse_error.clone().unwrap_or_else(|| {
+            "YAML 无法解析为结构化表单，请在「YAML 源码」中检查语法。".to_string()
+        });
         let mut retry = false;
+        let mut goto_yaml = false;
         Frame::NONE
-            .fill(palette.bg_surface)
-            .stroke(Stroke::new(1.0_f32, palette.border))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::same(10))
+            .inner_margin(Margin::symmetric(16, 10))
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(
-                        "当前 YAML 无法解析为结构化表单，请先在「YAML 源码」中修正语法。",
-                    )
-                    .size(12.5)
-                    .color(palette.danger),
-                );
-                if secondary_button(ui, palette, "重试解析").clicked() {
-                    retry = true;
-                }
+                Frame::NONE
+                    .fill(palette.danger_soft)
+                    .stroke(Stroke::new(
+                        metrics::STROKE_UI,
+                        palette.danger.linear_multiply(0.5),
+                    ))
+                    .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+                    .inner_margin(Margin::same(10))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(
+                            RichText::new("YAML 解析失败，无法渲染结构化表单")
+                                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                                .color(palette.danger),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(err_detail.as_str())
+                                .font(egui::FontId::monospace(metrics::FONT_SM))
+                                .color(palette.text_primary),
+                        );
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if secondary_button(ui, palette, "重试解析").clicked() {
+                                retry = true;
+                            }
+                            if secondary_button(ui, palette, "切换到 YAML 源码").clicked() {
+                                goto_yaml = true;
+                            }
+                        });
+                    });
             });
         if retry {
             page.sync_form_from_yaml();
+        }
+        if goto_yaml {
+            page.editor_tab = EditorTab::Yaml;
         }
         return;
     };
@@ -1555,26 +2314,27 @@ fn render_form_tab(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState,
         .id_salt("profiles_form_scroll")
         .auto_shrink([false, false])
         .max_height(editor_h)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .show(ui, |ui| {
-            changed |= render_basic_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            changed |= render_chain_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            changed |= render_keys_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            changed |= render_request_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            changed |= render_response_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            changed |= render_advanced_section(ui, palette, &mut form);
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(
-                    "提示：信道模板中必须包含 @@@CHANNEL；非 Raw Body 的请求信道 / 非 Body 的响应信道要求链尾为 base64 / hex / url；静态密钥短于约定长度时按 MD5 派生。",
-                )
-                .size(11.5)
-                .color(palette.text_muted),
-            );
+            Frame::NONE
+                .inner_margin(Margin {
+                    left: 16,
+                    right: 16,
+                    top: 10,
+                    bottom: 14,
+                })
+                .show(ui, |ui| {
+                    changed |= render_basic_section(ui, palette, &mut form);
+                    ui.add_space(12.0);
+                    changed |= render_chain_section(ui, palette, &mut form);
+                    ui.add_space(12.0);
+                    changed |= render_keys_section(ui, palette, &mut form, &mut page.show_all_keys);
+                    ui.add_space(12.0);
+                    changed |= render_channels_pair(ui, palette, &mut form);
+                    ui.add_space(12.0);
+                    changed |= render_advanced_section(ui, palette, &mut form);
+                    ui.add_space(14.0);
+                });
         });
 
     if changed {
@@ -1582,67 +2342,178 @@ fn render_form_tab(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState,
         page.yaml_body = form.to_yaml(&name);
         page.dirty = true;
         page.last_summary = None;
+        page.form_parse_error = None;
     }
     page.form = Some(form);
 }
 
-fn render_yaml_tab(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState, editor_h: f32) {
+fn render_yaml_tab(
+    ui: &mut Ui,
+    palette: &Palette,
+    state: &mut DesktopAppState,
+    page: &mut ProfilesPageState,
+    editor_h: f32,
+) {
+    ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
     let line_cnt = page.yaml_body.split('\n').count().max(1);
     let byte_cnt = page.yaml_body.len();
     let mut wrap_toggle = page.wrap_lines;
-    let changed = numbered_code_area(
-        ui,
-        palette,
-        CodeAreaSpec {
-            id_salt: "profiles_yaml_editor_scroll",
-            title: "YAML 配置",
-            editable: true,
-            show_copy: true,
-            max_height: editor_h,
-            lang: CodeLang::Yaml,
-            wrap: page.wrap_lines,
-        },
-        &mut page.yaml_body,
-        |ui| {
-            ui.checkbox(&mut wrap_toggle, "自动换行");
-            ui.label(
-                RichText::new(format!("{line_cnt} 行 · {byte_cnt} B"))
-                    .size(11.5)
-                    .color(palette.text_muted),
-            );
-        },
-    );
+    let mut format_clicked = false;
+    let body_h = (editor_h - 60.0).max(140.0);
+    let changed = Frame::NONE
+        .inner_margin(Margin {
+            left: 16,
+            right: 16,
+            top: 10,
+            bottom: 14,
+        })
+        .show(ui, |ui| {
+            numbered_code_area(
+                ui,
+                palette,
+                CodeAreaSpec {
+                    id_salt: "profiles_yaml_editor_scroll",
+                    title: "YAML 源码",
+                    editable: true,
+                    show_copy: true,
+                    max_height: body_h,
+                    lang: CodeLang::Yaml,
+                    wrap: page.wrap_lines,
+                },
+                &mut page.yaml_body,
+                |ui| {
+                    if secondary_button(ui, palette, "格式化").clicked() {
+                        format_clicked = true;
+                    }
+                    ui.checkbox(&mut wrap_toggle, "自动换行");
+                    ui.label(
+                        RichText::new(format!("{line_cnt} 行 · {byte_cnt} B"))
+                            .size(metrics::FONT_SM)
+                            .color(palette.text_muted),
+                    );
+                },
+            )
+        })
+        .inner;
     page.wrap_lines = wrap_toggle;
     if changed {
         page.dirty = true;
         page.last_summary = None;
         page.sync_form_from_yaml();
     }
+    if format_clicked {
+        match serde_yaml::from_str::<serde_yaml::Value>(&page.yaml_body) {
+            Ok(val) => match serde_yaml::to_string(&val) {
+                Ok(formatted) => {
+                    if formatted != page.yaml_body {
+                        page.yaml_body = formatted;
+                        page.dirty = true;
+                        page.last_summary = None;
+                        page.sync_form_from_yaml();
+                        state.toast_success("YAML 已格式化");
+                    } else {
+                        state.toast_success("YAML 已是标准格式");
+                    }
+                }
+                Err(e) => state.toast_warning(format!("YAML 格式化失败: {e}")),
+            },
+            Err(e) => state.toast_warning(format!("YAML 语法错误，无法格式化: {e}")),
+        }
+    }
 }
 
-fn form_section(
+const FORM_LABEL_W: f32 = 72.0;
+const HTTP_METHODS: &[&str] = &["POST", "GET", "PUT", "PATCH"];
+
+fn status_dot_label(
+    ui: &mut Ui,
+    dot_color: egui::Color32,
+    text: &str,
+    text_color: egui::Color32,
+) -> egui::Response {
+    let font = egui::FontId::proportional(metrics::FONT_SM);
+    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, text_color));
+    let dot_d = 6.0;
+    let gap = 5.0;
+    let total_w = dot_d + gap + galley.size().x;
+    let total_h = galley.size().y.max(metrics::CONTROL_H);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(total_w, total_h), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let dot_center = egui::pos2(rect.left() + dot_d * 0.5, rect.center().y);
+        ui.painter()
+            .circle_filled(dot_center, dot_d * 0.5, dot_color);
+        let text_pos = egui::pos2(
+            rect.left() + dot_d + gap,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        ui.painter().galley(text_pos, galley, text_color);
+    }
+    resp
+}
+
+fn quiet_text_action(
     ui: &mut Ui,
     palette: &Palette,
-    title: &str,
-    add_contents: impl FnOnce(&mut Ui, &mut bool),
-) -> bool {
-    let mut changed = false;
-    Frame::NONE
-        .fill(palette.bg_surface)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(title)
-                    .size(12.5)
-                    .strong()
-                    .color(palette.text_primary),
+    text: &str,
+    use_accent: bool,
+) -> egui::Response {
+    let font = egui::FontId::proportional(metrics::FONT_SM);
+    let base_fg = if use_accent {
+        palette.accent_text
+    } else {
+        palette.text_muted
+    };
+    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), base_fg));
+    let pad_x = 4.0;
+    let size = egui::vec2(galley.size().x + pad_x * 2.0, metrics::CONTROL_H - 2.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let hovered = resp.hovered() || resp.has_focus();
+        if hovered {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
             );
-            ui.add_space(4.0);
-            add_contents(ui, &mut changed);
-        });
-    changed
+        }
+        let fg = if hovered {
+            if use_accent {
+                palette.accent_text
+            } else {
+                palette.text_primary
+            }
+        } else {
+            base_fg
+        };
+        let draw_galley = if fg == base_fg {
+            galley
+        } else {
+            ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, fg))
+        };
+        let text_pos = egui::pos2(
+            rect.left() + pad_x,
+            rect.center().y - draw_galley.size().y * 0.5,
+        );
+        ui.painter().galley(text_pos, draw_galley, fg);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn form_label(ui: &mut Ui, palette: &Palette, text: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(FORM_LABEL_W, metrics::CONTROL_H),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(text)
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                )
+                .truncate(),
+            );
+        },
+    );
 }
 
 fn form_text_row(
@@ -1653,125 +2524,488 @@ fn form_text_row(
     value: &mut String,
     width: f32,
 ) -> bool {
-    ui.label(RichText::new(label).size(12.0).color(palette.text_muted));
-    let resp = ui.add(
+    form_label(ui, palette, label);
+    let resp = ui.add_sized(
+        [width, metrics::CONTROL_H],
         egui::TextEdit::singleline(value)
             .hint_text(hint)
-            .desired_width(width),
+            .vertical_align(Align::Center),
     );
     ui.end_row();
     resp.changed()
 }
 
+fn render_method_combo(ui: &mut Ui, form: &mut ProfileForm, width: f32) -> bool {
+    let mut changed = false;
+    let current = form.request_method.trim().to_string();
+    let display = if current.is_empty() {
+        "POST"
+    } else {
+        current.as_str()
+    };
+    let is_custom = !current.is_empty()
+        && !HTTP_METHODS
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(&current));
+    egui::ComboBox::from_id_salt("profile_req_method")
+        .selected_text(display)
+        .width(width)
+        .show_ui(ui, |ui| {
+            for method in HTTP_METHODS {
+                let selected = display.eq_ignore_ascii_case(method);
+                if ui.selectable_label(selected, *method).clicked() && !selected {
+                    form.request_method = (*method).to_string();
+                    changed = true;
+                }
+            }
+            if is_custom {
+                ui.separator();
+                let _ = ui.selectable_label(true, current.as_str());
+            }
+        });
+    changed
+}
+
 fn render_basic_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(ui, palette, "基础配置", |ui, changed| {
-        egui::Grid::new("profile_form_basic")
+    let mut changed = false;
+    flat_section_header(ui, palette, "基础配置");
+    ui.add_space(6.0);
+
+    let avail_w = ui.available_width();
+    if avail_w >= 632.0 {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            form_label(ui, palette, "支持载荷");
+            changed |= ui
+                .add_sized(
+                    [196.0, metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut form.support_payloads)
+                        .hint_text("java, JavaDynamicPayload")
+                        .vertical_align(Align::Center),
+                )
+                .changed();
+
+            ui.add_space(8.0);
+            form_label(ui, palette, "请求方式");
+            changed |= render_method_combo(ui, form, 88.0);
+
+            ui.add_space(8.0);
+            form_label(ui, palette, "响应码");
+            changed |= ui
+                .add_sized(
+                    [64.0, metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut form.response_code)
+                        .hint_text("200")
+                        .vertical_align(Align::Center),
+                )
+                .on_hover_text("期望 HTTP 响应状态码（0 = 不校验）")
+                .changed();
+        });
+    } else {
+        let field_w = (avail_w - FORM_LABEL_W - 12.0).clamp(140.0, 260.0);
+        egui::Grid::new("profile_form_basic_narrow")
             .num_columns(2)
-            .spacing([12.0, 6.0])
+            .spacing([8.0, 5.0])
             .show(ui, |ui| {
-                *changed |= form_text_row(
+                changed |= form_text_row(
                     ui,
                     palette,
-                    "支持载荷 supportPayload",
+                    "支持载荷",
                     "java, JavaDynamicPayload",
                     &mut form.support_payloads,
-                    240.0,
+                    field_w,
                 );
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "请求方式 requestMethod",
-                    "POST / GET / PUT ...",
-                    &mut form.request_method,
-                    120.0,
-                );
+                form_label(ui, palette, "请求方式");
+                changed |= render_method_combo(ui, form, 100.0);
+                ui.end_row();
+                form_label(ui, palette, "响应码");
+                changed |= ui
+                    .add_sized(
+                        [72.0, metrics::CONTROL_H],
+                        egui::TextEdit::singleline(&mut form.response_code)
+                            .hint_text("200")
+                            .vertical_align(Align::Center),
+                    )
+                    .on_hover_text("期望 HTTP 响应状态码（0 = 不校验）")
+                    .changed();
+                ui.end_row();
             });
-    })
+    }
+    changed
+}
+
+fn render_ascii_warning_bar(
+    ui: &mut Ui,
+    palette: &Palette,
+    message: &str,
+    steps: &mut Vec<String>,
+) -> bool {
+    let mut fixed = false;
+    ui.add_space(4.0);
+    Frame::NONE
+        .fill(palette.danger_soft)
+        .stroke(Stroke::new(
+            metrics::STROKE_UI,
+            palette.danger.linear_multiply(0.5),
+        ))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(message)
+                        .size(metrics::FONT_SM)
+                        .color(palette.danger),
+                );
+                if secondary_button(ui, palette, "+ 追加 base64").clicked() {
+                    steps.push("base64".to_string());
+                    fixed = true;
+                }
+            });
+        });
+    fixed
 }
 
 fn render_chain_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(
-        ui,
-        palette,
-        "加密链（YAML 顺序 = 发送端编码顺序）",
-        |ui, changed| {
-            ui.label(
-                RichText::new("请求加密链 requestEncryptionChain（客户端按此顺序加密）")
-                    .size(11.5)
-                    .color(palette.text_muted),
+    let mut changed = false;
+    flat_section_header(ui, palette, "加密链");
+    ui.add_space(6.0);
+
+    let avail_w = ui.available_width();
+    if avail_w >= 640.0 {
+        let orig_spacing = ui.spacing().item_spacing;
+        let col_w = ((avail_w - 16.0) * 0.5).floor().max(260.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    let req_unsafe = !form.request_channel_is_ascii_safe();
+                    let (c, sync) = render_chain_column(
+                        ui,
+                        palette,
+                        "req_chain",
+                        "请求加密链",
+                        &mut form.request_chain,
+                        req_unsafe,
+                        Some("同步至响应 →"),
+                    );
+                    changed |= c;
+                    if sync {
+                        form.response_chain = form.request_chain.clone();
+                        changed = true;
+                    }
+                    if !form.request_channel_is_ascii_safe() {
+                        changed |= render_ascii_warning_bar(
+                            ui,
+                            palette,
+                            "当前请求信道非原始 Body，链尾必须是 base64 / hex / url",
+                            &mut form.request_chain,
+                        );
+                    }
+                },
             );
-            *changed |= chain_editor(ui, palette, "req_chain", &mut form.request_chain);
-            if !form.request_channel_is_ascii_safe() {
-                ui.label(
-                    RichText::new("当前请求信道不是原始 Body，链尾必须是 base64 / hex / url")
-                        .size(11.5)
-                        .color(palette.danger),
-                );
-            }
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("响应加密链 responseDecryptionChain（服务端按此顺序加密）")
-                    .size(11.5)
-                    .color(palette.text_muted),
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    let resp_unsafe = !form.response_channel_is_ascii_safe();
+                    let (c, _) = render_chain_column(
+                        ui,
+                        palette,
+                        "resp_chain",
+                        "响应加密链",
+                        &mut form.response_chain,
+                        resp_unsafe,
+                        None,
+                    );
+                    changed |= c;
+                    if !form.response_channel_is_ascii_safe() {
+                        changed |= render_ascii_warning_bar(
+                            ui,
+                            palette,
+                            "当前响应信道为 Header / Cookie，链尾必须是 base64 / hex / url",
+                            &mut form.response_chain,
+                        );
+                    }
+                },
             );
-            *changed |= chain_editor(ui, palette, "resp_chain", &mut form.response_chain);
-            if !form.response_channel_is_ascii_safe() {
-                ui.label(
-                    RichText::new("当前响应信道是 Header / Cookie，链尾必须是 base64 / hex / url")
-                        .size(11.5)
-                        .color(palette.danger),
-                );
-            }
-        },
-    )
+        });
+    } else {
+        let req_unsafe = !form.request_channel_is_ascii_safe();
+        let (c, sync) = render_chain_column(
+            ui,
+            palette,
+            "req_chain",
+            "请求加密链",
+            &mut form.request_chain,
+            req_unsafe,
+            Some("同步至响应 →"),
+        );
+        changed |= c;
+        if sync {
+            form.response_chain = form.request_chain.clone();
+            changed = true;
+        }
+        if !form.request_channel_is_ascii_safe() {
+            changed |= render_ascii_warning_bar(
+                ui,
+                palette,
+                "当前请求信道非原始 Body，链尾必须是 base64 / hex / url",
+                &mut form.request_chain,
+            );
+        }
+
+        ui.add_space(10.0);
+        let resp_unsafe = !form.response_channel_is_ascii_safe();
+        let (c, _) = render_chain_column(
+            ui,
+            palette,
+            "resp_chain",
+            "响应加密链",
+            &mut form.response_chain,
+            resp_unsafe,
+            None,
+        );
+        changed |= c;
+        if !form.response_channel_is_ascii_safe() {
+            changed |= render_ascii_warning_bar(
+                ui,
+                palette,
+                "当前响应信道为 Header / Cookie，链尾必须是 base64 / hex / url",
+                &mut form.response_chain,
+            );
+        }
+    }
+    changed
 }
 
-fn chain_editor(ui: &mut Ui, palette: &Palette, id_salt: &str, steps: &mut Vec<String>) -> bool {
+fn render_chain_column(
+    ui: &mut Ui,
+    palette: &Palette,
+    id_salt: &str,
+    title: &str,
+    steps: &mut Vec<String>,
+    ascii_unsafe: bool,
+    sync_label: Option<&str>,
+) -> (bool, bool) {
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        if steps.is_empty() {
+    let mut sync_clicked = false;
+
+    ui.push_id(id_salt, |ui| {
+        // Compact 1-row header (24px): left title + count, right quiet controls
+        ui.horizontal(|ui| {
+            ui.set_height(metrics::CONTROL_H);
+            ui.spacing_mut().item_spacing.x = 4.0;
             ui.label(
-                RichText::new("(空 = raw)")
-                    .size(11.5)
-                    .color(palette.text_muted),
+                RichText::new(format!("{title} ({})", steps.len()))
+                    .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                    .color(palette.text_primary),
             );
-        }
-        let mut move_left: Option<usize> = None;
-        let mut move_right: Option<usize> = None;
-        let mut remove: Option<usize> = None;
-        for (idx, step) in steps.iter().enumerate() {
-            Frame::NONE
-                .fill(palette.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, palette.border))
-                .corner_radius(CornerRadius::same(3))
-                .inner_margin(Margin::symmetric(6, 2))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{}. {}", idx + 1, step))
-                                .monospace()
-                                .size(12.0)
-                                .color(palette.text_primary),
-                        );
-                        if idx > 0 && ui.small_button("◀").on_hover_text("前移").clicked() {
-                            move_left = Some(idx);
-                        }
-                        if idx + 1 < steps.len()
-                            && ui.small_button("▶").on_hover_text("后移").clicked()
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                compact_chain_menu_button(
+                    ui,
+                    palette,
+                    RichText::new("+ 添加")
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_primary),
+                    |ui| {
+                        ui.set_min_width(136.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt(format!("{id_salt}_add_scroll"))
+                            .max_height(260.0)
+                            .show(ui, |ui| {
+                                for step in CHAIN_STEPS {
+                                    if ui
+                                        .button(
+                                            RichText::new(*step)
+                                                .font(egui::FontId::monospace(metrics::FONT_SM))
+                                                .color(palette.text_primary),
+                                        )
+                                        .clicked()
+                                    {
+                                        steps.push((*step).to_string());
+                                        changed = true;
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                    },
+                );
+
+                let mut preset_job = egui::text::LayoutJob::default();
+                preset_job.append(
+                    "组合 ",
+                    0.0,
+                    egui::TextFormat::simple(
+                        egui::FontId::proportional(metrics::FONT_SM),
+                        palette.text_primary,
+                    ),
+                );
+                preset_job.append(
+                    "▼",
+                    0.0,
+                    egui::TextFormat::simple(
+                        egui::FontId::proportional(metrics::FONT_XS),
+                        palette.text_muted,
+                    ),
+                );
+                compact_chain_menu_button(ui, palette, preset_job, |ui| {
+                    ui.set_min_width(216.0);
+                    for (label, spec) in CHAIN_PRESETS {
+                        if ui
+                            .button(
+                                RichText::new(*label)
+                                    .font(egui::FontId::monospace(metrics::FONT_SM))
+                                    .color(palette.text_primary),
+                            )
+                            .clicked()
                         {
-                            move_right = Some(idx);
+                            *steps = spec.split("->").map(str::to_string).collect();
+                            changed = true;
+                            ui.close_menu();
                         }
-                        if ui.small_button("✕").on_hover_text("移除").clicked() {
-                            remove = Some(idx);
-                        }
-                    });
+                    }
                 });
-        }
-        if let Some(i) = move_left {
+
+                if let Some(lbl) = sync_label {
+                    if ghost_button(ui, palette, lbl, false)
+                        .on_hover_text("将请求加密链同步至响应加密链")
+                        .clicked()
+                    {
+                        sync_clicked = true;
+                    }
+                }
+            });
+        });
+
+        ui.add_space(3.0);
+
+        // Flat 1px-bordered ordered step list (zero colored chips, zero decorative arrows)
+        let mut move_up: Option<usize> = None;
+        let mut move_down: Option<usize> = None;
+        let mut remove: Option<usize> = None;
+        let total = steps.len();
+
+        Frame::NONE
+            .fill(palette.bg_surface)
+            .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+            .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+            .inner_margin(Margin::same(1))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+
+                if steps.is_empty() {
+                    let row_w = ui.available_width().max(120.0);
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::hover());
+                    if ui.is_rect_visible(rect) {
+                        ui.painter().text(
+                            egui::pos2(rect.left() + 10.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "无加密步骤（明文直传）",
+                            egui::FontId::proportional(metrics::FONT_SM),
+                            palette.text_muted,
+                        );
+                    }
+                } else {
+                    for (idx, step) in steps.iter().enumerate() {
+                        let is_unsafe_tail = ascii_unsafe && idx + 1 == total;
+                        let row_w = ui.available_width().max(120.0);
+                        let row_rect = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(row_w, metrics::CONTROL_H),
+                        );
+                        let row_hovered =
+                            ui.is_rect_visible(row_rect) && ui.rect_contains_pointer(row_rect);
+                        if ui.is_rect_visible(row_rect) {
+                            if row_hovered {
+                                ui.painter().rect_filled(row_rect, 0.0, palette.bg_hover);
+                            }
+                            if idx + 1 < total {
+                                let y = row_rect.bottom() - 0.5;
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(row_rect.left(), y),
+                                        egui::pos2(row_rect.right(), y),
+                                    ],
+                                    Stroke::new(metrics::STROKE_UI, palette.divider),
+                                );
+                            }
+                        }
+
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(row_w, metrics::CONTROL_H),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                ui.add_space(8.0);
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(26.0, metrics::CONTROL_H),
+                                    Layout::left_to_right(Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{}", idx + 1))
+                                                .font(egui::FontId::monospace(metrics::FONT_SM))
+                                                .color(palette.text_muted),
+                                        );
+                                    },
+                                );
+                                let step_color = if is_unsafe_tail {
+                                    palette.danger
+                                } else {
+                                    palette.text_primary
+                                };
+                                let step_lbl = ui.label(
+                                    RichText::new(step.as_str())
+                                        .font(egui::FontId::monospace(metrics::FONT_SM))
+                                        .color(step_color),
+                                );
+                                if is_unsafe_tail {
+                                    step_lbl.on_hover_text(
+                                        "当前信道要求链尾步骤输出 ASCII 文本（base64 / hex / url）",
+                                    );
+                                }
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.add_space(4.0);
+                                    if flat_icon_button(ui, palette, "×", true, true)
+                                        .on_hover_text("移除步骤")
+                                        .clicked()
+                                    {
+                                        remove = Some(idx);
+                                    }
+                                    if flat_icon_button(ui, palette, "↓", idx + 1 < total, false)
+                                        .on_hover_text("下移")
+                                        .clicked()
+                                    {
+                                        move_down = Some(idx);
+                                    }
+                                    if flat_icon_button(ui, palette, "↑", idx > 0, false)
+                                        .on_hover_text("上移")
+                                        .clicked()
+                                    {
+                                        move_up = Some(idx);
+                                    }
+                                });
+                            },
+                        );
+                    }
+                }
+            });
+
+        if let Some(i) = move_up {
             steps.swap(i, i - 1);
             changed = true;
         }
-        if let Some(i) = move_right {
+        if let Some(i) = move_down {
             steps.swap(i, i + 1);
             changed = true;
         }
@@ -1780,537 +3014,781 @@ fn chain_editor(ui: &mut Ui, palette: &Palette, id_salt: &str, steps: &mut Vec<S
             changed = true;
         }
     });
-    ui.horizontal(|ui| {
-        egui::ComboBox::from_id_salt(format!("{id_salt}_add"))
-            .selected_text("添加步骤...")
-            .width(120.0)
-            .show_ui(ui, |ui| {
-                for step in CHAIN_STEPS {
-                    if ui.button(*step).clicked() {
-                        steps.push((*step).to_string());
-                        changed = true;
-                    }
+
+    (changed, sync_clicked)
+}
+
+fn compact_chain_menu_button(
+    ui: &mut Ui,
+    palette: &Palette,
+    title: impl Into<egui::WidgetText>,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = palette.bg_elevated;
+        w.inactive.bg_fill = palette.bg_elevated;
+        w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border);
+        w.hovered.weak_bg_fill = palette.bg_hover;
+        w.hovered.bg_fill = palette.bg_hover;
+        w.hovered.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border_strong);
+        w.open.weak_bg_fill = palette.bg_hover;
+        w.open.bg_fill = palette.bg_hover;
+        w.open.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border_strong);
+        ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
+        ui.menu_button(title, add_contents);
+    });
+}
+
+fn flat_icon_button(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: &str,
+    enabled: bool,
+    danger_hover: bool,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), sense);
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && (resp.hovered() || resp.has_focus());
+        if hovered {
+            let fill = if danger_hover {
+                palette.danger_soft
+            } else {
+                palette.bg_hover
+            };
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(metrics::RADIUS_INSET), fill);
+        }
+        let fg = if !enabled {
+            palette.text_disabled
+        } else if hovered && danger_hover {
+            palette.danger
+        } else if hovered {
+            palette.text_primary
+        } else if palette.mode.is_dark() {
+            palette.status_fg
+        } else {
+            palette.text_muted
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            egui::FontId::proportional(metrics::FONT_SM),
+            fg,
+        );
+    }
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+fn render_keys_section(
+    ui: &mut Ui,
+    palette: &Palette,
+    form: &mut ProfileForm,
+    show_all_keys: &mut bool,
+) -> bool {
+    let mut changed = false;
+    let visible_count = form.visible_static_keys(false).len();
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("静态变量")
+                    .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                    .color(palette.text_primary),
+            )
+            .on_hover_text("YAML 字段: staticVars");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let toggle_lbl = if *show_all_keys {
+                    format!(
+                        "▼ 收起扩展变量 ({}/{})",
+                        StaticVarKey::ALL.len(),
+                        StaticVarKey::ALL.len()
+                    )
+                } else {
+                    format!(
+                        "▸ 展开全部变量 ({}/{})",
+                        visible_count,
+                        StaticVarKey::ALL.len()
+                    )
+                };
+                if quiet_text_action(ui, palette, &toggle_lbl, false).clicked() {
+                    *show_all_keys = !*show_all_keys;
                 }
             });
-        egui::ComboBox::from_id_salt(format!("{id_salt}_preset"))
-            .selected_text("常用组合...")
-            .width(170.0)
-            .show_ui(ui, |ui| {
-                for (label, spec) in CHAIN_PRESETS {
-                    if ui.button(*label).clicked() {
-                        *steps = spec.split("->").map(str::to_string).collect();
-                        changed = true;
+        });
+        hline(ui, palette);
+    });
+    ui.add_space(6.0);
+
+    let visible = form.visible_static_keys(*show_all_keys);
+    if visible.is_empty() {
+        ui.label(
+            RichText::new("当前加密链无需静态密钥")
+                .size(metrics::FONT_SM)
+                .color(palette.text_muted),
+        );
+        return false;
+    }
+
+    let input_w = (ui.available_width() - FORM_LABEL_W - 196.0).clamp(150.0, 280.0);
+    egui::Grid::new("profile_form_keys")
+        .num_columns(3)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            for key in visible {
+                form_label(ui, palette, key.yaml_name());
+                let val = form.key_value_mut(key);
+                if ui
+                    .add_sized(
+                        [input_w, metrics::CONTROL_H],
+                        egui::TextEdit::singleline(val)
+                            .hint_text(key.hint())
+                            .font(egui::FontId::monospace(metrics::FONT_SM))
+                            .vertical_align(Align::Center),
+                    )
+                    .changed()
+                {
+                    changed = true;
+                }
+                let byte_len = val.len();
+                let (hint_text, hint_color) = key.byte_hint(byte_len, palette);
+                let hint_rt = if byte_len == 0 {
+                    RichText::new(hint_text)
+                        .size(metrics::FONT_SM)
+                        .color(hint_color)
+                } else {
+                    RichText::new(hint_text)
+                        .font(egui::FontId::monospace(metrics::FONT_SM))
+                        .color(hint_color)
+                };
+                ui.label(hint_rt);
+                ui.end_row();
+            }
+        });
+    changed
+}
+
+fn render_channels_pair(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
+    let mut changed = false;
+    let avail_w = ui.available_width();
+    if avail_w >= 640.0 {
+        let orig_spacing = ui.spacing().item_spacing;
+        let col_w = ((avail_w - 16.0) * 0.5).floor().max(260.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    changed |= render_request_section(ui, palette, form);
+                },
+            );
+            ui.allocate_ui_with_layout(
+                egui::vec2(col_w, 0.0),
+                Layout::top_down(Align::LEFT),
+                |ui| {
+                    ui.set_width(col_w);
+                    ui.spacing_mut().item_spacing = orig_spacing;
+                    changed |= render_response_section(ui, palette, form);
+                },
+            );
+        });
+    } else {
+        changed |= render_request_section(ui, palette, form);
+        ui.add_space(12.0);
+        changed |= render_response_section(ui, palette, form);
+    }
+    changed
+}
+
+fn render_template_row(
+    ui: &mut Ui,
+    palette: &Palette,
+    template: &mut String,
+    field_w: f32,
+) -> bool {
+    let mut changed = false;
+    form_label(ui, palette, "信道模板");
+    ui.vertical(|ui| {
+        changed |= ui
+            .add_sized(
+                [field_w, metrics::CONTROL_H],
+                egui::TextEdit::singleline(template)
+                    .hint_text(CHANNEL_TOKEN)
+                    .font(egui::FontId::proportional(metrics::FONT_SM))
+                    .vertical_align(Align::Center),
+            )
+            .changed();
+        if !template.contains(CHANNEL_TOKEN) {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("缺少 @@@CHANNEL")
+                        .size(metrics::FONT_SM)
+                        .color(palette.warning),
+                );
+                if secondary_button(ui, palette, "插入 @@@CHANNEL").clicked() {
+                    if template.is_empty() {
+                        *template = CHANNEL_TOKEN.to_string();
+                    } else {
+                        template.push_str(CHANNEL_TOKEN);
                     }
+                    changed = true;
+                }
+            });
+        }
+    });
+    ui.end_row();
+    changed
+}
+
+fn render_request_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
+    let mut changed = false;
+    flat_section_header(ui, palette, "请求信道");
+    ui.add_space(6.0);
+
+    let field_w = (ui.available_width() - FORM_LABEL_W - 12.0).clamp(150.0, 320.0);
+    egui::Grid::new("profile_form_req")
+        .num_columns(2)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            form_label(ui, palette, "信道载体");
+            egui::ComboBox::from_id_salt("profile_req_channel")
+                .selected_text(form.req_kind.label())
+                .width(field_w)
+                .show_ui(ui, |ui| {
+                    for kind in ReqChannelKind::ALL {
+                        if ui
+                            .selectable_value(&mut form.req_kind, kind, kind.label())
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+
+            if form.req_kind.needs_name() {
+                changed |= form_text_row(
+                    ui,
+                    palette,
+                    "载体参数名",
+                    form.req_kind.default_name(),
+                    &mut form.req_name,
+                    field_w,
+                );
+            }
+            changed |= render_template_row(ui, palette, &mut form.req_template, field_w);
+            changed |= form_text_row(
+                ui,
+                palette,
+                "信道前缀",
+                "可留空，支持 \\xNN",
+                &mut form.req_start_append,
+                field_w,
+            );
+            changed |= form_text_row(
+                ui,
+                palette,
+                "信道后缀",
+                "可留空，支持 \\xNN",
+                &mut form.req_end_append,
+                field_w,
+            );
+            if form.req_kind.is_ascii_channel() {
+                changed |= form_text_row(
+                    ui,
+                    palette,
+                    "固定请求体",
+                    "非信道载体，可留空",
+                    &mut form.req_body_fixed,
+                    field_w,
+                );
+            }
+        });
+
+    ui.add_space(6.0);
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "req_headers",
+            title: "请求头",
+            key_hint: "Header 名",
+            val_hint: "值",
+        },
+        &mut form.req_headers,
+    );
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "req_cookies",
+            title: "Cookie",
+            key_hint: "Cookie 名",
+            val_hint: "值",
+        },
+        &mut form.req_cookies,
+    );
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "req_url_params",
+            title: "URL 参数",
+            key_hint: "参数名",
+            val_hint: "值",
+        },
+        &mut form.req_url_params,
+    );
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "req_form_params",
+            title: "表单参数",
+            key_hint: "参数名",
+            val_hint: "值",
+        },
+        &mut form.req_form_params,
+    );
+    changed
+}
+
+fn render_response_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
+    let mut changed = false;
+    flat_section_header(ui, palette, "响应信道");
+    ui.add_space(6.0);
+
+    let field_w = (ui.available_width() - FORM_LABEL_W - 12.0).clamp(150.0, 320.0);
+    egui::Grid::new("profile_form_resp")
+        .num_columns(2)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            form_label(ui, palette, "响应载体");
+            egui::ComboBox::from_id_salt("profile_resp_channel")
+                .selected_text(form.resp_kind.label())
+                .width(field_w)
+                .show_ui(ui, |ui| {
+                    for kind in RespChannelKind::ALL {
+                        if ui
+                            .selectable_value(&mut form.resp_kind, kind, kind.label())
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    }
+                });
+            ui.end_row();
+
+            if form.resp_kind.needs_name() {
+                form_label(ui, palette, "载体名称");
+                let resp = ui
+                    .add_sized(
+                        [field_w, metrics::CONTROL_H],
+                        egui::TextEdit::singleline(&mut form.resp_name)
+                            .hint_text(form.resp_kind.default_name())
+                            .vertical_align(Align::Center),
+                    )
+                    .on_hover_text("响应 Header 或 Cookie 名称");
+                ui.end_row();
+                changed |= resp.changed();
+            }
+            changed |= render_template_row(ui, palette, &mut form.resp_body_template, field_w);
+            if form.resp_kind == RespChannelKind::Body {
+                changed |= form_text_row(
+                    ui,
+                    palette,
+                    "响应体前缀",
+                    "可留空",
+                    &mut form.resp_body_start,
+                    field_w,
+                );
+                changed |= form_text_row(
+                    ui,
+                    palette,
+                    "响应体后缀",
+                    "可留空",
+                    &mut form.resp_body_end,
+                    field_w,
+                );
+            }
+            changed |= form_text_row(
+                ui,
+                palette,
+                "信道前缀",
+                "可留空",
+                &mut form.resp_start_append,
+                field_w,
+            );
+            changed |= form_text_row(
+                ui,
+                palette,
+                "信道后缀",
+                "可留空",
+                &mut form.resp_end_append,
+                field_w,
+            );
+        });
+
+    ui.add_space(6.0);
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "resp_headers",
+            title: "响应头",
+            key_hint: "Header 名",
+            val_hint: "值",
+        },
+        &mut form.resp_headers,
+    );
+    changed |= kv_collapsing(
+        ui,
+        palette,
+        KvSpec {
+            id_salt: "resp_cookies",
+            title: "响应 Cookie",
+            key_hint: "Cookie 名",
+            val_hint: "值",
+        },
+        &mut form.resp_cookies,
+    );
+    changed
+}
+
+fn advanced_summary(form: &ProfileForm) -> String {
+    let mut active = Vec::new();
+    if !form.request_check.trim().is_empty() {
+        active.push("请求过滤");
+    }
+    if form.merge_basic_header {
+        active.push("合并基础头");
+    }
+    if form.merge_response_cookie {
+        active.push("合并Cookie");
+    }
+    if form.random_ua_enabled {
+        active.push("随机UA");
+    }
+    if form.balance_uris_enabled {
+        active.push("均衡URI");
+    }
+    if form.balance_proxys_enabled {
+        active.push("均衡代理");
+    }
+    if form.use_http_chunk {
+        active.push("Chunk");
+    }
+    if form.enabled_err_retry {
+        active.push("错误重试");
+    }
+    if active.is_empty() {
+        "未启用".to_string()
+    } else {
+        active.join(" · ")
+    }
+}
+
+fn render_advanced_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
+    let mut changed = false;
+    let summary = advanced_summary(form);
+    let heading = format!("高级配置 / 伪装  ·  {summary}");
+    egui::CollapsingHeader::new(
+        RichText::new(heading)
+            .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+            .color(palette.text_primary),
+    )
+    .id_salt("profile_form_advanced_collapse")
+    .default_open(false)
+    .show(ui, |ui| {
+        hline(ui, palette);
+        ui.add_space(6.0);
+        let field_w = (ui.available_width() - FORM_LABEL_W - 24.0).clamp(160.0, 320.0);
+        egui::Grid::new("profile_form_advanced")
+            .num_columns(2)
+            .spacing([8.0, 5.0])
+            .show(ui, |ui| {
+                changed |= form_text_row(
+                    ui,
+                    palette,
+                    "请求检查",
+                    "GetParameter->loginName == admin",
+                    &mut form.request_check,
+                    field_w,
+                );
+                form_label(ui, palette, "头 / Cookie");
+                ui.horizontal_wrapped(|ui| {
+                    changed |= ui
+                        .checkbox(&mut form.merge_basic_header, "合并基础请求头")
+                        .on_hover_text("mergeBasicHeader")
+                        .changed();
+                    changed |= ui
+                        .checkbox(&mut form.merge_response_cookie, "合并响应 Cookie")
+                        .on_hover_text("mergeResponseCookie")
+                        .changed();
+                });
+                ui.end_row();
+
+                form_label(ui, palette, "随机 UA");
+                changed |= ui
+                    .checkbox(&mut form.random_ua_enabled, "启用随机 User-Agent")
+                    .on_hover_text("enabledRandomUserAgent")
+                    .changed();
+                ui.end_row();
+                if form.random_ua_enabled {
+                    form_label(ui, palette, "UA 列表");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::multiline(&mut form.random_ua_list)
+                                .hint_text("每行一个 User-Agent")
+                                .desired_rows(2)
+                                .desired_width(field_w)
+                                .font(egui::FontId::monospace(metrics::FONT_SM)),
+                        )
+                        .changed();
+                    ui.end_row();
+                }
+
+                form_label(ui, palette, "均衡 / 分块");
+                ui.horizontal_wrapped(|ui| {
+                    changed |= ui
+                        .checkbox(&mut form.balance_uris_enabled, "均衡 URI")
+                        .changed();
+                    changed |= ui
+                        .checkbox(&mut form.balance_proxys_enabled, "均衡代理")
+                        .changed();
+                    changed |= ui
+                        .checkbox(&mut form.use_http_chunk, "HTTP Chunk")
+                        .changed();
+                });
+                ui.end_row();
+                if form.balance_uris_enabled {
+                    form_label(ui, palette, "URI 列表");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::multiline(&mut form.balance_uris)
+                                .hint_text("每行一个，支持 /*")
+                                .desired_rows(2)
+                                .desired_width(field_w)
+                                .font(egui::FontId::monospace(metrics::FONT_SM)),
+                        )
+                        .changed();
+                    ui.end_row();
+                }
+                if form.balance_proxys_enabled {
+                    form_label(ui, palette, "代理列表");
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::multiline(&mut form.balance_proxys)
+                                .hint_text("每行一个，http/socks5")
+                                .desired_rows(2)
+                                .desired_width(field_w)
+                                .font(egui::FontId::monospace(metrics::FONT_SM)),
+                        )
+                        .changed();
+                    ui.end_row();
+                }
+                if form.use_http_chunk {
+                    changed |= form_text_row(
+                        ui,
+                        palette,
+                        "分块长度",
+                        "102400",
+                        &mut form.http_chunk_len,
+                        140.0,
+                    );
+                }
+
+                form_label(ui, palette, "错误重试");
+                changed |= ui
+                    .checkbox(&mut form.enabled_err_retry, "启用错误重试")
+                    .on_hover_text("enabledErrRetry")
+                    .changed();
+                ui.end_row();
+                if form.enabled_err_retry {
+                    changed |= form_text_row(
+                        ui,
+                        palette,
+                        "尝试次数",
+                        "5（1 = 不重试）",
+                        &mut form.err_retry_num,
+                        120.0,
+                    );
                 }
             });
     });
     changed
 }
 
-fn render_keys_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(
-        ui,
-        palette,
-        "静态变量 staticVars（密钥 / 绑定键）",
-        |ui, changed| {
-            egui::Grid::new("profile_form_keys")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "xorKey（<16 字节将 MD5 派生）",
-                        "16+ chars",
-                        &mut form.xor_key,
-                        280.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "rc4Key（可留空沿用 xorKey）",
-                        "optional",
-                        &mut form.rc4_key,
-                        280.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "aes128Key（非 16 字节将 MD5 派生）",
-                        "16 bytes",
-                        &mut form.aes128_key,
-                        280.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "aes256Key（非 32 字节将 MD5 派生）",
-                        "32 bytes",
-                        &mut form.aes256_key,
-                        280.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "aes256IV（非 16 字节将 MD5 派生）",
-                        "16 bytes",
-                        &mut form.aes256_iv,
-                        280.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "bindKey（json / form / xml 绑定键）",
-                        "wsnext-bind-key!",
-                        &mut form.bind_key,
-                        280.0,
-                    );
-                });
+struct KvSpec<'a> {
+    id_salt: &'a str,
+    title: &'a str,
+    key_hint: &'a str,
+    val_hint: &'a str,
+}
+
+fn kv_collapsing(
+    ui: &mut Ui,
+    palette: &Palette,
+    spec: KvSpec<'_>,
+    rows: &mut Vec<(String, String)>,
+) -> bool {
+    let mut changed = false;
+    let heading = format!("{} ({})", spec.title, rows.len());
+    egui::CollapsingHeader::new(RichText::new(heading).size(metrics::FONT_SM).color(
+        if rows.is_empty() {
+            palette.text_muted
+        } else {
+            palette.text_primary
         },
-    )
-}
-
-fn render_request_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(ui, palette, "请求信道 request", |ui, changed| {
-        egui::Grid::new("profile_form_req")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new("信道载体")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                egui::ComboBox::from_id_salt("profile_req_channel")
-                    .selected_text(form.req_kind.label())
-                    .width(220.0)
-                    .show_ui(ui, |ui| {
-                        for kind in ReqChannelKind::ALL {
-                            if ui
-                                .selectable_value(&mut form.req_kind, kind, kind.label())
-                                .changed()
-                            {
-                                *changed = true;
-                            }
-                        }
-                    });
-                ui.end_row();
-
-                if form.req_kind.needs_name() {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "参数 / 头 / Cookie 名称",
-                        form.req_kind.default_name(),
-                        &mut form.req_name,
-                        220.0,
-                    );
-                }
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道模板（须含 @@@CHANNEL）",
-                    "@@@CHANNEL",
-                    &mut form.req_template,
-                    340.0,
-                );
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道前追加 requestChannelStartAppend",
-                    "可留空，支持 \\xNN",
-                    &mut form.req_start_append,
-                    220.0,
-                );
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道后追加 requestChannelEndAppend",
-                    "可留空，支持 \\xNN",
-                    &mut form.req_end_append,
-                    220.0,
-                );
-                if form.req_kind.is_ascii_channel() {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "固定请求体（非信道载体）",
-                        "可留空",
-                        &mut form.req_body_fixed,
-                        280.0,
-                    );
-                }
-            });
-
-        if !form.req_kind.is_ascii_channel() {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("请求头 requestHeaders")
-                    .size(11.5)
-                    .color(palette.text_muted),
-            );
-            *changed |= kv_editor(ui, "req_headers", &mut form.req_headers, "Header 名", "值");
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Cookie requestCookies")
-                    .size(11.5)
-                    .color(palette.text_muted),
-            );
-            *changed |= kv_editor(ui, "req_cookies", &mut form.req_cookies, "Cookie 名", "值");
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("URL 参数 requestUrlParameters")
-                    .size(11.5)
-                    .color(palette.text_muted),
-            );
-            *changed |= kv_editor(
-                ui,
-                "req_url_params",
-                &mut form.req_url_params,
-                "参数名",
-                "值",
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("表单参数 requestFormParameters")
-                    .size(11.5)
-                    .color(palette.text_muted),
-            );
-            *changed |= kv_editor(
-                ui,
-                "req_form_params",
-                &mut form.req_form_params,
-                "参数名",
-                "值",
-            );
-        }
-    })
-}
-
-fn render_response_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(ui, palette, "响应信道 response", |ui, changed| {
-        egui::Grid::new("profile_form_resp")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "响应状态码 responseCode",
-                    "200（0 = 不校验）",
-                    &mut form.response_code,
-                    120.0,
-                );
-                ui.label(
-                    RichText::new("响应信道")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                egui::ComboBox::from_id_salt("profile_resp_channel")
-                    .selected_text(form.resp_kind.label())
-                    .width(200.0)
-                    .show_ui(ui, |ui| {
-                        for kind in RespChannelKind::ALL {
-                            if ui
-                                .selectable_value(&mut form.resp_kind, kind, kind.label())
-                                .changed()
-                            {
-                                *changed = true;
-                            }
-                        }
-                    });
-                ui.end_row();
-
-                if form.resp_kind.needs_name() {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "响应头 / Cookie 名称",
-                        form.resp_kind.default_name(),
-                        &mut form.resp_name,
-                        220.0,
-                    );
-                }
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道模板（须含 @@@CHANNEL）",
-                    "@@@CHANNEL",
-                    &mut form.resp_body_template,
-                    340.0,
-                );
-                if form.resp_kind == RespChannelKind::Body {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "响应体前缀 responseBodyStartAppend",
-                        "可留空",
-                        &mut form.resp_body_start,
-                        240.0,
-                    );
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "响应体后缀 responseBodyEndAppend",
-                        "可留空",
-                        &mut form.resp_body_end,
-                        240.0,
-                    );
-                }
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道前缀 responseChannelStartAppend",
-                    "可留空",
-                    &mut form.resp_start_append,
-                    220.0,
-                );
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "信道后缀 responseChannelEndAppend",
-                    "可留空",
-                    &mut form.resp_end_append,
-                    220.0,
-                );
-            });
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("响应头 responseHeaders（非信道条目）")
-                .size(11.5)
-                .color(palette.text_muted),
-        );
-        *changed |= kv_editor(
+    ))
+    .id_salt(format!("profile_kv_{}", spec.id_salt))
+    .default_open(!rows.is_empty())
+    .show(ui, |ui| {
+        changed |= kv_editor(
             ui,
-            "resp_headers",
-            &mut form.resp_headers,
-            "Header 名",
-            "值",
+            palette,
+            spec.id_salt,
+            rows,
+            spec.key_hint,
+            spec.val_hint,
         );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new("响应 Cookie responseCookies（非信道条目）")
-                .size(11.5)
-                .color(palette.text_muted),
-        );
-        *changed |= kv_editor(
-            ui,
-            "resp_cookies",
-            &mut form.resp_cookies,
-            "Cookie 名",
-            "值",
-        );
-    })
-}
-
-fn render_advanced_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
-    form_section(ui, palette, "高级配置 / 伪装", |ui, changed| {
-        egui::Grid::new("profile_form_advanced")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                *changed |= form_text_row(
-                    ui,
-                    palette,
-                    "请求检查 requestCheck（内存马过滤）",
-                    "GetParameter->loginName == admin",
-                    &mut form.request_check,
-                    320.0,
-                );
-                ui.label(
-                    RichText::new("基础头 / Cookie 合并")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                ui.horizontal(|ui| {
-                    *changed |= ui
-                        .checkbox(&mut form.merge_basic_header, "mergeBasicHeader")
-                        .changed();
-                    *changed |= ui
-                        .checkbox(&mut form.merge_response_cookie, "mergeResponseCookie")
-                        .changed();
-                });
-                ui.end_row();
-                ui.label(
-                    RichText::new("随机 User-Agent")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                *changed |= ui
-                    .checkbox(&mut form.random_ua_enabled, "启用 enabledRandomUserAgent")
-                    .changed();
-                ui.end_row();
-                if form.random_ua_enabled {
-                    ui.label(
-                        RichText::new("UA 列表（每行一个）")
-                            .size(12.0)
-                            .color(palette.text_muted),
-                    );
-                    *changed |= ui
-                        .add(
-                            egui::TextEdit::multiline(&mut form.random_ua_list)
-                                .desired_rows(2)
-                                .desired_width(320.0)
-                                .font(egui::TextStyle::Monospace),
-                        )
-                        .changed();
-                    ui.end_row();
-                }
-                ui.label(
-                    RichText::new("均衡 URI / 代理")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                ui.horizontal(|ui| {
-                    *changed |= ui
-                        .checkbox(&mut form.balance_uris_enabled, "均衡 URI")
-                        .changed();
-                    *changed |= ui
-                        .checkbox(&mut form.balance_proxys_enabled, "均衡代理")
-                        .changed();
-                    *changed |= ui
-                        .checkbox(&mut form.use_http_chunk, "HTTP Chunk")
-                        .changed();
-                });
-                ui.end_row();
-                if form.balance_uris_enabled {
-                    ui.label(
-                        RichText::new("URIs（每行一个，支持 /*）")
-                            .size(12.0)
-                            .color(palette.text_muted),
-                    );
-                    *changed |= ui
-                        .add(
-                            egui::TextEdit::multiline(&mut form.balance_uris)
-                                .desired_rows(2)
-                                .desired_width(320.0)
-                                .font(egui::TextStyle::Monospace),
-                        )
-                        .changed();
-                    ui.end_row();
-                }
-                if form.balance_proxys_enabled {
-                    ui.label(
-                        RichText::new("代理列表（每行一个，http/socks5）")
-                            .size(12.0)
-                            .color(palette.text_muted),
-                    );
-                    *changed |= ui
-                        .add(
-                            egui::TextEdit::multiline(&mut form.balance_proxys)
-                                .desired_rows(2)
-                                .desired_width(320.0)
-                                .font(egui::TextStyle::Monospace),
-                        )
-                        .changed();
-                    ui.end_row();
-                }
-                if form.use_http_chunk {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "分块长度 httpChunkLen",
-                        "102400",
-                        &mut form.http_chunk_len,
-                        140.0,
-                    );
-                }
-                ui.label(
-                    RichText::new("错误重试 / 负载均衡重连")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-                *changed |= ui
-                    .checkbox(&mut form.enabled_err_retry, "启用 enabledErrRetry")
-                    .changed();
-                ui.end_row();
-                if form.enabled_err_retry {
-                    *changed |= form_text_row(
-                        ui,
-                        palette,
-                        "总尝试次数 errRetryNum（1=不重试）",
-                        "5",
-                        &mut form.err_retry_num,
-                        120.0,
-                    );
-                }
-            });
-    })
+    });
+    changed
 }
 
 fn kv_editor(
     ui: &mut Ui,
+    palette: &Palette,
     id_salt: &str,
     rows: &mut Vec<(String, String)>,
     key_hint: &str,
     val_hint: &str,
 ) -> bool {
     let mut changed = false;
-    let mut remove: Option<usize> = None;
-    let mut add = false;
-    for (idx, (k, v)) in rows.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
-            if ui
-                .add(
-                    egui::TextEdit::singleline(k)
-                        .hint_text(key_hint)
-                        .desired_width(150.0),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-            if ui
-                .add(
-                    egui::TextEdit::singleline(v)
-                        .hint_text(val_hint)
-                        .desired_width(240.0),
-                )
-                .changed()
-            {
-                changed = true;
-            }
-            if ui.small_button("✕").on_hover_text("移除").clicked() {
-                remove = Some(idx);
-            }
-        });
-    }
-    if let Some(i) = remove {
-        rows.remove(i);
-        changed = true;
-    }
-    ui.horizontal(|ui| {
-        if ui.button(format!("+ 添加 ({id_salt})")).clicked() {
-            add = true;
+    ui.push_id(id_salt, |ui| {
+        let avail = ui.available_width().max(220.0);
+        let key_w = (avail * 0.36).clamp(90.0, 150.0);
+        let val_w = (avail - key_w - 38.0).clamp(100.0, 240.0);
+        let mut remove: Option<usize> = None;
+        for (idx, (k, v)) in rows.iter_mut().enumerate() {
+            ui.push_id(idx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_sized(
+                            [key_w, metrics::CONTROL_H],
+                            egui::TextEdit::singleline(k)
+                                .hint_text(key_hint)
+                                .vertical_align(Align::Center),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .add_sized(
+                            [val_w, metrics::CONTROL_H],
+                            egui::TextEdit::singleline(v)
+                                .hint_text(val_hint)
+                                .vertical_align(Align::Center),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if flat_icon_button(ui, palette, "×", true, true)
+                        .on_hover_text("移除")
+                        .clicked()
+                    {
+                        remove = Some(idx);
+                    }
+                });
+            });
+        }
+        if let Some(i) = remove {
+            rows.remove(i);
+            changed = true;
+        }
+        if secondary_button(ui, palette, "+ 添加").clicked() {
+            rows.push((String::new(), String::new()));
+            changed = true;
         }
     });
-    if add {
-        rows.push((String::new(), String::new()));
-        changed = true;
+    changed
+}
+
+fn toolbar_sep(ui: &mut Ui, palette: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(5.0, 16.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::pos2(rect.center().x, rect.top() + 1.0),
+            egui::pos2(rect.center().x, rect.bottom() - 1.0),
+        ],
+        Stroke::new(metrics::STROKE_UI, palette.divider),
+    );
+}
+
+fn render_profile_name_bar(
+    ui: &mut Ui,
+    palette: &Palette,
+    active_name: &mut String,
+    dirty: bool,
+    viewing_sample: bool,
+) -> bool {
+    ui.label(
+        RichText::new("配置名称")
+            .size(metrics::FONT_SM)
+            .color(palette.text_muted),
+    );
+    let changed = ui
+        .add_sized(
+            [156.0, metrics::CONTROL_H],
+            egui::TextEdit::singleline(active_name)
+                .hint_text("profile_name")
+                .vertical_align(Align::Center),
+        )
+        .changed();
+    if dirty {
+        status_dot_label(ui, palette.warning, "未保存", palette.text_muted);
+    } else if viewing_sample {
+        ui.label(
+            RichText::new("· 内置预设")
+                .size(metrics::FONT_SM)
+                .color(palette.text_muted),
+        )
+        .on_hover_text("内置预设不可覆写，修改后可点击「另存为」保存为自定义配置");
     }
     changed
 }
 
-fn render_profile_name_bar(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState) {
-    ui.label(
-        RichText::new("配置名称:")
-            .size(12.5)
-            .color(palette.text_muted),
-    );
-    if ui
-        .add_sized(
-            [165.0, 24.0],
-            egui::TextEdit::singleline(&mut page.active_name).hint_text("profile_name"),
-        )
-        .changed()
-    {
-        page.dirty = true;
-    }
-    if page.dirty {
-        status_badge(ui, palette, "未保存", BadgeTone::Warning);
-    } else if page.viewing_sample {
-        status_badge(ui, palette, "内置预设 · 可另存", BadgeTone::Info);
-    }
+fn secondary_button_enabled(
+    ui: &mut Ui,
+    palette: &Palette,
+    enabled: bool,
+    text: &str,
+) -> egui::Response {
+    ui.add_enabled_ui(enabled, |ui| {
+        if !enabled {
+            let ni = &mut ui.visuals_mut().widgets.noninteractive;
+            ni.weak_bg_fill = palette.bg_elevated;
+            ni.bg_fill = palette.bg_elevated;
+            ni.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border_strong);
+        }
+        secondary_button(ui, palette, text)
+    })
+    .inner
 }
 
 fn render_profile_actions_bar(
@@ -2319,116 +3797,155 @@ fn render_profile_actions_bar(
     state: &mut DesktopAppState,
     page: &mut ProfilesPageState,
 ) {
-    let can_save = !page.active_name.trim().is_empty()
-        && !page.yaml_body.trim().is_empty()
-        && page.pending_save.is_none();
-    if ui
-        .add_enabled_ui(can_save, |ui| {
-            let save_lbl = if page.pending_save.is_some() {
-                "保存中..."
-            } else if page.viewing_sample && !page.dirty {
-                "另存为配置"
-            } else {
-                "校验并保存"
-            };
-            primary_button(ui, palette, save_lbl)
-        })
-        .inner
-        .on_hover_text("校验并保存流量配置 (Ctrl+S)")
-        .clicked()
-    {
-        let name = page.active_name.trim().to_string();
-        page.pending_save = Some(state.backend.save_c2_profile(name, page.yaml_body.clone()));
-    }
-
-    let can_validate = !page.yaml_body.trim().is_empty() && page.pending_validate.is_none();
-    if ui
-        .add_enabled_ui(can_validate, |ui| secondary_button(ui, palette, "校验"))
-        .inner
-        .clicked()
-    {
-        let name = if page.active_name.trim().is_empty() {
-            "draft".to_string()
-        } else {
-            page.active_name.trim().to_string()
-        };
-        page.pending_validate = Some(
-            state
-                .backend
-                .validate_c2_profile(name, page.yaml_body.clone()),
-        );
+    // Visual order (left-to-right): [删除(L2)] | [导入][导出][还原] | [校验] [保存/另存为(主)]
+    // Inside responsive_bar wide mode (Layout::right_to_left), emit in reverse so primary
+    // Save / Save As anchors cleanly on the far right.
+    #[derive(Clone, Copy)]
+    enum ActionItem {
+        Delete,
+        SepAfterDelete,
+        Import,
+        Export,
+        Revert,
+        SepBeforeValidate,
+        Validate,
+        Save,
     }
 
     let can_delete = !page.active_name.trim().is_empty()
         && page.profiles.iter().any(|p| p == page.active_name.trim());
-    if can_delete && danger_button(ui, palette, "删除").clicked() {
-        page.confirm_delete = Some(page.active_name.trim().to_string());
-    }
+    let order = [
+        ActionItem::Delete,
+        ActionItem::SepAfterDelete,
+        ActionItem::Import,
+        ActionItem::Export,
+        ActionItem::Revert,
+        ActionItem::SepBeforeValidate,
+        ActionItem::Validate,
+        ActionItem::Save,
+    ];
+    let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
+    let len = order.len();
 
-    if secondary_button(ui, palette, "导出...").clicked() && !page.yaml_body.is_empty() {
-        let fname = if page.active_name.trim().is_empty() {
-            "profile.yaml".to_string()
+    for step in 0..len {
+        let item = if rtl {
+            order[len - 1 - step]
         } else {
-            format!("{}.yaml", page.active_name.trim())
+            order[step]
         };
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("导出 C2Profile YAML")
-            .set_file_name(&fname)
-            .save_file()
-        {
-            match std::fs::write(&path, page.yaml_body.as_bytes()) {
-                Ok(_) => state.toast_success(format!("已导出至 {}", path.display())),
-                Err(e) => state.toast_error(format!("导出失败: {e}")),
+        match item {
+            ActionItem::Delete => {
+                if can_delete && danger_button(ui, palette, "删除").clicked() {
+                    page.confirm_delete = Some(page.active_name.trim().to_string());
+                }
             }
-        }
-    }
-
-    if secondary_button(ui, palette, "导入...").clicked() {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("导入 C2Profile YAML")
-            .add_filter("Profile / YAML", &["yaml", "yml", "profile", "txt"])
-            .pick_file()
-        {
-            match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    let stem = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("imported_profile")
-                        .to_string();
-                    page.active_name = stem.clone();
-                    page.yaml_body = text.clone();
-                    page.original_body = text.clone();
-                    page.dirty = true;
-                    page.viewing_sample = false;
+            ActionItem::SepAfterDelete => {
+                if can_delete {
+                    toolbar_sep(ui, palette);
+                }
+            }
+            ActionItem::Import => {
+                if secondary_button(ui, palette, "导入").clicked() {
+                    if let Some(path) = rfd::FileDialog::new()
+                        .set_title("导入 C2Profile YAML")
+                        .add_filter("Profile / YAML", &["yaml", "yml", "profile", "txt"])
+                        .pick_file()
+                    {
+                        match std::fs::read_to_string(&path) {
+                            Ok(text) => {
+                                let stem = path
+                                    .file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("imported_profile")
+                                    .to_string();
+                                page.active_name = stem.clone();
+                                page.yaml_body = text.clone();
+                                page.original_body = text.clone();
+                                page.dirty = true;
+                                page.viewing_sample = false;
+                                page.pending_switch = None;
+                                page.error_message = None;
+                                page.last_summary = None;
+                                page.sync_form_from_yaml();
+                                page.pending_validate =
+                                    Some(state.backend.validate_c2_profile(stem, text));
+                            }
+                            Err(e) => state.toast_error(format!("读取失败: {e}")),
+                        }
+                    }
+                }
+            }
+            ActionItem::Export => {
+                let can_export = !page.yaml_body.is_empty();
+                if secondary_button_enabled(ui, palette, can_export, "导出").clicked() {
+                    export_yaml_dialog(state, &page.active_name, &page.yaml_body);
+                }
+            }
+            ActionItem::Revert => {
+                let can_revert =
+                    !page.original_body.is_empty() && page.yaml_body != page.original_body;
+                if secondary_button_enabled(ui, palette, can_revert, "还原")
+                    .on_hover_text("还原为上次载入/保存的 YAML 内容")
+                    .clicked()
+                {
+                    page.yaml_body = page.original_body.clone();
+                    page.dirty = false;
+                    page.pending_switch = None;
                     page.error_message = None;
                     page.last_summary = None;
                     page.sync_form_from_yaml();
-                    page.pending_validate = Some(state.backend.validate_c2_profile(stem, text));
+                    if !page.active_name.trim().is_empty() {
+                        page.pending_validate =
+                            Some(state.backend.validate_c2_profile(
+                                page.active_name.clone(),
+                                page.yaml_body.clone(),
+                            ));
+                    }
                 }
-                Err(e) => state.toast_error(format!("读取失败: {e}")),
             }
-        }
-    }
-
-    let can_revert = !page.original_body.is_empty() && page.yaml_body != page.original_body;
-    if ui
-        .add_enabled_ui(can_revert, |ui| secondary_button(ui, palette, "还原"))
-        .inner
-        .on_hover_text("还原为上次载入/保存的 YAML 内容")
-        .clicked()
-    {
-        page.yaml_body = page.original_body.clone();
-        page.dirty = false;
-        page.error_message = None;
-        page.last_summary = None;
-        page.sync_form_from_yaml();
-        if !page.active_name.trim().is_empty() {
-            page.pending_validate = Some(
-                state
-                    .backend
-                    .validate_c2_profile(page.active_name.clone(), page.yaml_body.clone()),
-            );
+            ActionItem::SepBeforeValidate => {
+                toolbar_sep(ui, palette);
+            }
+            ActionItem::Validate => {
+                let can_validate =
+                    !page.yaml_body.trim().is_empty() && page.pending_validate.is_none();
+                if secondary_button_enabled(ui, palette, can_validate, "校验").clicked() {
+                    let name = if page.active_name.trim().is_empty() {
+                        "draft".to_string()
+                    } else {
+                        page.active_name.trim().to_string()
+                    };
+                    page.pending_validate = Some(
+                        state
+                            .backend
+                            .validate_c2_profile(name, page.yaml_body.clone()),
+                    );
+                }
+            }
+            ActionItem::Save => {
+                let can_save = !page.active_name.trim().is_empty()
+                    && !page.yaml_body.trim().is_empty()
+                    && page.pending_save.is_none();
+                if ui
+                    .add_enabled_ui(can_save, |ui| {
+                        let save_lbl = if page.pending_save.is_some() {
+                            "保存中..."
+                        } else if page.viewing_sample && !page.dirty {
+                            "另存为"
+                        } else {
+                            "保存"
+                        };
+                        primary_button(ui, palette, save_lbl)
+                    })
+                    .inner
+                    .on_hover_text("校验并保存流量配置 (Ctrl+S)")
+                    .clicked()
+                {
+                    let name = page.active_name.trim().to_string();
+                    page.pending_save =
+                        Some(state.backend.save_c2_profile(name, page.yaml_body.clone()));
+                }
+            }
         }
     }
 }
@@ -2437,6 +3954,7 @@ fn render_profile_actions_bar(
 mod tests {
     use super::*;
     use crate::backend::BackendHandle;
+    use crate::ui::theme::ThemeMode;
 
     #[test]
     fn extra_and_new_c2_profile_samples_parse_non_raw_chains() {
@@ -2487,5 +4005,210 @@ mod tests {
             assert_eq!(form.req_kind, form2.req_kind, "{name} req_kind");
             assert_eq!(form.resp_kind, form2.resp_kind, "{name} resp_kind");
         }
+    }
+
+    fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::epaint::Shape::Text(t) => out.push(t.galley.text().to_string()),
+            egui::epaint::Shape::Vec(v) => {
+                for child in v {
+                    collect_shape_texts(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn required_static_keys_and_no_id_salt_leak_and_dirty_switch_guard() {
+        // 1. Required & visible staticVars resolution from chains
+        assert_eq!(
+            required_static_keys(
+                &["xor".to_string(), "base64".to_string()],
+                &["xor".to_string(), "base64".to_string()],
+            ),
+            vec!["xorKey"]
+        );
+        assert_eq!(
+            required_static_keys(
+                &["rc4".to_string(), "base64".to_string(), "json".to_string()],
+                &["rc4".to_string(), "json".to_string()],
+            ),
+            vec!["rc4Key", "bindKey"]
+        );
+        assert_eq!(
+            required_static_keys(
+                &["aes128".to_string(), "hex".to_string()],
+                &["base64".to_string(), "pngidat".to_string()],
+            ),
+            vec!["aes128Key"]
+        );
+        assert_eq!(
+            required_static_keys(
+                &["aes256".to_string(), "base64".to_string()],
+                &["xml".to_string()],
+            ),
+            vec!["aes256Key", "aes256IV", "bindKey"]
+        );
+        assert!(required_static_keys(&["raw".to_string()], &["base64".to_string()]).is_empty());
+
+        let sample_form = ProfileForm {
+            request_chain: vec!["xor".to_string(), "base64".to_string()],
+            response_chain: vec!["xor".to_string(), "base64".to_string()],
+            xor_key: "0123456789abcdef".to_string(),
+            bind_key: "non-empty-bind".to_string(),
+            ..ProfileForm::default()
+        };
+        assert_eq!(
+            sample_form.visible_static_keys(false),
+            vec![StaticVarKey::XorKey, StaticVarKey::BindKey]
+        );
+        assert_eq!(sample_form.visible_static_keys(true).len(), 6);
+
+        // 2. Headless render (Dark & Light) must render kv_editor without leaking ({id_salt})
+        let yaml_with_headers = concat!(
+            "supportPayload:\n",
+            "  - java\n",
+            "requestEncryptionChain: xor->base64\n",
+            "responseDecryptionChain: xor->base64\n",
+            "staticVars:\n",
+            "  xorKey: \"0123456789abcdef\"\n",
+            "request:\n",
+            "  requestMethod: POST\n",
+            "  requestBodyEnum: FormParameters\n",
+            "  requestFormParameters:\n",
+            "    payload: \"@@@CHANNEL\"\n",
+            "  requestHeaders:\n",
+            "    X-Custom-Req: \"1\"\n",
+            "response:\n",
+            "  responseCode: 200\n",
+            "  responseBody: \"@@@CHANNEL\"\n",
+            "  responseHeaders:\n",
+            "    X-Custom-Resp: \"1\"\n",
+        );
+
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let saved = backend
+            .save_c2_profile("hdr_test", yaml_with_headers)
+            .wait_blocking()
+            .expect("save hdr_test");
+        assert!(saved.valid, "hdr_test invalid: {:?}", saved.error);
+
+        let mut state = DesktopAppState::new(backend);
+        let mut seeded = ProfilesPageState {
+            initialized: true,
+            profiles: vec!["hdr_test".to_string()],
+            active_name: "hdr_test".to_string(),
+            yaml_body: yaml_with_headers.to_string(),
+            original_body: yaml_with_headers.to_string(),
+            editor_tab: EditorTab::Form,
+            ..Default::default()
+        };
+        seeded.sync_form_from_yaml();
+        assert!(seeded.form.is_some());
+        save_page_state(&mut state, STATE_KEY, seeded);
+
+        let ctx = egui::Context::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 1200.0),
+            )),
+            ..Default::default()
+        };
+
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            state.theme = mode;
+            theme::apply_theme(&ctx, mode);
+            let out = ctx.run(raw_input.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render(ui, &mut state);
+                });
+            });
+            let mut texts = Vec::new();
+            for clipped in &out.shapes {
+                collect_shape_texts(&clipped.shape, &mut texts);
+            }
+            assert!(
+                texts.iter().any(|t| t == "+ 添加"),
+                "expected clean '+ 添加' button in {mode:?}; got {:?}",
+                texts
+            );
+            for leak in [
+                "(req_headers)",
+                "(resp_headers)",
+                "(req_cookies)",
+                "(resp_cookies)",
+                "(req_url_params)",
+                "(req_form_params)",
+            ] {
+                assert!(
+                    !texts.iter().any(|t| t.contains(leak)),
+                    "leaked debug id_salt '{leak}' in {mode:?}"
+                );
+            }
+        }
+
+        // 3. Dirty switch guard records pending_switch without silently discarding edits
+        let mut page = take_page_state::<ProfilesPageState>(&mut state, STATE_KEY);
+        page.yaml_body = "edited_unsaved_yaml".to_string();
+        page.dirty = true;
+        page.request_switch(
+            PendingSwitch::SavedProfile("other_profile".to_string()),
+            &mut state,
+        );
+        assert_eq!(page.active_name, "hdr_test");
+        assert_eq!(page.yaml_body, "edited_unsaved_yaml");
+        assert!(page.dirty);
+        assert_eq!(
+            page.pending_switch,
+            Some(PendingSwitch::SavedProfile("other_profile".to_string()))
+        );
+
+        page.request_switch(
+            PendingSwitch::Preset {
+                name: "xor_raw".to_string(),
+                body: "preset_body".to_string(),
+            },
+            &mut state,
+        );
+        assert_eq!(page.active_name, "hdr_test");
+        assert_eq!(page.yaml_body, "edited_unsaved_yaml");
+        assert_eq!(
+            page.pending_switch,
+            Some(PendingSwitch::Preset {
+                name: "xor_raw".to_string(),
+                body: "preset_body".to_string(),
+            })
+        );
+
+        save_page_state(&mut state, STATE_KEY, page);
+        let out = ctx.run(raw_input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                render(ui, &mut state);
+            });
+        });
+        let mut guard_texts = Vec::new();
+        for clipped in &out.shapes {
+            collect_shape_texts(&clipped.shape, &mut guard_texts);
+        }
+        assert!(
+            guard_texts
+                .iter()
+                .any(|t| t.contains("放弃未保存修改并切换")),
+            "expected dirty switch confirmation bar; got {:?}",
+            guard_texts
+        );
+        assert!(
+            guard_texts.iter().any(|t| t == "先保存"),
+            "expected '先保存' action on dirty switch bar"
+        );
+
+        let mut clean_page = ProfilesPageState::default();
+        assert_eq!(
+            clean_page.guard_or_take_switch(PendingSwitch::SavedProfile("beta".to_string())),
+            Some(PendingSwitch::SavedProfile("beta".to_string()))
+        );
+        assert!(clean_page.pending_switch.is_none());
     }
 }

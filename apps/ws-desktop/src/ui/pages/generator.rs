@@ -9,17 +9,19 @@ use crate::backend::{
     RegisterTemplateResult,
 };
 use crate::ui::components::{
-    error_banner, format_bytes, primary_button, secondary_button, status_badge, BadgeTone,
+    centered_empty_state, error_banner, flat_section_header, format_bytes, ghost_button, hline,
+    primary_button, secondary_button, toolbar_strip, underline_tab, vline,
 };
 use crate::ui::pages::{
-    compact_toolbar, copy_with_toast, ctrl_f_pressed, desktop_tab_button, detect_code_lang,
-    numbered_code_area, save_page_state, search_input_focusable, take_page_state, CodeAreaSpec,
-    CodeLang,
+    compact_toolbar, copy_with_toast, ctrl_f_pressed, detect_code_lang, numbered_code_area,
+    save_page_state, search_input_focusable, take_page_state, CodeAreaSpec, CodeLang,
 };
-use crate::ui::state::DesktopAppState;
-use crate::ui::theme::Palette;
+use crate::ui::state::{DesktopAppState, ToolWindowKind, UiEvent};
+use crate::ui::theme::{self, metrics, Palette};
 
 const STATE_KEY: &str = "page:generator";
+const PREVIEW_CHAR_LIMIT: usize = 16_000;
+const WIDE_SPLIT_THRESHOLD: f32 = 960.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum TemplateCategory {
@@ -79,12 +81,99 @@ pub(crate) const JSP_OBFUSCATION_OPTIONS: &[(&str, &str)] = &[
     ("JSP转义 - 随机+双重混淆", "jsp_escapes_random_double"),
 ];
 
-fn obfuscation_label(id: &str) -> &'static str {
-    JSP_OBFUSCATION_OPTIONS
-        .iter()
-        .find(|(_, v)| *v == id)
-        .map(|(label, _)| *label)
-        .unwrap_or("关闭")
+fn obfuscation_label(id: &str) -> &str {
+    if let Some((label, _)) = JSP_OBFUSCATION_OPTIONS.iter().find(|(_, v)| *v == id) {
+        return label;
+    }
+    match id {
+        "" | "none" => "关闭",
+        "jsp_none" => "JSP 原样 (jsp_none)",
+        "jsp_escapes" => "JSP 转义 (jsp_escapes)",
+        other => other,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PreviewTab {
+    #[default]
+    Output,
+    TemplateSource,
+    DecodeSource,
+}
+
+impl PreviewTab {
+    fn label(self) -> &'static str {
+        match self {
+            PreviewTab::Output => "生成结果",
+            PreviewTab::TemplateSource => "模板源码",
+            PreviewTab::DecodeSource => "解码器源码",
+        }
+    }
+}
+
+fn filename_extension(filename: &str) -> Option<String> {
+    let trimmed = filename.trim();
+    let (_, ext) = trimmed.rsplit_once('.')?;
+    let ext = ext.trim().to_ascii_lowercase();
+    if ext.is_empty() || ext.contains('/') || ext.contains('\\') {
+        None
+    } else {
+        Some(ext)
+    }
+}
+
+/// Detects syntax highlighting language, prioritizing `output_filename` extension
+/// before falling back to the selected template path hint.
+fn detect_generator_code_lang(output_filename: &str, selected_template: &str) -> CodeLang {
+    let fname = output_filename.trim();
+    if !fname.is_empty() {
+        let lang = detect_code_lang(fname);
+        if lang != CodeLang::Auto {
+            return lang;
+        }
+    }
+    let tpl = selected_template.trim();
+    if !tpl.is_empty() {
+        return detect_code_lang(tpl);
+    }
+    CodeLang::Auto
+}
+
+fn format_full_output_text(out: &GeneratePayloadResponse) -> String {
+    out.preview.clone().unwrap_or_else(|| {
+        format!(
+            "[二进制载荷: {}]\n\n{}",
+            format_bytes(out.size as u64),
+            hex_preview(&out.data, 512)
+        )
+    })
+}
+
+/// Returns the complete payload text to copy for the Output tab.
+/// When not manually edited, always returns the full generated payload
+/// (`out.preview`) rather than any truncated display slice.
+fn payload_text_to_copy(page: &GeneratorPageState) -> Option<String> {
+    if page.preview_edited {
+        return (!page.preview_text.is_empty()).then(|| page.preview_text.clone());
+    }
+    if let Some(ref out) = page.last_output {
+        return Some(format_full_output_text(out));
+    }
+    (!page.preview_text.is_empty()).then(|| page.preview_text.clone())
+}
+
+fn format_credentials_snippet(page: &GeneratorPageState) -> String {
+    let mut lines = vec![
+        format!("pass: {}", page.var_pass.trim()),
+        format!("key: {}", page.var_key.trim()),
+    ];
+    if !page.selected_c2_profile.trim().is_empty() {
+        lines.push(format!("c2_profile: {}", page.selected_c2_profile.trim()));
+    }
+    if !page.output_filename.trim().is_empty() {
+        lines.push(format!("filename: {}", page.output_filename.trim()));
+    }
+    lines.join("\n")
 }
 
 fn first_template_for_category(
@@ -120,6 +209,9 @@ fn sync_selected_to_category(state: &mut DesktopAppState, page: &mut GeneratorPa
     if let Some(next_tpl) = first_template_for_category(cat_data, page.category) {
         select_template(state, page, next_tpl);
     } else {
+        if !page.selected_template.is_empty() {
+            page.mark_params_dirty();
+        }
         page.selected_template.clear();
         page.template_source_text = None;
         page.decode_source_text = None;
@@ -147,7 +239,8 @@ struct GeneratorPageState {
 
     template_source_text: Option<String>,
     decode_source_text: Option<String>,
-    show_source: bool,
+    preview_tab: PreviewTab,
+    params_dirty: bool,
     wrap_lines: bool,
 
     last_output: Option<GeneratePayloadResponse>,
@@ -182,6 +275,42 @@ impl GeneratorPageState {
             self.file_type = "jsp".to_string();
         }
     }
+
+    fn mark_params_dirty(&mut self) {
+        if self.last_output.is_some() {
+            self.params_dirty = true;
+        }
+    }
+
+    fn apply_generated_output(&mut self, out: GeneratePayloadResponse) {
+        self.gen_error = None;
+        let full_preview = format_full_output_text(&out);
+        let total_chars = full_preview.chars().count();
+        if total_chars > PREVIEW_CHAR_LIMIT {
+            let head: String = full_preview.chars().take(PREVIEW_CHAR_LIMIT).collect();
+            self.preview_text = format!(
+                "{head}\n\n... [预览已截断：完整载荷 {} / {} 字符，点击「保存...」或「复制」获取完整内容]",
+                format_bytes(out.size as u64),
+                total_chars
+            );
+            self.preview_view_truncated = true;
+        } else {
+            self.preview_text = full_preview;
+            self.preview_view_truncated = false;
+        }
+        self.preview_edited = false;
+        self.params_dirty = false;
+        self.preview_tab = PreviewTab::Output;
+        self.last_output = Some(out);
+    }
+
+    fn restore_preview_from_output(&mut self) {
+        if let Some(out) = self.last_output.clone() {
+            let dirty = self.params_dirty;
+            self.apply_generated_output(out);
+            self.params_dirty = dirty;
+        }
+    }
 }
 
 pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
@@ -205,27 +334,133 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
         }
     }
 
+    // 快捷键：Ctrl+Enter 生成、Ctrl+S 保存生成载荷
+    let generating = page.pending_generate.is_some();
+    if !generating
+        && !page.selected_template.is_empty()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+    {
+        trigger_generate(state, &mut page);
+    }
+    if page.last_output.is_some()
+        && page.pending_save_file.is_none()
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S))
+    {
+        trigger_save_payload(state, &mut page);
+    }
+
     let palette = state.palette();
 
+    render_generator_top_bar(ui, &palette, state, &mut page);
+
     if let Some(err) = page.catalog_error.clone() {
-        if error_banner(ui, &palette, &err) {
-            page.catalog_error = None;
-        }
-        ui.add_space(4.0);
+        Frame::NONE
+            .inner_margin(Margin::symmetric(10, 4))
+            .show(ui, |ui| {
+                if error_banner(ui, &palette, &err) {
+                    page.catalog_error = None;
+                }
+            });
     }
 
     if let Some(err) = page.gen_error.clone() {
-        if error_banner(ui, &palette, &err) {
-            page.gen_error = None;
-        }
-        ui.add_space(4.0);
+        Frame::NONE
+            .inner_margin(Margin::symmetric(10, 4))
+            .show(ui, |ui| {
+                if error_banner(ui, &palette, &err) {
+                    page.gen_error = None;
+                }
+            });
     }
 
-    render_generator_top_bar(ui, &palette, state, &mut page);
-    ui.add_space(6.0);
-    render_generator_params(ui, &palette, state, &mut page);
-    ui.add_space(6.0);
-    render_generator_preview(ui, &palette, state, &mut page);
+    let avail_w = ui.available_width();
+    if avail_w >= WIDE_SPLIT_THRESHOLD {
+        let left_w = (avail_w * 0.30).clamp(310.0, 360.0);
+        let body_h = ui.available_height().max(320.0);
+        let right_w = (avail_w - left_w - 1.0).max(360.0);
+        let orig_spacing = ui.spacing().item_spacing;
+        let has_dirty_hint = page.params_dirty && page.last_output.is_some();
+        let footer_h = if has_dirty_hint { 64.0 } else { 42.0 };
+        let params_scroll_h = (body_h - footer_h - 16.0).max(160.0);
+
+        ui.allocate_ui_with_layout(
+            egui::vec2(avail_w, body_h),
+            Layout::left_to_right(Align::TOP),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+
+                // Left parameter column with scrollable fields + pinned bottom action strip
+                ui.allocate_ui_with_layout(
+                    egui::vec2(left_w, body_h),
+                    Layout::top_down(Align::LEFT),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = orig_spacing;
+                        Frame::NONE
+                            .inner_margin(Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                egui::ScrollArea::vertical()
+                                    .id_salt("gen_params_scroll")
+                                    .max_height(params_scroll_h)
+                                    .auto_shrink([false, false])
+                                    .scroll_bar_visibility(
+                                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                                    )
+                                    .show(ui, |ui| {
+                                        render_generator_params(ui, &palette, state, &mut page);
+                                    });
+                            });
+                        hline(ui, &palette);
+                        Frame::NONE
+                            .inner_margin(Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                render_generator_params_footer(ui, &palette, state, &page);
+                            });
+                    },
+                );
+
+                vline(ui, &palette);
+
+                // Right full-height code inspector column
+                ui.allocate_ui_with_layout(
+                    egui::vec2(right_w, body_h),
+                    Layout::top_down(Align::LEFT),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = orig_spacing;
+                        Frame::NONE
+                            .inner_margin(Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                render_generator_preview(ui, &palette, state, &mut page, None);
+                            });
+                    },
+                );
+            },
+        );
+    } else {
+        let body_h = ui.available_height().max(320.0);
+        egui::ScrollArea::vertical()
+            .id_salt("gen_narrow_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        render_generator_params(ui, &palette, state, &mut page);
+                    });
+                hline(ui, &palette);
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(10, 7))
+                    .show(ui, |ui| {
+                        render_generator_params_footer(ui, &palette, state, &page);
+                    });
+                hline(ui, &palette);
+                let code_h = (body_h * 0.55).clamp(280.0, 460.0);
+                Frame::NONE
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        render_generator_preview(ui, &palette, state, &mut page, Some(code_h));
+                    });
+            });
+    }
 
     save_page_state(state, STATE_KEY, page);
 }
@@ -274,7 +509,14 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
     }
 
     if let Some(Ok(bytes)) = PendingResult::poll_slot(&mut page.pending_decode_source) {
-        page.decode_source_text = std::str::from_utf8(&bytes).ok().map(str::to_string);
+        page.decode_source_text = Some(match std::str::from_utf8(&bytes) {
+            Ok(s) => s.to_string(),
+            Err(_) => format!(
+                "[二进制解码器: {}]\n{}",
+                format_bytes(bytes.len() as u64),
+                hex_preview(&bytes, 256)
+            ),
+        });
     }
 
     if let Some(Ok(list)) = PendingResult::poll_slot(&mut page.pending_processors) {
@@ -293,30 +535,7 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
     if let Some(res) = PendingResult::poll_slot(&mut page.pending_generate) {
         match res {
             Ok(out) => {
-                page.gen_error = None;
-                let full_preview = out.preview.clone().unwrap_or_else(|| {
-                    format!(
-                        "[二进制载荷: {}]\n\n{}",
-                        format_bytes(out.size as u64),
-                        hex_preview(&out.data, 512)
-                    )
-                });
-                const PREVIEW_CHAR_LIMIT: usize = 16_000;
-                let total_chars = full_preview.chars().count();
-                if total_chars > PREVIEW_CHAR_LIMIT {
-                    let head: String = full_preview.chars().take(PREVIEW_CHAR_LIMIT).collect();
-                    page.preview_text = format!(
-                        "{head}\n\n... [预览已截断：完整载荷 {} / {} 字符，点击「保存到文件」获取完整内容]",
-                        format_bytes(out.size as u64),
-                        total_chars
-                    );
-                    page.preview_view_truncated = true;
-                } else {
-                    page.preview_text = full_preview;
-                    page.preview_view_truncated = false;
-                }
-                page.preview_edited = false;
-                page.last_output = Some(out);
+                page.apply_generated_output(out);
             }
             Err(e) => {
                 page.gen_error = Some(e.to_string());
@@ -343,7 +562,6 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
                     reg.name,
                     format_bytes(reg.size as u64)
                 ));
-                page.selected_template = reg.name.clone();
                 page.pending_catalog = Some(state.backend.generator_catalog());
                 select_template(state, page, reg.name);
             }
@@ -354,8 +572,17 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
     }
 }
 
+fn sync_processors_for_filename(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
+    let ext = filename_extension(&page.output_filename);
+    page.pending_processors = Some(state.backend.list_processors(ext));
+}
+
 fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, tpl: String) {
+    let tpl_changed = page.selected_template != tpl;
     page.selected_template = tpl.clone();
+    if tpl_changed {
+        page.mark_params_dirty();
+    }
     let is_self_developed = tpl == SELF_DEVELOPED_TEMPLATE || tpl.starts_with("wsnext/");
     if page.file_type.is_empty() {
         page.file_type = "jsp".to_string();
@@ -368,6 +595,9 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
             .unwrap_or("output.bin")
             .to_string()
     };
+    if let Some(ext @ ("jsp" | "jspx")) = filename_extension(&page.output_filename).as_deref() {
+        page.file_type = ext.to_string();
+    }
     page.gen_error = None;
     page.template_source_text = None;
     page.decode_source_text = None;
@@ -388,8 +618,7 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
         }
     }
 
-    let ext = page.output_filename.rsplit('.').next().map(str::to_string);
-    page.pending_processors = Some(state.backend.list_processors(ext));
+    sync_processors_for_filename(state, page);
     page.pending_tpl_source = Some(state.backend.get_template_source(&tpl));
     fetch_decode_source(state, page);
 }
@@ -483,14 +712,47 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
     }));
 }
 
+fn trigger_save_payload(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
+    let Some(ref out) = page.last_output else {
+        return;
+    };
+    if page.pending_save_file.is_some() {
+        return;
+    }
+    let suggested = if page.output_filename.trim().is_empty() {
+        out.filename.clone()
+    } else {
+        page.output_filename.trim().to_string()
+    };
+    if let Some(path) = rfd::FileDialog::new()
+        .set_title("保存生成载荷")
+        .set_file_name(&suggested)
+        .save_file()
+    {
+        let bytes = if page.preview_edited && out.preview.is_some() {
+            page.preview_text.as_bytes().to_vec()
+        } else {
+            out.data.clone()
+        };
+        page.pending_save_file = Some(state.backend.save_generated_file(path, bytes));
+    }
+}
+
 fn render_generator_top_bar(
     ui: &mut Ui,
     palette: &Palette,
     state: &mut DesktopAppState,
     page: &mut GeneratorPageState,
 ) {
+    let mut do_import = false;
+    let mut do_refresh = false;
+    let mut do_generate = false;
+    let generating = page.pending_generate.is_some();
+    let can_generate = !generating && !page.selected_template.is_empty();
+
     compact_toolbar(ui, palette, |ui| {
-        let wide = ui.available_width() >= 720.0;
+        let wide = ui.available_width() >= 760.0;
+
         let render_left =
             |ui: &mut Ui, state: &mut DesktopAppState, page: &mut GeneratorPageState| {
                 let has_memshell = page
@@ -511,72 +773,142 @@ fn render_generator_top_bar(
                     cats.push(TemplateCategory::Decode);
                 }
                 cats.push(TemplateCategory::All);
+
                 for cat in cats {
-                    if desktop_tab_button(ui, palette, cat.label(), page.category == cat).clicked()
+                    let tab_label = if let Some(ref catalog) = page.catalog {
+                        let count = catalog.templates.iter().filter(|t| cat.matches(t)).count();
+                        format!("{} ({count})", cat.label())
+                    } else {
+                        cat.label().to_string()
+                    };
+                    if underline_tab(ui, palette, &tab_label, page.category == cat).clicked()
                         && page.category != cat
                     {
                         page.category = cat;
                         sync_selected_to_category(state, page);
                     }
                 }
+                ui.add_space(4.0);
                 let focus_search = ctrl_f_pressed(ui);
                 search_input_focusable(
                     ui,
                     &mut page.template_search,
-                    200.0,
+                    184.0,
                     "过滤模板路径...",
                     focus_search,
                 );
             };
-        let render_right = |ui: &mut Ui,
-                            state: &mut DesktopAppState,
-                            page: &mut GeneratorPageState| {
-            if secondary_button(ui, palette, "导入模板...").clicked() {
-                if let Some(path) = rfd::FileDialog::new()
-                    .set_title("选择本地模板文件")
-                    .pick_file()
-                {
-                    match std::fs::read(&path) {
-                        Ok(bytes) => {
-                            let fname = path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("custom.tpl");
-                            let name = format!("custom/{fname}");
-                            page.pending_register_tpl =
-                                Some(state.backend.register_template(name, bytes));
-                        }
-                        Err(e) => state.toast_error(format!("读取失败: {e}")),
-                    }
-                }
-            }
-            if secondary_button(ui, palette, "刷新").clicked() && page.pending_catalog.is_none() {
-                page.pending_catalog = Some(state.backend.generator_catalog());
-            }
-            let generating = page.pending_generate.is_some();
-            if ui
-                .add_enabled_ui(!generating && !page.selected_template.is_empty(), |ui| {
-                    primary_button(ui, palette, if generating { "生成中..." } else { "生成" })
-                })
-                .inner
-                .clicked()
-            {
-                trigger_generate(state, page);
-            }
-        };
 
         if wide {
             ui.horizontal(|ui| {
                 render_left(ui, state, page);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_right(ui, state, page);
+                    if ui
+                        .add_enabled_ui(can_generate, |ui| {
+                            primary_button(
+                                ui,
+                                palette,
+                                if generating {
+                                    "生成中..."
+                                } else {
+                                    "生成 (Ctrl+Enter)"
+                                },
+                            )
+                        })
+                        .inner
+                        .on_hover_text("生成载荷 (Ctrl+Enter)")
+                        .clicked()
+                    {
+                        do_generate = true;
+                    }
+                    if secondary_button(ui, palette, "刷新").clicked() {
+                        do_refresh = true;
+                    }
+                    if secondary_button(ui, palette, "导入模板...").clicked() {
+                        do_import = true;
+                    }
                 });
             });
         } else {
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| render_left(ui, state, page));
-                ui.horizontal_wrapped(|ui| render_right(ui, state, page));
+                ui.horizontal_wrapped(|ui| {
+                    if secondary_button(ui, palette, "导入模板...").clicked() {
+                        do_import = true;
+                    }
+                    if secondary_button(ui, palette, "刷新").clicked() {
+                        do_refresh = true;
+                    }
+                    if ui
+                        .add_enabled_ui(can_generate, |ui| {
+                            primary_button(
+                                ui,
+                                palette,
+                                if generating {
+                                    "生成中..."
+                                } else {
+                                    "生成 (Ctrl+Enter)"
+                                },
+                            )
+                        })
+                        .inner
+                        .on_hover_text("生成载荷 (Ctrl+Enter)")
+                        .clicked()
+                    {
+                        do_generate = true;
+                    }
+                });
             });
+        }
+    });
+
+    if do_import {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("选择本地模板文件")
+            .pick_file()
+        {
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let fname = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("custom.tpl");
+                    let name = format!("custom/{fname}");
+                    page.pending_register_tpl = Some(state.backend.register_template(name, bytes));
+                }
+                Err(e) => state.toast_error(format!("读取失败: {e}")),
+            }
+        }
+    }
+    if do_refresh && page.pending_catalog.is_none() {
+        page.pending_catalog = Some(state.backend.generator_catalog());
+    }
+    if do_generate {
+        trigger_generate(state, page);
+    }
+}
+
+fn field_label(ui: &mut Ui, palette: &Palette, text: &str, required: bool, missing: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.0;
+        ui.label(
+            RichText::new(text)
+                .size(metrics::FONT_SM)
+                .color(palette.text_muted),
+        );
+        if required {
+            ui.label(
+                RichText::new("*")
+                    .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                    .color(palette.danger),
+            );
+        }
+        if missing {
+            ui.label(
+                RichText::new("必填")
+                    .font(theme::semibold_font_for(ui, metrics::FONT_XS))
+                    .color(palette.danger),
+            );
         }
     });
 }
@@ -605,294 +937,438 @@ fn render_generator_params(
         }
     }
 
-    Frame::NONE
-        .fill(palette.bg_surface)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            let avail_w = ui.available_width().max(480.0);
-            let col_w = ((avail_w - 24.0) / 3.0).floor().max(150.0);
-            let mut changed = false;
-            let mut picked_tpl: Option<String> = None;
+    let field_w = (ui.available_width() - 4.0).max(180.0);
+    let mut picked_tpl: Option<String> = None;
 
-            let field_lbl = |ui: &mut Ui, txt: &str| {
-                ui.label(RichText::new(txt).size(11.5).color(palette.text_muted));
-            };
+    // Section 1: 模板与协议
+    flat_section_header(ui, palette, "模板与协议");
+    ui.add_space(5.0);
 
-            // Row 1: 模板 | 编码器 | 处理器
-            ui.allocate_ui_with_layout(
-                egui::vec2(avail_w, 44.0),
-                Layout::left_to_right(Align::TOP),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "当前模板");
-                            let tpl_disp = if page.selected_template.is_empty() {
-                                if page.pending_catalog.is_some() {
-                                    "加载模板目录..."
-                                } else {
-                                    "选择载荷模板"
-                                }
-                            } else {
-                                &page.selected_template
-                            };
-                            egui::ComboBox::from_id_salt("gen_tpl_combo")
-                                .selected_text(RichText::new(tpl_disp).monospace().size(12.0))
-                                .width(col_w)
-                                .show_ui(ui, |ui| {
-                                    if grouped.is_empty() {
-                                        ui.label(
-                                            RichText::new("无匹配模板")
-                                                .size(12.0)
-                                                .color(palette.text_muted),
-                                        );
-                                    } else {
-                                        for (group, items) in &grouped {
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "{group}/ ({})",
-                                                    items.len()
-                                                ))
-                                                .size(11.0)
-                                                .strong()
-                                                .color(palette.text_muted),
-                                            );
-                                            for item in items {
-                                                let selected = page.selected_template == *item;
-                                                let rel = item
-                                                    .strip_prefix(&format!("{group}/"))
-                                                    .unwrap_or(item);
-                                                if ui
-                                                    .selectable_label(
-                                                        selected,
-                                                        RichText::new(rel).monospace().size(12.0),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    picked_tpl = Some(item.clone());
-                                                }
-                                            }
-                                            ui.separator();
-                                        }
-                                    }
-                                });
-                        },
+    field_label(ui, palette, "当前模板", false, false);
+    let tpl_disp = if page.selected_template.is_empty() {
+        if page.pending_catalog.is_some() {
+            "加载模板目录..."
+        } else {
+            "选择载荷模板"
+        }
+    } else {
+        &page.selected_template
+    };
+    egui::ComboBox::from_id_salt("gen_tpl_combo")
+        .selected_text(RichText::new(tpl_disp).monospace().size(metrics::FONT_SM))
+        .width(field_w)
+        .show_ui(ui, |ui| {
+            if grouped.is_empty() {
+                ui.label(
+                    RichText::new("无匹配模板")
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                );
+            } else {
+                for (group, items) in &grouped {
+                    ui.label(
+                        RichText::new(format!("{group}/ ({})", items.len()))
+                            .font(theme::semibold_font_for(ui, metrics::FONT_XS))
+                            .color(palette.text_muted),
                     );
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "流量模板");
-                            let profiles = page
-                                .catalog
-                                .as_ref()
-                                .map(|c| c.c2_profiles.clone())
-                                .unwrap_or_default();
-                            let prev_profile = page.selected_c2_profile.clone();
-                            let sel_label = if page.selected_c2_profile.is_empty() {
-                                "选择流量模板".to_string()
-                            } else {
-                                page.selected_c2_profile.clone()
-                            };
-                            egui::ComboBox::from_id_salt("gen_c2_profile_combo")
-                                .selected_text(RichText::new(sel_label).monospace().size(12.0))
-                                .width(col_w)
-                                .show_ui(ui, |ui| {
-                                    if profiles.is_empty() {
-                                        ui.label(
-                                            RichText::new(
-                                                "暂无 C2Profile，请先在「流量配置」中保存",
-                                            )
-                                            .size(11.5)
-                                            .color(palette.text_muted),
-                                        );
-                                    }
-                                    for name in profiles {
-                                        ui.selectable_value(
-                                            &mut page.selected_c2_profile,
-                                            name.clone(),
-                                            name,
-                                        );
-                                    }
-                                });
-                            if page.selected_c2_profile != prev_profile {
-                                changed = true;
-                            }
-                        },
-                    );
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "文件类型");
-                            let prev_type = page.file_type.clone();
-                            egui::ComboBox::from_id_salt("gen_file_type_combo")
-                                .selected_text(
-                                    RichText::new(&page.file_type).monospace().size(12.0),
-                                )
-                                .width(col_w)
-                                .show_ui(ui, |ui| {
-                                    for ext in ["jsp", "jspx"] {
-                                        ui.selectable_value(
-                                            &mut page.file_type,
-                                            ext.to_string(),
-                                            ext,
-                                        );
-                                    }
-                                });
-                            if page.file_type != prev_type {
-                                let stem = page
-                                    .output_filename
-                                    .rsplit_once('.')
-                                    .map(|(s, _)| s.to_string())
-                                    .filter(|s| !s.is_empty())
-                                    .unwrap_or_else(|| "server".to_string());
-                                page.output_filename = format!("{stem}.{}", page.file_type);
-                                changed = true;
-                            }
-                        },
-                    );
-                },
-            );
-
-            if let Some(tpl) = picked_tpl {
-                select_template(state, page, tpl);
+                    for item in items {
+                        let selected = page.selected_template == *item;
+                        let rel = item.strip_prefix(&format!("{group}/")).unwrap_or(item);
+                        if ui
+                            .selectable_label(
+                                selected,
+                                RichText::new(rel).monospace().size(metrics::FONT_SM),
+                            )
+                            .clicked()
+                        {
+                            picked_tpl = Some(item.clone());
+                        }
+                    }
+                    ui.separator();
+                }
             }
-
-            ui.add_space(4.0);
-
-            // Row 2: 连接密码 | 通信密钥 | 输出文件名
-            ui.allocate_ui_with_layout(
-                egui::vec2(avail_w, 44.0),
-                Layout::left_to_right(Align::TOP),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 12.0;
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "连接密码");
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(col_w, 24.0),
-                                Layout::right_to_left(Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if fixed_rand_button(ui, palette).clicked() {
-                                        page.var_pass = rand_alnum(10);
-                                        changed = true;
-                                    }
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 24.0],
-                                            egui::TextEdit::singleline(&mut page.var_pass),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                },
-                            );
-                        },
-                    );
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "通信密钥");
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(col_w, 24.0),
-                                Layout::right_to_left(Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    if fixed_rand_button(ui, palette).clicked() {
-                                        page.var_key = rand_hex_16();
-                                        changed = true;
-                                    }
-                                    if ui
-                                        .add_sized(
-                                            [ui.available_width(), 24.0],
-                                            egui::TextEdit::singleline(&mut page.var_key),
-                                        )
-                                        .changed()
-                                    {
-                                        changed = true;
-                                    }
-                                },
-                            );
-                        },
-                    );
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(col_w, 44.0),
-                        Layout::top_down(Align::LEFT),
-                        |ui| {
-                            field_lbl(ui, "输出文件名");
-                            if ui
-                                .add_sized(
-                                    [col_w, 24.0],
-                                    egui::TextEdit::singleline(&mut page.output_filename)
-                                        .hint_text("server.jsp"),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                        },
-                    );
-                },
-            );
-
-            ui.add_space(4.0);
-
-            // Row 3: 混淆方式与参数校验
-            ui.allocate_ui_with_layout(
-                egui::vec2(avail_w, 26.0),
-                Layout::left_to_right(Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    grid_label(ui, palette, "混淆方式");
-                    let prev_proc = page.selected_processor.clone();
-                    egui::ComboBox::from_id_salt("gen_proc_combo")
-                        .selected_text(obfuscation_label(&page.selected_processor))
-                        .width(220.0)
-                        .show_ui(ui, |ui| {
-                            for (label, id) in JSP_OBFUSCATION_OPTIONS {
-                                ui.selectable_value(
-                                    &mut page.selected_processor,
-                                    (*id).to_string(),
-                                    *label,
-                                );
-                            }
-                        });
-                    if page.selected_processor != prev_proc {
-                        changed = true;
-                    }
-
-                    let mut param_hints: Vec<&'static str> = Vec::new();
-                    if page.output_filename.trim().is_empty() {
-                        param_hints.push("请填写输出文件名");
-                    }
-                    if page.var_pass.trim().is_empty() {
-                        param_hints.push("连接密码不能为空");
-                    }
-                    if page.var_key.trim().is_empty() {
-                        param_hints.push("通信密钥不能为空");
-                    }
-                    if !param_hints.is_empty() {
-                        status_badge(ui, palette, &param_hints.join(" · "), BadgeTone::Warning);
-                    }
-                },
-            );
         });
+    if let Some(tpl) = picked_tpl.filter(|t| *t != page.selected_template) {
+        select_template(state, page, tpl);
+    }
+
+    ui.add_space(5.0);
+
+    // 解码器 (selected_codec wired to sibling decode templates)
+    let available_codecs = template_decode_codecs(page.catalog.as_ref(), &page.selected_template);
+    field_label(ui, palette, "解码器", false, false);
+    if available_codecs.is_empty() {
+        let hint = if page.selected_template.starts_with("wsnext/") {
+            "内置（由流量配置驱动）"
+        } else {
+            "当前模板无独立解码器"
+        };
+        ui.add_enabled_ui(false, |ui| {
+            egui::ComboBox::from_id_salt("gen_codec_combo")
+                .selected_text(
+                    RichText::new(hint)
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                )
+                .width(field_w)
+                .show_ui(ui, |_| {});
+        });
+    } else {
+        let prev_codec = page.selected_codec.clone();
+        let codec_disp = if page.selected_codec.trim().is_empty() {
+            "选择解码器"
+        } else {
+            page.selected_codec.trim()
+        };
+        egui::ComboBox::from_id_salt("gen_codec_combo")
+            .selected_text(RichText::new(codec_disp).monospace().size(metrics::FONT_SM))
+            .width(field_w)
+            .show_ui(ui, |ui| {
+                for codec in &available_codecs {
+                    ui.selectable_value(
+                        &mut page.selected_codec,
+                        codec.clone(),
+                        RichText::new(codec).monospace().size(metrics::FONT_SM),
+                    );
+                }
+            });
+        if page.selected_codec != prev_codec {
+            fetch_decode_source(state, page);
+            page.mark_params_dirty();
+        }
+    }
+
+    ui.add_space(5.0);
+
+    // 流量配置
+    field_label(ui, palette, "流量配置", false, false);
+    let profiles = page
+        .catalog
+        .as_ref()
+        .map(|c| c.c2_profiles.clone())
+        .unwrap_or_default();
+    if profiles.is_empty() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(
+                RichText::new("暂无 C2Profile，请先配置")
+                    .size(metrics::FONT_SM)
+                    .color(palette.text_muted),
+            );
+            if secondary_button(ui, palette, "去配置")
+                .on_hover_text("打开「流量配置」窗口新建或保存流量配置")
+                .clicked()
+            {
+                state.emit_event(UiEvent::OpenTool(ToolWindowKind::Profiles));
+            }
+        });
+    } else {
+        let prev_profile = page.selected_c2_profile.clone();
+        let sel_label = if page.selected_c2_profile.is_empty() {
+            "选择流量配置".to_string()
+        } else {
+            page.selected_c2_profile.clone()
+        };
+        egui::ComboBox::from_id_salt("gen_c2_profile_combo")
+            .selected_text(RichText::new(sel_label).monospace().size(metrics::FONT_SM))
+            .width(field_w)
+            .show_ui(ui, |ui| {
+                for name in profiles {
+                    ui.selectable_value(&mut page.selected_c2_profile, name.clone(), name);
+                }
+            });
+        if page.selected_c2_profile != prev_profile {
+            page.mark_params_dirty();
+        }
+    }
+
+    ui.add_space(10.0);
+
+    // Section 2: 认证凭据
+    flat_section_header(ui, palette, "认证凭据");
+    ui.add_space(5.0);
+
+    field_label(
+        ui,
+        palette,
+        "连接密码 (pass)",
+        true,
+        page.var_pass.trim().is_empty(),
+    );
+    ui.allocate_ui_with_layout(
+        egui::vec2(field_w, metrics::CONTROL_H),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if fixed_rand_button(ui, palette)
+                .on_hover_text("随机生成连接密码")
+                .clicked()
+            {
+                page.var_pass = rand_alnum(10);
+                page.mark_params_dirty();
+            }
+            if ui
+                .add_sized(
+                    [ui.available_width().max(80.0), metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut page.var_pass).vertical_align(Align::Center),
+                )
+                .changed()
+            {
+                page.mark_params_dirty();
+            }
+        },
+    );
+
+    ui.add_space(5.0);
+
+    field_label(
+        ui,
+        palette,
+        "通信密钥 (key)",
+        true,
+        page.var_key.trim().is_empty(),
+    );
+    ui.allocate_ui_with_layout(
+        egui::vec2(field_w, metrics::CONTROL_H),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if fixed_rand_button(ui, palette)
+                .on_hover_text("随机生成 16 位十六进制密钥")
+                .clicked()
+            {
+                page.var_key = rand_hex_16();
+                page.mark_params_dirty();
+            }
+            if ui
+                .add_sized(
+                    [ui.available_width().max(80.0), metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut page.var_key).vertical_align(Align::Center),
+                )
+                .changed()
+            {
+                page.mark_params_dirty();
+            }
+        },
+    );
+
+    ui.add_space(10.0);
+
+    // Section 3: 输出与后缀
+    flat_section_header(ui, palette, "输出与后缀");
+    ui.add_space(5.0);
+
+    field_label(ui, palette, "文件类型", false, false);
+    let prev_type = page.file_type.clone();
+    egui::ComboBox::from_id_salt("gen_file_type_combo")
+        .selected_text(
+            RichText::new(&page.file_type)
+                .monospace()
+                .size(metrics::FONT_SM),
+        )
+        .width(field_w)
+        .show_ui(ui, |ui| {
+            for ext in ["jsp", "jspx"] {
+                ui.selectable_value(&mut page.file_type, ext.to_string(), ext);
+            }
+        });
+    if page.file_type != prev_type {
+        let stem = page
+            .output_filename
+            .rsplit_once('.')
+            .map(|(s, _)| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "server".to_string());
+        page.output_filename = format!("{stem}.{}", page.file_type);
+        sync_processors_for_filename(state, page);
+        page.mark_params_dirty();
+    }
+
+    ui.add_space(6.0);
+
+    field_label(
+        ui,
+        palette,
+        "输出文件名",
+        true,
+        page.output_filename.trim().is_empty(),
+    );
+    let prev_ext = filename_extension(&page.output_filename);
+    let mut fname_edited = false;
+    ui.allocate_ui_with_layout(
+        egui::vec2(field_w, metrics::CONTROL_H),
+        Layout::right_to_left(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if fixed_rand_button(ui, palette)
+                .on_hover_text("随机生成输出文件名")
+                .clicked()
+            {
+                let ext = filename_extension(&page.output_filename).unwrap_or_else(|| {
+                    if page.file_type.trim().is_empty() {
+                        "jsp".to_string()
+                    } else {
+                        page.file_type.trim().to_string()
+                    }
+                });
+                page.output_filename = format!("{}.{}", rand_alnum(8).to_ascii_lowercase(), ext);
+                page.mark_params_dirty();
+            }
+            if ui
+                .add_sized(
+                    [ui.available_width().max(80.0), metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut page.output_filename)
+                        .hint_text("server.jsp")
+                        .vertical_align(Align::Center),
+                )
+                .changed()
+            {
+                fname_edited = true;
+            }
+        },
+    );
+    if fname_edited {
+        let new_ext = filename_extension(&page.output_filename);
+        if new_ext != prev_ext {
+            if let Some(ext @ ("jsp" | "jspx")) = new_ext.as_deref() {
+                page.file_type = ext.to_string();
+            }
+            sync_processors_for_filename(state, page);
+        }
+        page.mark_params_dirty();
+    }
+
+    ui.add_space(10.0);
+
+    // Section 4: 混淆与后处理
+    flat_section_header(ui, palette, "混淆与后处理");
+    ui.add_space(5.0);
+
+    field_label(ui, palette, "混淆 / 处理器", false, false);
+    let processor_options: Vec<String> = if page.filtered_processors.is_empty() {
+        JSP_OBFUSCATION_OPTIONS
+            .iter()
+            .map(|(_, id)| (*id).to_string())
+            .collect()
+    } else {
+        page.filtered_processors.clone()
+    };
+    let prev_proc = page.selected_processor.clone();
+    egui::ComboBox::from_id_salt("gen_proc_combo")
+        .selected_text(
+            RichText::new(obfuscation_label(&page.selected_processor)).size(metrics::FONT_SM),
+        )
+        .width(field_w)
+        .icon(|ui, rect, visuals, is_open, _above_or_below| {
+            let tri = egui::Rect::from_center_size(
+                rect.center(),
+                egui::vec2(rect.width() * 0.7, rect.height() * 0.45),
+            );
+            let points = if is_open {
+                vec![tri.left_bottom(), tri.right_bottom(), tri.center_top()]
+            } else {
+                vec![tri.left_top(), tri.right_top(), tri.center_bottom()]
+            };
+            ui.painter().add(egui::epaint::PathShape::convex_polygon(
+                points,
+                visuals.fg_stroke.color,
+                Stroke::NONE,
+            ));
+        })
+        .show_ui(ui, |ui| {
+            for proc_id in &processor_options {
+                ui.selectable_value(
+                    &mut page.selected_processor,
+                    proc_id.clone(),
+                    obfuscation_label(proc_id),
+                );
+            }
+        });
+    if page.selected_processor != prev_proc {
+        page.mark_params_dirty();
+    }
+    if processor_options.len() == 1 && processor_options[0] == "none" {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("当前后缀无可用混淆处理器")
+                .size(metrics::FONT_SM)
+                .color(palette.text_muted),
+        );
+    }
+
+    ui.add_space(6.0);
+}
+
+fn render_generator_params_footer(
+    ui: &mut Ui,
+    palette: &Palette,
+    state: &mut DesktopAppState,
+    page: &GeneratorPageState,
+) {
+    // Pinned bottom action strip: dirty hint + 复制凭据 + 添加到目标...
+    if page.params_dirty && page.last_output.is_some() {
+        ui.label(
+            RichText::new("参数已变更，请重新生成")
+                .size(metrics::FONT_SM)
+                .color(palette.warning),
+        );
+        ui.add_space(4.0);
+    }
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let has_creds = !page.var_pass.trim().is_empty() || !page.var_key.trim().is_empty();
+        if ui
+            .add_enabled_ui(has_creds, |ui| secondary_button(ui, palette, "复制凭据"))
+            .inner
+            .on_hover_text("复制 pass / key / c2_profile / filename 到剪贴板")
+            .clicked()
+        {
+            copy_with_toast(state, format_credentials_snippet(page));
+        }
+
+        if secondary_button(ui, palette, "添加到目标...")
+            .on_hover_text("携带当前凭据、流量配置与文件名打开新建目标弹窗")
+            .clicked()
+        {
+            let filename = if !page.output_filename.trim().is_empty() {
+                page.output_filename.trim().to_string()
+            } else {
+                page.last_output
+                    .as_ref()
+                    .map(|o| o.filename.clone())
+                    .unwrap_or_default()
+            };
+            state.emit_event(UiEvent::OpenCreateShellModalPrefilled {
+                pass: page.var_pass.trim().to_string(),
+                key: page.var_key.trim().to_string(),
+                c2_profile: page.selected_c2_profile.trim().to_string(),
+                filename,
+            });
+        }
+    });
+}
+
+fn render_code_empty_panel(
+    ui: &mut Ui,
+    palette: &Palette,
+    height: f32,
+    title: &str,
+    description: &str,
+    action_label: Option<&str>,
+) -> bool {
+    let mut clicked = false;
+    Frame::NONE
+        .fill(palette.code_bg)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .inner_margin(Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_min_height((height - 24.0).max(120.0));
+            ui.set_min_width(ui.available_width());
+            clicked = centered_empty_state(ui, palette, None, title, description, action_label);
+        });
+    clicked
 }
 
 fn render_generator_preview(
@@ -900,224 +1376,344 @@ fn render_generator_preview(
     palette: &Palette,
     state: &mut DesktopAppState,
     page: &mut GeneratorPageState,
+    explicit_code_h: Option<f32>,
 ) {
-    compact_toolbar(ui, palette, |ui| {
-        let wide = ui.available_width() >= 600.0;
-        let render_info = |ui: &mut Ui, page: &GeneratorPageState| {
-            if let Some(ref out) = page.last_output {
-                let out_lines = page.preview_text.split('\n').count().max(1);
-                ui.label(
-                    RichText::new(&out.filename)
-                        .size(13.0)
-                        .monospace()
-                        .strong()
-                        .color(palette.text_primary),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "· {} · {out_lines} 行",
-                        format_bytes(out.size as u64)
-                    ))
-                    .size(12.0)
-                    .color(palette.text_muted),
-                );
+    let active_tab = page.preview_tab;
+    let copy_payload = match active_tab {
+        PreviewTab::Output => payload_text_to_copy(page),
+        PreviewTab::TemplateSource => page.template_source_text.clone().filter(|s| !s.is_empty()),
+        PreviewTab::DecodeSource => page.decode_source_text.clone().filter(|s| !s.is_empty()),
+    };
+    let meta_text = match active_tab {
+        PreviewTab::Output => page.last_output.as_ref().map(|out| {
+            if page.preview_edited {
+                let lines = page.preview_text.split('\n').count().max(1);
+                format!(
+                    "{} · {lines} 行",
+                    format_bytes(page.preview_text.len() as u64)
+                )
             } else {
+                let lines = out
+                    .preview
+                    .as_deref()
+                    .map(|s| s.split('\n').count().max(1))
+                    .unwrap_or_else(|| page.preview_text.split('\n').count().max(1));
+                format!("{} · {lines} 行", format_bytes(out.size as u64))
+            }
+        }),
+        PreviewTab::TemplateSource => page.template_source_text.as_ref().map(|src| {
+            let lines = src.split('\n').count().max(1);
+            format!("{} · {lines} 行", format_bytes(src.len() as u64))
+        }),
+        PreviewTab::DecodeSource => page.decode_source_text.as_ref().map(|dec| {
+            let lines = dec.split('\n').count().max(1);
+            format!("{} · {lines} 行", format_bytes(dec.len() as u64))
+        }),
+    };
+
+    let can_save = page.last_output.is_some() && page.pending_save_file.is_none();
+    let can_copy = copy_payload.is_some();
+    let show_restore = active_tab == PreviewTab::Output && page.preview_edited;
+    let copy_hint = if active_tab == PreviewTab::Output
+        && page.preview_view_truncated
+        && !page.preview_edited
+    {
+        "复制完整生成载荷（未截断）"
+    } else {
+        "复制到剪贴板"
+    };
+
+    let mut do_save = false;
+    let mut do_copy = false;
+    let mut do_restore = false;
+    let mut do_toggle_wrap = false;
+
+    // Single TOOLBAR_H(30) inspector header (numbered_code_area gets title: "" & show_copy: false)
+    toolbar_strip(ui, palette, metrics::TOOLBAR_H, |ui| {
+        let wide = ui.available_width() >= 540.0;
+        let render_tabs_and_meta = |ui: &mut Ui, page: &mut GeneratorPageState| {
+            for tab in [
+                PreviewTab::Output,
+                PreviewTab::TemplateSource,
+                PreviewTab::DecodeSource,
+            ] {
+                if underline_tab(ui, palette, tab.label(), page.preview_tab == tab).clicked() {
+                    page.preview_tab = tab;
+                }
+            }
+            if let Some(ref meta) = meta_text {
+                ui.add_space(4.0);
                 ui.label(
-                    RichText::new("输出预览")
-                        .size(13.0)
-                        .strong()
-                        .color(palette.text_primary),
+                    RichText::new(meta)
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
                 );
             }
-            if page.preview_edited {
+            if active_tab == PreviewTab::Output && page.preview_edited {
                 ui.label(
-                    RichText::new("已手动修改")
-                        .size(11.5)
+                    RichText::new("已修改")
+                        .size(metrics::FONT_SM)
                         .color(palette.warning),
                 );
             }
         };
-        let render_actions =
-            |ui: &mut Ui, state: &mut DesktopAppState, page: &mut GeneratorPageState| {
-                let can_export = page.last_output.is_some() && page.pending_save_file.is_none();
-                if ui
-                    .add_enabled_ui(can_export, |ui| {
-                        primary_button(ui, palette, "保存到文件...")
-                    })
-                    .inner
-                    .clicked()
-                {
-                    if let Some(ref out) = page.last_output {
-                        let suggested = if page.output_filename.trim().is_empty() {
-                            out.filename.clone()
-                        } else {
-                            page.output_filename.trim().to_string()
-                        };
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_title("保存生成载荷")
-                            .set_file_name(&suggested)
-                            .save_file()
-                        {
-                            let bytes = if page.preview_edited && out.preview.is_some() {
-                                page.preview_text.as_bytes().to_vec()
-                            } else {
-                                out.data.clone()
-                            };
-                            page.pending_save_file =
-                                Some(state.backend.save_generated_file(path, bytes));
-                        }
-                    }
-                }
-                if ui
-                    .add_enabled_ui(!page.preview_text.is_empty(), |ui| {
-                        secondary_button(ui, palette, "复制到剪贴板")
-                    })
-                    .inner
-                    .clicked()
-                {
-                    copy_with_toast(state, page.preview_text.clone());
-                }
-                ui.checkbox(&mut page.show_source, "模板源码")
-                    .on_hover_text("对比查看原始模板源码");
-                ui.checkbox(&mut page.wrap_lines, "自动换行")
-                    .on_hover_text("切换代码预览区自动换行");
-            };
 
         if wide {
             ui.horizontal(|ui| {
-                render_info(ui, page);
+                render_tabs_and_meta(ui, page);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    render_actions(ui, state, page);
+                    if ui
+                        .add_enabled_ui(can_save, |ui| secondary_button(ui, palette, "保存..."))
+                        .inner
+                        .on_hover_text("保存生成载荷到文件 (Ctrl+S)")
+                        .clicked()
+                    {
+                        do_save = true;
+                    }
+                    if ui
+                        .add_enabled_ui(can_copy, |ui| secondary_button(ui, palette, "复制"))
+                        .inner
+                        .on_hover_text(copy_hint)
+                        .clicked()
+                    {
+                        do_copy = true;
+                    }
+                    if ghost_button(ui, palette, "换行", page.wrap_lines)
+                        .on_hover_text("切换代码区自动换行")
+                        .clicked()
+                    {
+                        do_toggle_wrap = true;
+                    }
+                    if show_restore
+                        && secondary_button(ui, palette, "还原")
+                            .on_hover_text("放弃手动修改，还原本次生成内容")
+                            .clicked()
+                    {
+                        do_restore = true;
+                    }
                 });
             });
         } else {
             ui.vertical(|ui| {
-                ui.horizontal_wrapped(|ui| render_info(ui, page));
-                ui.horizontal_wrapped(|ui| render_actions(ui, state, page));
+                ui.horizontal_wrapped(|ui| render_tabs_and_meta(ui, page));
+                ui.horizontal_wrapped(|ui| {
+                    if show_restore
+                        && secondary_button(ui, palette, "还原")
+                            .on_hover_text("放弃手动修改，还原本次生成内容")
+                            .clicked()
+                    {
+                        do_restore = true;
+                    }
+                    if ghost_button(ui, palette, "换行", page.wrap_lines)
+                        .on_hover_text("切换代码区自动换行")
+                        .clicked()
+                    {
+                        do_toggle_wrap = true;
+                    }
+                    if ui
+                        .add_enabled_ui(can_copy, |ui| secondary_button(ui, palette, "复制"))
+                        .inner
+                        .on_hover_text(copy_hint)
+                        .clicked()
+                    {
+                        do_copy = true;
+                    }
+                    if ui
+                        .add_enabled_ui(can_save, |ui| secondary_button(ui, palette, "保存..."))
+                        .inner
+                        .on_hover_text("保存生成载荷到文件 (Ctrl+S)")
+                        .clicked()
+                    {
+                        do_save = true;
+                    }
+                });
             });
         }
     });
 
-    ui.add_space(6.0);
-
-    if let Some(ref out) = page.last_output {
-        if !out.warnings.is_empty() {
-            ui.label(
-                RichText::new(format!("提示: {}", out.warnings.join(" | ")))
-                    .size(12.0)
-                    .color(palette.warning),
-            );
-            ui.add_space(4.0);
+    if do_toggle_wrap {
+        page.wrap_lines = !page.wrap_lines;
+    }
+    if do_restore {
+        page.restore_preview_from_output();
+    }
+    if do_copy {
+        if let Some(text) = copy_payload {
+            copy_with_toast(state, text);
         }
     }
-
-    let show_src = page.show_source && page.template_source_text.is_some();
-    let body_h = (ui.available_height() - 10.0).max(200.0);
-    let code_lang = if !page.selected_template.is_empty() {
-        detect_code_lang(&page.selected_template)
-    } else if !page.output_filename.trim().is_empty() {
-        detect_code_lang(&page.output_filename)
-    } else {
-        CodeLang::Auto
-    };
-
-    if show_src {
-        if let Some(mut src) = page.template_source_text.clone() {
-            numbered_code_area(
-                ui,
-                palette,
-                CodeAreaSpec {
-                    id_salt: "gen_raw_source_scroll",
-                    title: "原始模板源码",
-                    editable: false,
-                    show_copy: true,
-                    max_height: (body_h * 0.42).max(120.0),
-                    lang: code_lang,
-                    wrap: page.wrap_lines,
-                },
-                &mut src,
-                |_| {},
-            );
-            ui.add_space(6.0);
-        }
+    if do_save {
+        trigger_save_payload(state, page);
     }
 
-    let preview_h = if show_src {
-        (body_h * 0.54).max(160.0)
-    } else {
-        body_h
-    };
-    let preview_lang = if page
+    if let Some(out) = page
         .last_output
         .as_ref()
-        .is_some_and(|o| o.preview.is_none())
+        .filter(|o| page.preview_tab == PreviewTab::Output && !o.warnings.is_empty())
     {
-        CodeLang::Plain
-    } else {
-        code_lang
-    };
-    if page.preview_text.is_empty() && page.last_output.is_none() {
-        Frame::NONE
-            .fill(palette.code_bg)
-            .stroke(Stroke::new(1.0_f32, palette.border))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                ui.set_min_height(preview_h);
-                ui.set_min_width(ui.available_width());
-                ui.label(
-                    RichText::new("请选择载荷模板与流量模板后点击「生成」查看结果。")
-                        .size(12.0)
-                        .color(palette.text_muted),
-                );
-            });
-    } else {
-        let line_cnt = page.preview_text.split('\n').count().max(1);
-        let char_cnt = page.preview_text.chars().count();
-        let changed = numbered_code_area(
-            ui,
-            palette,
-            CodeAreaSpec {
-                id_salt: "gen_preview_scroll",
-                title: "生成结果预览",
-                editable: !page.preview_view_truncated,
-                show_copy: false,
-                max_height: preview_h,
-                lang: preview_lang,
-                wrap: page.wrap_lines,
-            },
-            &mut page.preview_text,
-            |ui| {
-                ui.label(
-                    RichText::new(format!("{line_cnt} 行 · {char_cnt} 字符"))
-                        .size(11.5)
-                        .color(palette.text_muted),
-                );
-            },
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(format!("提示: {}", out.warnings.join(" | ")))
+                .size(metrics::FONT_SM)
+                .color(palette.warning),
         );
-        if changed {
-            page.preview_edited = true;
+    }
+
+    ui.add_space(4.0);
+    let code_h = explicit_code_h.unwrap_or_else(|| (ui.available_height() - 4.0).max(200.0));
+
+    match page.preview_tab {
+        PreviewTab::Output => {
+            if page.preview_text.is_empty() && page.last_output.is_none() {
+                let can_gen_now =
+                    !page.selected_template.is_empty() && page.pending_generate.is_none();
+                let action_lbl = if can_gen_now {
+                    Some("立即生成")
+                } else {
+                    None
+                };
+                if render_code_empty_panel(
+                    ui,
+                    palette,
+                    code_h,
+                    "尚未生成载荷",
+                    "在左侧确认模板、流量配置与凭据后，点击「生成」或按 Ctrl+Enter。",
+                    action_lbl,
+                ) {
+                    trigger_generate(state, page);
+                }
+            } else {
+                let out_fname = if !page.output_filename.trim().is_empty() {
+                    page.output_filename.as_str()
+                } else {
+                    page.last_output
+                        .as_ref()
+                        .map(|o| o.filename.as_str())
+                        .unwrap_or("")
+                };
+                let preview_lang = if page
+                    .last_output
+                    .as_ref()
+                    .is_some_and(|o| o.preview.is_none())
+                {
+                    CodeLang::Plain
+                } else {
+                    detect_generator_code_lang(out_fname, &page.selected_template)
+                };
+                let changed = numbered_code_area(
+                    ui,
+                    palette,
+                    CodeAreaSpec {
+                        id_salt: "gen_preview_scroll",
+                        title: "",
+                        editable: !page.preview_view_truncated,
+                        show_copy: false,
+                        max_height: code_h,
+                        lang: preview_lang,
+                        wrap: page.wrap_lines,
+                    },
+                    &mut page.preview_text,
+                    |_| {},
+                );
+                if changed {
+                    page.preview_edited = true;
+                }
+            }
+        }
+        PreviewTab::TemplateSource => {
+            if let Some(mut src) = page.template_source_text.clone() {
+                let src_lang = if src.starts_with("[二进制模板:") {
+                    CodeLang::Plain
+                } else {
+                    detect_generator_code_lang(&page.output_filename, &page.selected_template)
+                };
+                numbered_code_area(
+                    ui,
+                    palette,
+                    CodeAreaSpec {
+                        id_salt: "gen_raw_source_scroll",
+                        title: "",
+                        editable: false,
+                        show_copy: false,
+                        max_height: code_h,
+                        lang: src_lang,
+                        wrap: page.wrap_lines,
+                    },
+                    &mut src,
+                    |_| {},
+                );
+            } else if page.pending_tpl_source.is_some() {
+                render_code_empty_panel(ui, palette, code_h, "正在加载模板源码...", "", None);
+            } else if page.selected_template.is_empty() {
+                render_code_empty_panel(
+                    ui,
+                    palette,
+                    code_h,
+                    "未选择模板",
+                    "请先在左侧选择一个载荷模板。",
+                    None,
+                );
+            } else {
+                render_code_empty_panel(
+                    ui,
+                    palette,
+                    code_h,
+                    "暂无模板源码",
+                    "当前模板未返回可读源码。",
+                    None,
+                );
+            }
+        }
+        PreviewTab::DecodeSource => {
+            if let Some(mut dec) = page.decode_source_text.clone() {
+                let dec_lang = if dec.starts_with("[二进制解码器:") {
+                    CodeLang::Plain
+                } else {
+                    CodeLang::CStyle
+                };
+                numbered_code_area(
+                    ui,
+                    palette,
+                    CodeAreaSpec {
+                        id_salt: "gen_decode_source_scroll",
+                        title: "",
+                        editable: false,
+                        show_copy: false,
+                        max_height: code_h,
+                        lang: dec_lang,
+                        wrap: page.wrap_lines,
+                    },
+                    &mut dec,
+                    |_| {},
+                );
+            } else if page.pending_decode_source.is_some() {
+                render_code_empty_panel(ui, palette, code_h, "正在加载解码器源码...", "", None);
+            } else if page.selected_codec.trim().is_empty() {
+                let desc = if page.selected_template.starts_with("wsnext/") {
+                    "自研模板由流量配置（C2Profile）驱动编解码，无需独立解码器源码。"
+                } else {
+                    "所选模板目录下未发现配套的 decode/*.template 文件。"
+                };
+                render_code_empty_panel(ui, palette, code_h, "当前模板无独立解码器", desc, None);
+            } else {
+                let desc = format!("当前解码器 {} 未返回可读源码。", page.selected_codec);
+                render_code_empty_panel(ui, palette, code_h, "未找到解码器源码", &desc, None);
+            }
         }
     }
-}
-
-fn grid_label(ui: &mut Ui, palette: &Palette, text: &str) {
-    ui.allocate_ui_with_layout(
-        egui::vec2(58.0, 24.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.label(RichText::new(text).size(11.5).color(palette.text_muted));
-        },
-    );
 }
 
 fn fixed_rand_button(ui: &mut Ui, palette: &Palette) -> egui::Response {
     ui.add_sized(
-        [48.0, 24.0],
-        egui::Button::new(RichText::new("随机").size(12.0).color(palette.text_primary))
-            .fill(palette.bg_elevated)
-            .stroke(egui::Stroke::new(1.0_f32, palette.border))
-            .corner_radius(egui::CornerRadius::same(3)),
+        [48.0, metrics::CONTROL_H],
+        egui::Button::new(
+            RichText::new("随机")
+                .size(metrics::FONT_SM)
+                .color(palette.text_primary),
+        )
+        .fill(palette.bg_elevated)
+        .stroke(egui::Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(egui::CornerRadius::same(metrics::RADIUS_CTRL)),
     )
 }
 
@@ -1233,6 +1829,97 @@ mod tests {
         assert!(
             page.selected_template == "custom/java/server.tpl"
                 || page.selected_template == SELF_DEVELOPED_TEMPLATE
+        );
+    }
+
+    #[test]
+    fn truncated_preview_copies_full_payload_and_params_dirty_lifecycle() {
+        let mut page = GeneratorPageState::default();
+        page.ensure_defaults();
+
+        // Changing params before any generation should NOT mark params_dirty.
+        page.var_pass = "before_gen".to_string();
+        page.mark_params_dirty();
+        assert!(!page.params_dirty);
+        assert!(payload_text_to_copy(&page).is_none());
+
+        // Apply a large generated payload (> PREVIEW_CHAR_LIMIT) to trigger display truncation.
+        let full_payload = format!(
+            "<% // head %>\n{}\n<% // tail_marker %>",
+            "A".repeat(PREVIEW_CHAR_LIMIT + 1024)
+        );
+        let out = GeneratePayloadResponse {
+            filename: "server.jsp".to_string(),
+            size: full_payload.len(),
+            warnings: Vec::new(),
+            data: full_payload.as_bytes().to_vec(),
+            preview: Some(full_payload.clone()),
+        };
+        page.apply_generated_output(out);
+
+        assert!(page.preview_view_truncated);
+        assert!(!page.preview_edited);
+        assert!(!page.params_dirty);
+        assert_eq!(page.preview_tab, PreviewTab::Output);
+        assert!(page.preview_text.len() < full_payload.len());
+        assert!(!page.preview_text.contains("tail_marker"));
+
+        // Truncated copy fix: copy must return the complete un-truncated payload.
+        let copied = payload_text_to_copy(&page).expect("full payload to copy");
+        assert_eq!(copied, full_payload);
+        assert!(copied.contains("tail_marker"));
+
+        // Editing params after generation marks params_dirty = true.
+        page.var_key = "fedcba9876543210".to_string();
+        page.mark_params_dirty();
+        assert!(page.params_dirty);
+
+        // New generation success resets params_dirty = false and switches back to Output tab.
+        page.preview_tab = PreviewTab::DecodeSource;
+        let small_out = GeneratePayloadResponse {
+            filename: "mini.jsp".to_string(),
+            size: 12,
+            warnings: Vec::new(),
+            data: b"<% out(); %>".to_vec(),
+            preview: Some("<% out(); %>".to_string()),
+        };
+        page.apply_generated_output(small_out);
+        assert!(!page.preview_view_truncated);
+        assert!(!page.params_dirty);
+        assert_eq!(page.preview_tab, PreviewTab::Output);
+        assert_eq!(payload_text_to_copy(&page).as_deref(), Some("<% out(); %>"));
+
+        // Manual edit takes precedence when copying, and restore reverts cleanly.
+        page.preview_text = "<% edited(); %>".to_string();
+        page.preview_edited = true;
+        assert_eq!(
+            payload_text_to_copy(&page).as_deref(),
+            Some("<% edited(); %>")
+        );
+        page.restore_preview_from_output();
+        assert!(!page.preview_edited);
+        assert_eq!(payload_text_to_copy(&page).as_deref(), Some("<% out(); %>"));
+
+        // Language detection prefers output_filename extension over template hint.
+        assert_eq!(
+            detect_generator_code_lang("config.yaml", SELF_DEVELOPED_TEMPLATE),
+            CodeLang::Yaml
+        );
+        assert_eq!(
+            detect_generator_code_lang("payload.json", SELF_DEVELOPED_TEMPLATE),
+            CodeLang::Json
+        );
+        assert_eq!(
+            detect_generator_code_lang("readme.txt", "custom/java/server.jsp"),
+            CodeLang::Plain
+        );
+        assert_eq!(
+            detect_generator_code_lang("server.bin", SELF_DEVELOPED_TEMPLATE),
+            CodeLang::CStyle
+        );
+        assert_eq!(
+            detect_generator_code_lang("", "custom/java/server.jsp"),
+            CodeLang::CStyle
         );
     }
 }

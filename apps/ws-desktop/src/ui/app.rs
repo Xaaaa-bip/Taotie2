@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -11,15 +11,17 @@ use crate::backend::{
     ServerMode, ShellAuth, ShellProfile, ShellTestResult, TextEncoding, Timeouts,
 };
 use crate::ui::components::{
-    code_block, copy_to_clipboard, danger_button, elevated_frame, error_banner, hline,
-    primary_button, secondary_button, status_badge, underline_tab, vline, BadgeTone,
+    code_block, confirm_dialog_window, copy_to_clipboard, error_banner, framed_container,
+    ghost_button, hline, icon_button, primary_button, secondary_button, status_badge,
+    underline_tab, BadgeTone, ConfirmDialogOutcome, ConfirmDialogSpec, ConfirmTone, IconKind,
 };
 use crate::ui::fonts::configure_fonts;
 use crate::ui::state::{
-    DesktopAppState, LogLevel, ModalOwner, PageKind, TargetConnState, TasksDrawerTab, ToastLevel,
-    ToolWindowKind, UiEvent, WorkbenchTab, ZipModalMode,
+    now_secs, BatchTestProgress, DesktopAppState, LogLevel, ModalOwner, PageKind, TargetConnState,
+    TasksDrawerTab, ToastLevel, ToolWindowKind, UiEvent, WorkbenchTab, ZipModalMode,
 };
-use crate::ui::theme::{apply_theme, ThemeMode};
+use crate::ui::statusbar::{status_tokens, status_vline};
+use crate::ui::theme::{apply_theme, metrics, semibold_font_for, Palette, ThemeMode};
 use crate::ui::{statusbar, tasks_drawer, topbar};
 
 const SETTING_THEME_KEY: &str = "ui.theme";
@@ -106,12 +108,21 @@ impl CliLaunchArgs {
     }
 }
 
+struct PendingInlineTest {
+    shell_id: String,
+    origin: ModalOwner,
+    started: Instant,
+    is_batch: bool,
+    rx: PendingResult<ShellTestResult>,
+}
+
 pub struct DesktopApp {
     pub state: DesktopAppState,
     cli_theme_override: bool,
     pending_cli_shell: Option<(String, Option<WorkbenchTab>, bool)>,
     window_icon: Option<Arc<egui::IconData>>,
     viewport_positions: HashMap<egui::ViewportId, egui::Pos2>,
+    viewport_themes: HashMap<egui::ViewportId, ThemeMode>,
 
     shell_form_modal: Option<ShellFormModal>,
     shell_form_focus_requested: bool,
@@ -123,9 +134,9 @@ pub struct DesktopApp {
     shortcuts_modal_owner: ModalOwner,
 
     pending_save_shell: Option<PendingResult<PublicShellProfile>>,
-    pending_delete_shell: Option<(String, PendingResult<()>)>,
-    pending_inline_tests: Vec<(String, Instant, PendingResult<ShellTestResult>)>,
-    pending_close_shell: Option<(String, PendingResult<bool>)>,
+    pending_delete_shell: Option<(String, ModalOwner, PendingResult<()>)>,
+    pending_inline_tests: Vec<PendingInlineTest>,
+    pending_close_shell: Option<(String, ModalOwner, PendingResult<bool>)>,
     pending_theme_save: Option<PendingResult<()>>,
     pending_imports: Vec<PendingResult<PublicShellProfile>>,
 }
@@ -191,6 +202,7 @@ impl DesktopApp {
             pending_cli_shell,
             window_icon,
             viewport_positions: HashMap::new(),
+            viewport_themes: HashMap::new(),
             shell_form_modal,
             shell_form_focus_requested,
             shell_form_cascade: 0,
@@ -216,6 +228,43 @@ impl DesktopApp {
                 .is_some_and(|m| &m.owner == owner)
             || self.zip_modal.as_ref().is_some_and(|m| &m.owner == owner)
             || (self.shortcuts_modal_open && &self.shortcuts_modal_owner == owner)
+    }
+
+    fn needs_custom_modal_backdrop(&self, owner: &ModalOwner) -> bool {
+        self.test_modal.as_ref().is_some_and(|m| &m.owner == owner)
+            || self.zip_modal.as_ref().is_some_and(|m| &m.owner == owner)
+            || (self.shortcuts_modal_open && &self.shortcuts_modal_owner == owner)
+    }
+
+    /// Unified `Esc` dismissal chain for modals owned by `owner`.
+    /// Returns `true` when an active modal owned by `owner` handled (or blocked) `Esc`.
+    /// A delete confirmation with `deleting == true` cannot be cancelled by `Esc`.
+    fn try_dismiss_owner_modal(&mut self, owner: &ModalOwner) -> bool {
+        if self.shortcuts_modal_open && &self.shortcuts_modal_owner == owner {
+            self.shortcuts_modal_open = false;
+            return true;
+        }
+        if let Some(m) = &self.delete_modal {
+            if &m.owner == owner {
+                if !m.deleting {
+                    self.delete_modal = None;
+                }
+                return true;
+            }
+        }
+        if self.test_modal.as_ref().is_some_and(|m| &m.owner == owner) {
+            self.test_modal = None;
+            return true;
+        }
+        if self.zip_modal.as_ref().is_some_and(|m| &m.owner == owner) {
+            self.zip_modal = None;
+            return true;
+        }
+        false
+    }
+
+    fn tool_window_allows_esc_close(kind: ToolWindowKind) -> bool {
+        matches!(kind, ToolWindowKind::About | ToolWindowKind::Tasks)
     }
 
     fn normalize_modal_and_toast_owners(&mut self) {
@@ -324,7 +373,22 @@ impl DesktopApp {
         if let Some(shell) = matched {
             self.state.open_workbench(&shell.id, tab);
             if do_test {
-                self.state.emit_event(UiEvent::TestShell(shell.id));
+                let origin = if self.state.open_target_windows.contains_key(&shell.id) {
+                    ModalOwner::Target(shell.id.clone())
+                } else {
+                    ModalOwner::Main
+                };
+                self.state
+                    .shell_states
+                    .insert(shell.id.clone(), TargetConnState::Testing);
+                let rx = self.state.backend.test_shell(&shell.id);
+                self.pending_inline_tests.push(PendingInlineTest {
+                    shell_id: shell.id,
+                    origin,
+                    started: Instant::now(),
+                    is_batch: false,
+                    rx,
+                });
             }
         } else if !q_lower.is_empty() {
             self.state.toast_warning(format!("未找到匹配目标: {query}"));
@@ -391,7 +455,7 @@ impl DesktopApp {
             }
         }
 
-        if let Some((deleted_id, mut rx)) = self.pending_delete_shell.take() {
+        if let Some((deleted_id, origin, mut rx)) = self.pending_delete_shell.take() {
             match rx.try_recv() {
                 Some(Ok(())) => {
                     self.state.shell_states.remove(&deleted_id);
@@ -403,7 +467,8 @@ impl DesktopApp {
                     let vp_id = egui::ViewportId::from_hash_of(("target_window", &deleted_id));
                     self.viewport_positions.remove(&vp_id);
                     self.delete_modal = None;
-                    self.state.toast_warning("目标已删除");
+                    self.state
+                        .toast_for_owner(origin, ToastLevel::Warning, "目标已删除");
                     self.state
                         .push_log(LogLevel::Warn, format!("已删除目标 {deleted_id}"));
                     self.state.pending_shells = Some(self.state.backend.list_shells());
@@ -414,21 +479,24 @@ impl DesktopApp {
                         m.deleting = false;
                         m.error = Some(msg.clone());
                     }
-                    self.state.toast_error(msg);
+                    self.state.toast_for_owner(origin, ToastLevel::Error, msg);
                 }
                 None => {
-                    self.pending_delete_shell = Some((deleted_id, rx));
+                    self.pending_delete_shell = Some((deleted_id, origin, rx));
                 }
             }
         }
 
         let mut still_running = Vec::new();
-        for (shell_id, started, mut rx) in self.pending_inline_tests.drain(..) {
-            match rx.try_recv() {
+        for mut pending in self.pending_inline_tests.drain(..) {
+            match pending.rx.try_recv() {
                 Some(Ok(res)) => {
-                    let elapsed = res.latency_ms.max(started.elapsed().as_millis() as u64);
+                    let elapsed = res
+                        .latency_ms
+                        .max(pending.started.elapsed().as_millis() as u64);
                     self.state.record_op("测试连接", elapsed);
-                    if res.connected {
+                    let is_online = res.connected;
+                    if is_online {
                         let summary = format!(
                             "{} ({})",
                             if res.info.hostname.is_empty() {
@@ -438,53 +506,129 @@ impl DesktopApp {
                             },
                             res.info.user
                         );
-                        self.state
-                            .mark_shell_online(&shell_id, Some(res.info), Some(elapsed));
-                        self.state
-                            .toast_success(format!("连接成功 ({elapsed} ms): {summary}"));
+                        self.state.mark_shell_online(
+                            &pending.shell_id,
+                            Some(res.info),
+                            Some(elapsed),
+                        );
+                        if !pending.is_batch {
+                            self.state.toast_for_owner(
+                                pending.origin,
+                                ToastLevel::Success,
+                                format!("连接成功 ({elapsed} ms): {summary}"),
+                            );
+                        }
                         self.state.push_log(
                             LogLevel::Info,
-                            format!("目标 {shell_id} 连通正常 ({elapsed} ms): {summary}"),
+                            format!(
+                                "目标 {} 连通正常 ({elapsed} ms): {summary}",
+                                pending.shell_id
+                            ),
                         );
                     } else {
-                        self.state.mark_shell_offline(&shell_id, "端点未建立会话");
-                        self.state.toast_warning("目标未建立连通");
+                        self.state
+                            .mark_shell_offline(&pending.shell_id, "端点未建立会话");
+                        if !pending.is_batch {
+                            self.state.toast_for_owner(
+                                pending.origin,
+                                ToastLevel::Warning,
+                                "目标未建立连通",
+                            );
+                        }
+                    }
+                    if pending.is_batch {
+                        if let Some(progress) = self.state.batch_test_progress.as_mut() {
+                            progress.completed = progress.completed.saturating_add(1);
+                            if is_online {
+                                progress.online = progress.online.saturating_add(1);
+                            } else {
+                                progress.offline = progress.offline.saturating_add(1);
+                            }
+                            progress
+                                .remaining_ids
+                                .retain(|rid| rid != &pending.shell_id);
+                        }
                     }
                 }
                 Some(Err(e)) => {
-                    let elapsed = started.elapsed().as_millis() as u64;
+                    let elapsed = pending.started.elapsed().as_millis() as u64;
                     let msg = e.to_string();
-                    self.state.mark_shell_offline(&shell_id, msg.clone());
-                    self.state.record_op("连接失败", elapsed);
-                    self.state.toast_error(format!("连接测试失败: {msg}"));
                     self.state
-                        .push_log(LogLevel::Error, format!("测试目标 {shell_id} 失败: {msg}"));
+                        .mark_shell_offline(&pending.shell_id, msg.clone());
+                    self.state.record_op("连接失败", elapsed);
+                    if !pending.is_batch {
+                        self.state.toast_for_owner(
+                            pending.origin,
+                            ToastLevel::Error,
+                            format!("连接测试失败: {msg}"),
+                        );
+                    }
+                    self.state.push_log(
+                        LogLevel::Error,
+                        format!("测试目标 {} 失败: {msg}", pending.shell_id),
+                    );
+                    if pending.is_batch {
+                        if let Some(progress) = self.state.batch_test_progress.as_mut() {
+                            progress.completed = progress.completed.saturating_add(1);
+                            progress.offline = progress.offline.saturating_add(1);
+                            progress
+                                .remaining_ids
+                                .retain(|rid| rid != &pending.shell_id);
+                        }
+                    }
                 }
                 None => {
-                    still_running.push((shell_id, started, rx));
+                    still_running.push(pending);
                 }
             }
         }
         self.pending_inline_tests = still_running;
 
-        if let Some((shell_id, mut rx)) = self.pending_close_shell.take() {
+        let batch_done = self
+            .state
+            .batch_test_progress
+            .as_ref()
+            .is_some_and(|p| p.remaining_ids.is_empty() || p.completed >= p.total);
+        if batch_done {
+            if let Some(done) = self.state.batch_test_progress.take() {
+                let summary = format!("批量测活完成：在线 {} / 离线 {}", done.online, done.offline);
+                if done.offline == 0 {
+                    self.state.toast_success(summary.clone());
+                } else if done.online == 0 {
+                    self.state.toast_warning(summary.clone());
+                } else {
+                    self.state.toast_info(summary.clone());
+                }
+                self.state.push_log(LogLevel::Info, summary);
+            }
+        }
+
+        if let Some((shell_id, origin, mut rx)) = self.pending_close_shell.take() {
             match rx.try_recv() {
                 Some(Ok(closed)) => {
                     self.state
                         .shell_states
                         .insert(shell_id.clone(), TargetConnState::Unknown);
-                    self.state.toast_info(if closed {
-                        "已关闭远端会话"
-                    } else {
-                        "该目标当前无活跃会话"
-                    });
+                    self.state.toast_for_owner(
+                        origin,
+                        ToastLevel::Info,
+                        if closed {
+                            "已关闭远端会话"
+                        } else {
+                            "该目标当前无活跃会话"
+                        },
+                    );
                     self.state.pending_health = Some(self.state.backend.health());
                 }
                 Some(Err(e)) => {
-                    self.state.toast_error(format!("关闭会话失败: {e}"));
+                    self.state.toast_for_owner(
+                        origin,
+                        ToastLevel::Error,
+                        format!("关闭会话失败: {e}"),
+                    );
                 }
                 None => {
-                    self.pending_close_shell = Some((shell_id, rx));
+                    self.pending_close_shell = Some((shell_id, origin, rx));
                 }
             }
         }
@@ -609,19 +753,52 @@ impl DesktopApp {
                     self.viewport_positions.remove(&vp_id);
                     ctx.request_repaint();
                 }
+                UiEvent::FocusTargetWindow(shell_id) => {
+                    if let Some(win) = self.state.open_target_windows.get_mut(&shell_id) {
+                        win.focus_requested = true;
+                        ctx.request_repaint();
+                    } else if self.state.find_shell(&shell_id).is_some() {
+                        self.state.open_workbench(&shell_id, None);
+                        ctx.request_repaint();
+                    }
+                }
+                UiEvent::CloseAllTargetWindows => {
+                    let open_ids: Vec<String> =
+                        self.state.open_target_windows.keys().cloned().collect();
+                    for id in open_ids {
+                        let vp_id = egui::ViewportId::from_hash_of(("target_window", &id));
+                        self.viewport_positions.remove(&vp_id);
+                    }
+                    self.state.close_all_target_windows();
+                    ctx.request_repaint();
+                }
+                UiEvent::CloseAllToolWindows => {
+                    let open_kinds: Vec<ToolWindowKind> =
+                        self.state.open_tool_windows.keys().copied().collect();
+                    for kind in open_kinds {
+                        let vp_id = egui::ViewportId::from_hash_of(("tool_window", kind));
+                        self.viewport_positions.remove(&vp_id);
+                    }
+                    self.state.close_all_tool_windows();
+                    ctx.request_repaint();
+                }
                 UiEvent::FocusMainWindow => {
                     self.state.main_focus_requested = true;
                     ctx.request_repaint();
                 }
                 UiEvent::OpenCreateShellModal => {
-                    if self.state.pending_c2_profiles.is_none() {
-                        self.state.pending_c2_profiles =
-                            Some(self.state.backend.list_c2_profiles());
-                    }
-                    self.shell_form_modal = Some(ShellFormModal::new_create());
-                    self.shell_form_focus_requested = true;
-                    self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
-                    ctx.request_repaint();
+                    self.open_new_shell_form(ShellFormModal::new_create(), ctx);
+                }
+                UiEvent::OpenCreateShellModalPrefilled {
+                    pass,
+                    key,
+                    c2_profile,
+                    filename,
+                } => {
+                    self.open_new_shell_form(
+                        ShellFormModal::new_prefilled(pass, key, c2_profile, filename),
+                        ctx,
+                    );
                 }
                 UiEvent::OpenEditShellModal(id) => {
                     if self.state.pending_c2_profiles.is_none() {
@@ -637,12 +814,32 @@ impl DesktopApp {
                         self.state.toast_warning("未找到目标配置");
                     }
                 }
+                UiEvent::OpenCloneShellModal(id) => {
+                    if self.state.pending_c2_profiles.is_none() {
+                        self.state.pending_c2_profiles =
+                            Some(self.state.backend.list_c2_profiles());
+                    }
+                    if let Some(profile) = self.state.find_shell(&id).cloned() {
+                        self.shell_form_modal = Some(ShellFormModal::from_clone(&profile));
+                        self.shell_form_focus_requested = true;
+                        self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
+                        ctx.request_repaint();
+                    } else {
+                        self.state.toast_warning("未找到要复制的目标配置");
+                    }
+                }
                 UiEvent::TestShell(id) => {
                     self.state
                         .shell_states
                         .insert(id.clone(), TargetConnState::Testing);
                     let rx = self.state.backend.test_shell(&id);
-                    self.pending_inline_tests.push((id, Instant::now(), rx));
+                    self.pending_inline_tests.push(PendingInlineTest {
+                        shell_id: id,
+                        origin: origin.clone(),
+                        started: Instant::now(),
+                        is_batch: false,
+                        rx,
+                    });
                 }
                 UiEvent::OpenTestShellModal(id) => {
                     self.state
@@ -661,20 +858,13 @@ impl DesktopApp {
                 }
                 UiEvent::BatchTestAllShells => {
                     let ids: Vec<String> = self.state.shells.iter().map(|s| s.id.clone()).collect();
-                    if ids.is_empty() {
-                        self.state.toast_warning("当前没有可测试的目标");
-                    } else {
-                        let count = ids.len();
-                        for id in ids {
-                            self.state
-                                .shell_states
-                                .insert(id.clone(), TargetConnState::Testing);
-                            let rx = self.state.backend.test_shell(&id);
-                            self.pending_inline_tests.push((id, Instant::now(), rx));
-                        }
-                        self.state
-                            .toast_info(format!("已发起 {count} 个目标连通性批量测试"));
-                    }
+                    self.start_batch_test(ids, origin.clone());
+                }
+                UiEvent::BatchTestShells(ids) => {
+                    self.start_batch_test(ids, origin.clone());
+                }
+                UiEvent::CancelBatchTests => {
+                    self.cancel_batch_test();
                 }
                 UiEvent::ConfirmDeleteShell(id) => {
                     if let Some(shell) = self.state.find_shell(&id) {
@@ -695,7 +885,7 @@ impl DesktopApp {
                 }
                 UiEvent::CloseShellSession(id) => {
                     let rx = self.state.backend.close_shell(&id);
-                    self.pending_close_shell = Some((id, rx));
+                    self.pending_close_shell = Some((id, origin.clone(), rx));
                 }
                 UiEvent::OpenTasksDrawer { tab } => {
                     self.state.tasks_drawer_tab = tab;
@@ -733,6 +923,9 @@ impl DesktopApp {
                 }
                 UiEvent::ExportShellsJson => {
                     self.export_shells_json();
+                }
+                UiEvent::ExportSelectedShellsJson(ids) => {
+                    self.export_shells_json_filtered(Some(&ids));
                 }
                 UiEvent::ImportShellsJson => {
                     self.import_shells_json();
@@ -780,20 +973,136 @@ impl DesktopApp {
         self.state.current_viewport_owner = prev_owner;
     }
 
+    fn open_new_shell_form(&mut self, mut modal: ShellFormModal, ctx: &egui::Context) {
+        if self.state.pending_c2_profiles.is_none() {
+            self.state.pending_c2_profiles = Some(self.state.backend.list_c2_profiles());
+        }
+        if modal.c2_profile.is_empty() {
+            if let Some(first) = self.state.c2_profiles.first() {
+                modal.c2_profile = first.clone();
+            }
+        }
+        self.shell_form_modal = Some(modal);
+        self.shell_form_focus_requested = true;
+        self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
+        ctx.request_repaint();
+    }
+
+    fn start_batch_test(&mut self, ids: Vec<String>, origin: ModalOwner) {
+        let mut unique_ids = Vec::new();
+        for id in ids {
+            if !id.is_empty() && !unique_ids.contains(&id) {
+                unique_ids.push(id);
+            }
+        }
+        if unique_ids.is_empty() {
+            self.state
+                .toast_for_owner(origin, ToastLevel::Warning, "当前没有可测试的目标");
+            return;
+        }
+
+        // Clear any unfinished previous batch tasks before starting a new batch.
+        self.pending_inline_tests.retain(|t| !t.is_batch);
+        if let Some(prev) = self.state.batch_test_progress.take() {
+            for id in prev.remaining_ids {
+                if !unique_ids.contains(&id)
+                    && matches!(
+                        self.state.shell_states.get(&id),
+                        Some(TargetConnState::Testing)
+                    )
+                {
+                    self.state.shell_states.insert(id, TargetConnState::Unknown);
+                }
+            }
+        }
+
+        let total = unique_ids.len();
+        for id in &unique_ids {
+            self.state
+                .shell_states
+                .insert(id.clone(), TargetConnState::Testing);
+            let rx = self.state.backend.test_shell(id);
+            self.pending_inline_tests.push(PendingInlineTest {
+                shell_id: id.clone(),
+                origin: origin.clone(),
+                started: Instant::now(),
+                is_batch: true,
+                rx,
+            });
+        }
+        self.state.batch_test_progress = Some(BatchTestProgress {
+            total,
+            completed: 0,
+            online: 0,
+            offline: 0,
+            cancelled: false,
+            remaining_ids: unique_ids,
+        });
+        self.state
+            .push_log(LogLevel::Info, format!("开始批量测活，共 {total} 个目标"));
+    }
+
+    fn cancel_batch_test(&mut self) {
+        self.pending_inline_tests.retain(|t| !t.is_batch);
+        if let Some(mut progress) = self.state.batch_test_progress.take() {
+            progress.cancelled = true;
+            for id in &progress.remaining_ids {
+                if matches!(
+                    self.state.shell_states.get(id),
+                    Some(TargetConnState::Testing)
+                ) {
+                    self.state
+                        .shell_states
+                        .insert(id.clone(), TargetConnState::Unknown);
+                }
+            }
+            let summary = format!(
+                "批量测活完成：在线 {} / 离线 {}（已取消剩余 {} 个）",
+                progress.online,
+                progress.offline,
+                progress.remaining_ids.len()
+            );
+            self.state.toast_warning(summary.clone());
+            self.state.push_log(LogLevel::Warn, summary);
+        }
+    }
+
     fn export_shells_json(&mut self) {
+        self.export_shells_json_filtered(None);
+    }
+
+    fn export_shells_json_filtered(&mut self, selected_ids: Option<&[String]>) {
+        let targets: Vec<&PublicShellProfile> = match selected_ids {
+            Some(ids) => self
+                .state
+                .shells
+                .iter()
+                .filter(|s| ids.iter().any(|id| id == &s.id))
+                .collect(),
+            None => self.state.shells.iter().collect(),
+        };
+        if targets.is_empty() {
+            self.state.toast_warning("当前没有可导出的目标配置");
+            return;
+        }
+        let default_name = if selected_ids.is_some() {
+            "ws-next-targets-selected.json"
+        } else {
+            "ws-next-targets.json"
+        };
         let Some(path) = rfd::FileDialog::new()
-            .set_file_name("ws-next-targets.json")
+            .set_file_name(default_name)
             .add_filter("JSON", &["json"])
             .save_file()
         else {
             return;
         };
-        match serde_json::to_string_pretty(&self.state.shells) {
+        match serde_json::to_string_pretty(&targets) {
             Ok(json) => match std::fs::write(&path, json) {
                 Ok(()) => {
                     self.state.toast_success(format!(
                         "已导出 {} 个目标配置到 {}",
-                        self.state.shells.len(),
+                        targets.len(),
                         path.display()
                     ));
                 }
@@ -840,55 +1149,59 @@ impl DesktopApp {
         self.state.toast_info(format!("正在导入 {count} 个目标..."));
     }
 
-    fn is_terminal_focused(ctx: &egui::Context, active_tab: WorkbenchTab) -> bool {
-        ctx.wants_keyboard_input() && active_tab == WorkbenchTab::InteractiveShell
-    }
-
     fn handle_main_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num0)) {
+            self.state.main_focus_requested = true;
+        }
+
         let modal_open = self.is_owner_modal_open(&ModalOwner::Main);
-        let text_focused = ctx.wants_keyboard_input();
+        let popup_open = ctx.memory(|m| m.any_popup_open());
 
-        let (new_target, edit_selected, toggle_tasks, toggle_log, focus_search, refresh_all, esc) =
-            ctx.input(|i| {
-                (
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::N),
-                    !text_focused && i.key_pressed(egui::Key::F2),
-                    i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::T),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::L),
-                    i.modifiers.ctrl && i.key_pressed(egui::Key::F),
-                    i.key_pressed(egui::Key::F5),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-
-        if esc {
-            if self.shortcuts_modal_open && self.shortcuts_modal_owner == ModalOwner::Main {
-                self.shortcuts_modal_open = false;
-            } else if self
-                .delete_modal
-                .as_ref()
-                .is_some_and(|m| m.owner == ModalOwner::Main)
+        if modal_open {
+            if !popup_open
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
-                self.delete_modal = None;
-            } else if self
-                .test_modal
-                .as_ref()
-                .is_some_and(|m| m.owner == ModalOwner::Main)
-            {
-                self.test_modal = None;
-            } else if self
-                .zip_modal
-                .as_ref()
-                .is_some_and(|m| m.owner == ModalOwner::Main)
-            {
-                self.zip_modal = None;
+                let _ = self.try_dismiss_owner_modal(&ModalOwner::Main);
             }
             return;
         }
 
-        if modal_open {
-            return;
-        }
+        let text_focused = ctx.wants_keyboard_input();
+
+        let (
+            new_target,
+            edit_selected,
+            toggle_tasks,
+            toggle_log,
+            toggle_sidebar,
+            focus_search,
+            refresh_all,
+            open_shortcuts,
+        ) = ctx.input(|i| {
+            let ctrl_only = i.modifiers.ctrl && !i.modifiers.shift && !i.modifiers.alt;
+            let no_mods =
+                !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift && !i.modifiers.command;
+            let question_pressed = !text_focused
+                && !i.modifiers.ctrl
+                && !i.modifiers.alt
+                && ((i.modifiers.shift && i.key_pressed(egui::Key::Slash))
+                    || i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Text(t) if t == "?")));
+            (
+                ctrl_only && i.key_pressed(egui::Key::N),
+                !text_focused && no_mods && i.key_pressed(egui::Key::F2),
+                i.modifiers.ctrl
+                    && i.modifiers.shift
+                    && !i.modifiers.alt
+                    && i.key_pressed(egui::Key::T),
+                ctrl_only && i.key_pressed(egui::Key::L),
+                ctrl_only && i.key_pressed(egui::Key::B),
+                ctrl_only && i.key_pressed(egui::Key::F),
+                no_mods && i.key_pressed(egui::Key::F5),
+                (!text_focused && no_mods && i.key_pressed(egui::Key::F1)) || question_pressed,
+            )
+        });
 
         if new_target {
             self.state.emit_event(UiEvent::OpenCreateShellModal);
@@ -904,7 +1217,10 @@ impl DesktopApp {
             });
         }
         if toggle_log {
-            self.state.log_panel_open = !self.state.log_panel_open;
+            self.state.toggle_log_panel();
+        }
+        if toggle_sidebar {
+            self.state.sidebar_open = !self.state.sidebar_open;
         }
         if focus_search {
             self.state.focus_search_requested = true;
@@ -913,6 +1229,25 @@ impl DesktopApp {
             self.state.emit_event(UiEvent::RefreshShells);
             self.state.emit_event(UiEvent::RefreshTasks);
             self.state.emit_event(UiEvent::RefreshHealth);
+        }
+        if open_shortcuts {
+            self.state.emit_event(UiEvent::OpenShortcutsModal);
+        }
+    }
+
+    fn system_theme_for(mode: ThemeMode) -> egui::SystemTheme {
+        match mode {
+            ThemeMode::Light => egui::SystemTheme::Light,
+            ThemeMode::Dark => egui::SystemTheme::Dark,
+        }
+    }
+
+    fn sync_viewport_os_theme(&mut self, ctx: &egui::Context, vp_id: egui::ViewportId) {
+        let mode = self.state.theme;
+        if self.viewport_themes.get(&vp_id) != Some(&mode) {
+            let sys_theme = Self::system_theme_for(mode);
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(sys_theme));
+            self.viewport_themes.insert(vp_id, mode);
         }
     }
 
@@ -926,6 +1261,7 @@ impl DesktopApp {
         if self.state.theme != prev_theme {
             apply_theme(ctx, self.state.theme);
         }
+        self.sync_viewport_os_theme(ctx, egui::ViewportId::ROOT);
 
         self.resolve_cli_shell_if_ready();
         self.poll_shell_futures(ctx);
@@ -967,7 +1303,7 @@ impl DesktopApp {
 
         self.render_modals_for_owner(ctx, &ModalOwner::Main);
         let toast_bottom = if self.state.log_panel_open {
-            216.0
+            self.state.log_panel_height + 56.0
         } else {
             30.0
         };
@@ -1025,78 +1361,31 @@ impl DesktopApp {
                     return;
                 }
 
-                let modal_open = self.is_owner_modal_open(&owner);
-                let terminal_focused = Self::is_terminal_focused(vp_ctx, active_tab);
-                let (esc, close_win, refresh) = vp_ctx.input(|i| {
-                    (
-                        i.key_pressed(egui::Key::Escape),
-                        i.modifiers.ctrl && i.key_pressed(egui::Key::W),
-                        i.key_pressed(egui::Key::F5),
-                    )
-                });
-                if esc {
-                    if self.shortcuts_modal_open && self.shortcuts_modal_owner == owner {
-                        self.shortcuts_modal_open = false;
-                    } else if self.delete_modal.as_ref().is_some_and(|m| m.owner == owner) {
-                        self.delete_modal = None;
-                    } else if self.test_modal.as_ref().is_some_and(|m| m.owner == owner) {
-                        self.test_modal = None;
-                    } else if self.zip_modal.as_ref().is_some_and(|m| m.owner == owner) {
-                        self.zip_modal = None;
-                    }
-                } else if !modal_open {
-                    if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::B)) {
-                        self.state.target_nav_collapsed = !self.state.target_nav_collapsed;
-                    }
-                    let switched_core = vp_ctx.input_mut(|i| {
-                        [
-                            egui::Key::Num1,
-                            egui::Key::Num2,
-                            egui::Key::Num3,
-                            egui::Key::Num4,
-                            egui::Key::Num5,
-                            egui::Key::Num6,
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        .find_map(|(idx, key)| {
-                            i.consume_key(egui::Modifiers::CTRL, key).then_some(idx)
-                        })
-                    });
-                    if let Some(core_idx) = switched_core {
-                        if let Some(&tab) = WorkbenchTab::CORE_SIX.get(core_idx) {
-                            active_tab = tab;
-                        }
-                    }
+                if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num0)) {
+                    self.state.main_focus_requested = true;
+                }
 
-                    let (prev_tab, next_tab) = vp_ctx.input_mut(|i| {
-                        let back = i.consume_key(
-                            egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
-                            egui::Key::Tab,
-                        );
-                        let fwd = !back && i.consume_key(egui::Modifiers::CTRL, egui::Key::Tab);
-                        (back, fwd)
-                    });
-                    if prev_tab || next_tab {
-                        let list = &WorkbenchTab::RAIL_ORDER;
-                        let cur = list.iter().position(|t| *t == active_tab).unwrap_or(0);
-                        let next_idx = if prev_tab {
-                            (cur + list.len() - 1) % list.len()
-                        } else {
-                            (cur + 1) % list.len()
-                        };
-                        active_tab = list[next_idx];
+                let modal_open = self.is_owner_modal_open(&owner);
+                let popup_open = vp_ctx.memory(|m| m.any_popup_open());
+                if modal_open {
+                    if !popup_open
+                        && vp_ctx
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    {
+                        let _ = self.try_dismiss_owner_modal(&owner);
                     }
-                    if close_win && !terminal_focused {
+                } else {
+                    if vp_ctx.input_mut(|i| {
+                        i.consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T)
+                    }) {
+                        self.state.emit_event(UiEvent::OpenTasksDrawer {
+                            tab: TasksDrawerTab::Tasks,
+                        });
+                    }
+                    if !vp_ctx.wants_keyboard_input()
+                        && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::W))
+                    {
                         closed = true;
-                    }
-                    if refresh {
-                        self.state.emit_event(UiEvent::RefreshShells);
-                        crate::ui::workbench::common::request_tab_refresh(
-                            &mut self.state,
-                            &shell_id,
-                            active_tab,
-                        );
                     }
                 }
 
@@ -1105,29 +1394,33 @@ impl DesktopApp {
                     return;
                 }
 
+                if vp_class != egui::ViewportClass::Embedded {
+                    self.sync_viewport_os_theme(vp_ctx, vp_id);
+                }
+
                 match vp_class {
                     egui::ViewportClass::Embedded => {
                         egui::Window::new(&win_entry.title)
                             .id(egui::Id::new(("embedded_target_win", &shell_id)))
                             .default_size([960.0, 640.0])
                             .show(vp_ctx, |ui| {
-                                crate::ui::workbench::render(
-                                    ui,
-                                    &shell_id,
-                                    &mut active_tab,
-                                    &mut self.state,
-                                );
+                                ui.push_id(("wb_viewport", &shell_id), |ui| {
+                                    crate::ui::workbench::render(
+                                        ui,
+                                        &shell_id,
+                                        &mut active_tab,
+                                        &mut self.state,
+                                    );
+                                });
                             });
                     }
                     _ => {
-                        if active_tab != WorkbenchTab::FileManager {
-                            Self::render_target_status_strip(
-                                vp_ctx,
-                                &self.state,
-                                &shell_id,
-                                active_tab,
-                            );
-                        }
+                        Self::render_target_status_strip(
+                            vp_ctx,
+                            &self.state,
+                            &shell_id,
+                            active_tab,
+                        );
 
                         egui::CentralPanel::default()
                             .frame(
@@ -1136,12 +1429,14 @@ impl DesktopApp {
                                     .inner_margin(egui::Margin::same(0)),
                             )
                             .show(vp_ctx, |ui| {
-                                crate::ui::workbench::render(
-                                    ui,
-                                    &shell_id,
-                                    &mut active_tab,
-                                    &mut self.state,
-                                );
+                                ui.push_id(("wb_viewport", &shell_id), |ui| {
+                                    crate::ui::workbench::render(
+                                        ui,
+                                        &shell_id,
+                                        &mut active_tab,
+                                        &mut self.state,
+                                    );
+                                });
                             });
 
                         self.render_modals_for_owner(vp_ctx, &owner);
@@ -1165,6 +1460,7 @@ impl DesktopApp {
             if closed {
                 self.state.close_target_window(&shell_id);
                 self.viewport_positions.remove(&vp_id);
+                self.viewport_themes.remove(&vp_id);
                 root_ctx.request_repaint();
             } else {
                 let focus_now = self
@@ -1190,19 +1486,19 @@ impl DesktopApp {
         active_tab: WorkbenchTab,
     ) {
         let palette = state.palette();
-        let status_muted = egui::Color32::from_rgb(0x94, 0xa3, 0xb8);
+        let tokens = status_tokens(&palette);
         egui::TopBottomPanel::bottom(egui::Id::new(("target_status_strip", shell_id)))
-            .exact_height(22.0)
+            .exact_height(24.0)
             .frame(
                 egui::Frame::NONE
-                    .fill(palette.status_bg)
-                    .inner_margin(egui::Margin::symmetric(10, 2)),
+                    .fill(tokens.bg)
+                    .inner_margin(egui::Margin::symmetric(10, 3)),
             )
             .show(ctx, |ui| {
-                let top_rect = ui.max_rect().expand2(egui::vec2(10.0, 2.0));
+                let top_rect = ui.max_rect().expand2(egui::vec2(10.0, 3.0));
                 ui.painter().line_segment(
                     [top_rect.left_top(), top_rect.right_top()],
-                    egui::Stroke::new(1.0_f32, palette.border_strong),
+                    egui::Stroke::new(metrics::STROKE_UI, tokens.divider),
                 );
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), 18.0),
@@ -1230,46 +1526,45 @@ impl DesktopApp {
                                 } else {
                                     "状态: 在线".to_string()
                                 },
-                                egui::Color32::from_rgb(0x4a, 0xde, 0x80),
+                                tokens.ok,
                             ),
-                            TargetConnState::Testing => (
-                                "状态: 检测中...".to_string(),
-                                egui::Color32::from_rgb(0xfb, 0xbf, 0x24),
-                            ),
-                            TargetConnState::Offline { .. } => (
-                                "状态: 离线".to_string(),
-                                egui::Color32::from_rgb(0xf8, 0x71, 0x71),
-                            ),
-                            TargetConnState::Unknown => ("状态: 未检测".to_string(), status_muted),
+                            TargetConnState::Testing => {
+                                ("状态: 检测中...".to_string(), tokens.warn)
+                            }
+                            TargetConnState::Offline { .. } => {
+                                ("状态: 离线".to_string(), tokens.err)
+                            }
+                            TargetConnState::Unknown => ("状态: 未检测".to_string(), tokens.muted),
                         };
                         let (dot_rect, _) =
                             ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
                         ui.painter()
-                            .circle_filled(dot_rect.center(), 3.2, status_color);
+                            .circle_filled(dot_rect.center(), 3.0, status_color);
                         ui.label(
                             egui::RichText::new(format!("目标: {display_name}"))
-                                .size(11.0)
-                                .color(palette.status_fg),
+                                .size(metrics::FONT_SM)
+                                .color(tokens.fg),
                         );
-                        vline(ui, &palette);
+                        status_vline(ui, tokens.divider);
 
                         ui.label(
                             egui::RichText::new(status_text)
-                                .size(11.0)
+                                .size(metrics::FONT_SM)
                                 .color(status_color),
                         );
-                        vline(ui, &palette);
+                        status_vline(ui, tokens.divider);
 
-                        let group_label = WorkbenchTab::RAIL_GROUPS
-                            .iter()
-                            .find(|(_, _, tabs)| tabs.contains(&active_tab))
-                            .map(|(name, _, _)| *name)
-                            .unwrap_or_else(|| active_tab.domain().label());
-                        let tab_desc = format!("{group_label} · {}", active_tab.label());
+                        let group_label =
+                            crate::ui::workbench::TopWorkbenchGroup::from_tab(active_tab).label();
+                        let tab_desc = if group_label == active_tab.label() {
+                            group_label.to_string()
+                        } else {
+                            format!("{group_label} · {}", active_tab.label())
+                        };
                         ui.label(
                             egui::RichText::new(format!("模块: {tab_desc}"))
-                                .size(11.0)
-                                .color(palette.status_fg),
+                                .size(metrics::FONT_SM)
+                                .color(tokens.fg),
                         );
 
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1278,12 +1573,15 @@ impl DesktopApp {
                             {
                                 ui.label(
                                     egui::RichText::new(format!("耗时: {label} {ms} ms"))
-                                        .size(11.0)
-                                        .color(status_muted),
+                                        .size(metrics::FONT_SM)
+                                        .monospace()
+                                        .color(tokens.muted),
                                 );
                             } else {
                                 ui.label(
-                                    egui::RichText::new("就绪").size(11.0).color(status_muted),
+                                    egui::RichText::new("就绪")
+                                        .size(metrics::FONT_SM)
+                                        .color(tokens.muted),
                                 );
                             }
                         });
@@ -1323,18 +1621,35 @@ impl DesktopApp {
                     return;
                 }
 
+                if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num0)) {
+                    self.state.main_focus_requested = true;
+                }
+
                 let modal_open = self.is_owner_modal_open(&owner);
-                let esc = vp_ctx.input(|i| i.key_pressed(egui::Key::Escape));
-                if esc {
-                    if self.shortcuts_modal_open && self.shortcuts_modal_owner == owner {
-                        self.shortcuts_modal_open = false;
-                    } else if !modal_open {
-                        closed = true;
+                let popup_open = vp_ctx.memory(|m| m.any_popup_open());
+                if modal_open {
+                    if !popup_open
+                        && vp_ctx
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    {
+                        let _ = self.try_dismiss_owner_modal(&owner);
                     }
+                } else if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::W))
+                    || (Self::tool_window_allows_esc_close(kind)
+                        && !vp_ctx.wants_keyboard_input()
+                        && !popup_open
+                        && vp_ctx
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+                {
+                    closed = true;
                 }
                 if closed {
                     self.state.current_viewport_owner = prev_owner;
                     return;
+                }
+
+                if vp_class != egui::ViewportClass::Embedded {
+                    self.sync_viewport_os_theme(vp_ctx, vp_id);
                 }
 
                 match vp_class {
@@ -1351,7 +1666,7 @@ impl DesktopApp {
                             .frame(
                                 egui::Frame::NONE
                                     .fill(palette.bg_base)
-                                    .inner_margin(egui::Margin::same(10)),
+                                    .inner_margin(egui::Margin::same(0)),
                             )
                             .show(vp_ctx, |ui| {
                                 Self::render_tool_contents(ui, kind, &mut self.state);
@@ -1368,6 +1683,7 @@ impl DesktopApp {
             if closed {
                 self.state.close_tool_window(kind);
                 self.viewport_positions.remove(&vp_id);
+                self.viewport_themes.remove(&vp_id);
                 root_ctx.request_repaint();
             } else {
                 let focus_now = self
@@ -1407,6 +1723,9 @@ fn render_toasts_for_owner(
     owner: &ModalOwner,
     bottom_offset: f32,
 ) {
+    let now = now_secs();
+    state.toasts.retain(|t| t.expires_at_secs > now);
+
     let matching: Vec<_> = state
         .toasts
         .iter()
@@ -1416,9 +1735,26 @@ fn render_toasts_for_owner(
     if matching.is_empty() {
         return;
     }
+
+    // Schedule wake-up so idle viewports reliably expire toasts without burning 60fps.
+    let min_remaining = matching
+        .iter()
+        .map(|t| t.toast_remaining_secs(now) as f32)
+        .fold(f32::INFINITY, f32::min);
+    if min_remaining.is_finite() {
+        ctx.request_repaint_after(Duration::from_secs_f32(min_remaining.clamp(0.05, 0.25)));
+    }
+
     let palette = state.palette();
+    let hidden_count = matching.len().saturating_sub(3);
+    let visible = &matching[hidden_count..];
+    let max_toast_w = (ctx.screen_rect().width() - 24.0).clamp(240.0, 380.0);
+
     let mut dismiss_id: Option<u64> = None;
     let mut copy_msg: Option<String> = None;
+    let mut open_logs = false;
+    let mut hovered_ids: Vec<u64> = Vec::new();
+    let is_main = matches!(owner, ModalOwner::Main);
 
     egui::Area::new(egui::Id::new(("desktop_toast_overlay", owner_salt(owner))))
         .anchor(
@@ -1427,58 +1763,195 @@ fn render_toasts_for_owner(
         )
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
-            ui.set_max_width(420.0);
-            for toast in &matching {
-                let (accent, tag) = match toast.level {
-                    ToastLevel::Info => (BadgeTone::Info.colors(&palette).1, "[信息]"),
-                    ToastLevel::Success => (BadgeTone::Success.colors(&palette).1, "[完成]"),
-                    ToastLevel::Warning => (BadgeTone::Warning.colors(&palette).1, "[提示]"),
-                    ToastLevel::Error => (BadgeTone::Danger.colors(&palette).1, "[错误]"),
+            ui.set_max_width(max_toast_w);
+            if hidden_count > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::Frame::NONE
+                        .fill(palette.bg_elevated)
+                        .stroke(egui::Stroke::new(metrics::STROKE_UI, palette.border_strong))
+                        .corner_radius(egui::CornerRadius::same(metrics::RADIUS_CTRL))
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("+{hidden_count} 条更多提示"))
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.text_muted),
+                            );
+                        });
+                });
+                ui.add_space(4.0);
+            }
+
+            for toast in visible {
+                let (bar_color, tag_color, tag) = match toast.level {
+                    ToastLevel::Info => (palette.accent, palette.accent_text, "信息"),
+                    ToastLevel::Success => (palette.success, palette.success, "完成"),
+                    ToastLevel::Warning => (palette.warning, palette.warning, "提示"),
+                    ToastLevel::Error => (palette.danger, palette.danger, "错误"),
                 };
-                egui::Frame::NONE
+                let show_copy = matches!(toast.level, ToastLevel::Error | ToastLevel::Warning)
+                    || toast.message.chars().count() > 48;
+                let show_logs = is_main && toast.level == ToastLevel::Error;
+                let actions_w =
+                    24.0 + if show_copy { 38.0 } else { 0.0 } + if show_logs { 38.0 } else { 0.0 };
+                let body_w = (max_toast_w - actions_w - 28.0).max(140.0);
+
+                let toast_shadow = egui::Shadow {
+                    offset: [0, 3],
+                    blur: 10,
+                    spread: 0,
+                    color: egui::Color32::from_black_alpha(if palette.mode.is_dark() {
+                        100
+                    } else {
+                        36
+                    }),
+                };
+
+                let frame_resp = egui::Frame::NONE
                     .fill(palette.bg_surface)
-                    .stroke(egui::Stroke::new(1.0_f32, accent))
-                    .corner_radius(egui::CornerRadius::same(4))
-                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .stroke(egui::Stroke::new(metrics::STROKE_UI, palette.border_strong))
+                    .corner_radius(egui::CornerRadius::same(metrics::RADIUS_CTRL))
+                    .shadow(toast_shadow)
+                    .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.set_max_width(max_toast_w - 20.0);
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
                             ui.allocate_ui_with_layout(
-                                egui::vec2(316.0, 0.0),
-                                egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+                                egui::vec2(body_w, 0.0),
+                                egui::Layout::left_to_right(egui::Align::Min),
                                 |ui| {
-                                    ui.label(
-                                        egui::RichText::new(tag).size(11.5).strong().color(accent),
+                                    ui.set_max_width(body_w);
+                                    let prev_clip = ui.clip_rect();
+                                    let max_x = ui.max_rect().left() + body_w;
+                                    let x_clip = egui::Rect::from_x_y_ranges(
+                                        ui.max_rect().left()..=max_x,
+                                        prev_clip.top()..=prev_clip.bottom(),
                                     );
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&toast.message)
-                                                .size(12.5)
-                                                .color(palette.text_primary),
-                                        )
-                                        .wrap(),
+                                    ui.set_clip_rect(prev_clip.intersect(x_clip));
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    let tag_resp = ui.label(
+                                        egui::RichText::new(tag)
+                                            .font(semibold_font_for(ui, metrics::FONT_XS))
+                                            .color(tag_color),
+                                    );
+                                    let mut used_w = tag_resp.rect.width() + 5.0;
+                                    if toast.repeat_count > 1 {
+                                        let rep_resp = ui.label(
+                                            egui::RichText::new(format!("×{}", toast.repeat_count))
+                                                .size(metrics::FONT_XS)
+                                                .monospace()
+                                                .color(palette.text_muted),
+                                        );
+                                        used_w += rep_resp.rect.width() + 5.0;
+                                    }
+                                    let msg_w = (body_w - used_w).max(80.0);
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(msg_w, 0.0),
+                                        egui::Layout::top_down(egui::Align::Min),
+                                        |ui| {
+                                            ui.set_max_width(msg_w);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&toast.message)
+                                                        .size(metrics::FONT_SM)
+                                                        .color(palette.text_primary),
+                                                )
+                                                .wrap(),
+                                            );
+                                        },
                                     );
                                 },
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                if ui.small_button("×").on_hover_text("关闭提示").clicked() {
-                                    dismiss_id = Some(toast.id);
-                                }
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
+                                ui.spacing_mut().interact_size = egui::vec2(16.0, 16.0);
                                 if ui
-                                    .small_button("复制")
-                                    .on_hover_text("复制提示内容")
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new("×")
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        )
+                                        .fill(egui::Color32::TRANSPARENT)
+                                        .stroke(egui::Stroke::NONE),
+                                    )
+                                    .on_hover_text("关闭提示")
                                     .clicked()
                                 {
+                                    dismiss_id = Some(toast.id);
+                                }
+                                if show_copy
+                                    && ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new("复制")
+                                                    .size(metrics::FONT_SM)
+                                                    .color(palette.text_muted),
+                                            )
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                        )
+                                        .on_hover_text("复制提示内容")
+                                        .clicked()
+                                {
                                     copy_msg = Some(toast.message.clone());
+                                }
+                                if show_logs
+                                    && ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new("日志")
+                                                    .size(metrics::FONT_SM)
+                                                    .color(palette.accent_text),
+                                            )
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                        )
+                                        .on_hover_text("打开运行日志面板")
+                                        .clicked()
+                                {
+                                    open_logs = true;
                                 }
                             });
                         });
                     });
+
+                let rect = frame_resp.response.rect;
+                let bar_rect = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 1.0, rect.top() + 1.0),
+                    egui::pos2((rect.left() + 4.0).min(rect.right()), rect.bottom() - 1.0),
+                );
+                ui.painter().rect_filled(
+                    bar_rect,
+                    egui::CornerRadius {
+                        nw: metrics::RADIUS_CTRL.saturating_sub(1),
+                        sw: metrics::RADIUS_CTRL.saturating_sub(1),
+                        ne: 0,
+                        se: 0,
+                    },
+                    bar_color,
+                );
+
+                if frame_resp.response.hovered() || ui.rect_contains_pointer(rect) {
+                    hovered_ids.push(toast.id);
+                }
+
                 ui.add_space(4.0);
             }
         });
 
+    for id in hovered_ids {
+        if let Some(t) = state.toasts.iter_mut().find(|t| t.id == id) {
+            t.refresh_expiry(now);
+        }
+    }
     if let Some(text) = copy_msg {
         copy_to_clipboard(ctx, &text);
+    }
+    if open_logs {
+        state.set_log_panel_open(true);
     }
     if let Some(id) = dismiss_id {
         state.toasts.retain(|t| t.id != id);
@@ -1500,11 +1973,8 @@ fn owner_salt(owner: &ModalOwner) -> String {
 impl DesktopApp {
     fn render_modal_backdrop(&self, ctx: &egui::Context, owner: &ModalOwner) {
         let screen = ctx.screen_rect();
-        let shade = if self.state.theme.is_dark() {
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 130)
-        } else {
-            egui::Color32::from_rgba_unmultiplied(15, 23, 42, 70)
-        };
+        let shade =
+            egui::Color32::from_black_alpha(if self.state.theme.is_dark() { 108 } else { 56 });
         egui::Area::new(egui::Id::new(("desktop_modal_backdrop", owner_salt(owner))))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
@@ -1516,7 +1986,7 @@ impl DesktopApp {
     }
 
     fn render_modals_for_owner(&mut self, ctx: &egui::Context, owner: &ModalOwner) {
-        if self.is_owner_modal_open(owner) {
+        if self.needs_custom_modal_backdrop(owner) {
             self.render_modal_backdrop(ctx, owner);
         }
         self.render_test_modal(ctx, owner);
@@ -1529,6 +1999,11 @@ impl DesktopApp {
         let Some(mut modal) = self.shell_form_modal.take() else {
             return;
         };
+        if !modal.is_edit && modal.c2_profile.is_empty() {
+            if let Some(first) = self.state.c2_profiles.first() {
+                modal.c2_profile = first.clone();
+            }
+        }
         let vp_id = egui::ViewportId::from_hash_of("shell_form_window");
         let title = if modal.is_edit {
             "ws-next — 编辑目标"
@@ -1538,8 +2013,8 @@ impl DesktopApp {
         let pos = self.cascade_position_for(root_ctx, vp_id, self.shell_form_cascade);
         let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([520.0, 610.0])
-            .with_min_inner_size([480.0, 520.0])
+            .with_inner_size([560.0, 388.0])
+            .with_min_inner_size([500.0, 356.0])
             .with_resizable(true)
             .with_position(pos);
         if let Some(icon) = &self.window_icon {
@@ -1549,14 +2024,39 @@ impl DesktopApp {
         let mut keep_open = true;
         let mut submit_save = false;
         let mut submit_test = false;
-        let mut enter_in_singleline = false;
+        let mut actions = ShellFormTabActions::default();
 
         root_ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, vp_class| {
             let palette = self.state.palette();
-            if vp_ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape))
+            if vp_ctx.input(|i| i.viewport().close_requested()) {
+                keep_open = false;
+                return;
+            }
+            if vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::Num0)) {
+                self.state.main_focus_requested = true;
+            }
+            let popup_open = vp_ctx.memory(|m| m.any_popup_open());
+            if !popup_open
+                && !modal.saving
+                && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
                 keep_open = false;
                 return;
+            }
+            if !modal.saving
+                && modal.test_pending.is_none()
+                && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::T))
+            {
+                submit_test = true;
+            }
+            if !modal.saving
+                && vp_ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Enter))
+            {
+                submit_save = true;
+            }
+
+            if vp_class != egui::ViewportClass::Embedded {
+                self.sync_viewport_os_theme(vp_ctx, vp_id);
             }
 
             match vp_class {
@@ -1572,16 +2072,21 @@ impl DesktopApp {
                         }),
                     };
                     let mut win_open = true;
-                    egui::Window::new(title)
+                    let win_resp = egui::Window::new(title)
                         .id(egui::Id::new("embedded_shell_form_modal"))
+                        .order(egui::Order::Middle)
                         .collapsible(false)
                         .resizable(true)
-                        .default_size([520.0, 610.0])
+                        .default_size([560.0, 388.0])
+                        .min_size([500.0, 356.0])
                         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                         .frame(
                             egui::Frame::window(&vp_ctx.style())
                                 .fill(palette.bg_surface)
-                                .stroke(egui::Stroke::new(1.0_f32, palette.border_strong))
+                                .stroke(egui::Stroke::new(
+                                    metrics::STROKE_UI,
+                                    palette.border_strong,
+                                ))
                                 .shadow(modal_shadow),
                         )
                         .open(&mut win_open)
@@ -1591,8 +2096,8 @@ impl DesktopApp {
                                 &palette,
                                 &self.state.c2_profiles,
                                 &mut modal,
-                                &mut enter_in_singleline,
-                                470.0,
+                                &mut actions,
+                                260.0,
                             );
                             hline(ui, &palette);
                             Self::render_shell_form_footer(
@@ -1601,9 +2106,12 @@ impl DesktopApp {
                                 &mut modal,
                                 &mut submit_save,
                                 &mut submit_test,
-                                enter_in_singleline,
+                                actions.enter_in_singleline,
                             );
                         });
+                    if let Some(inner) = win_resp {
+                        vp_ctx.move_to_top(inner.response.layer_id);
+                    }
                     if !win_open {
                         keep_open = false;
                     }
@@ -1613,13 +2121,13 @@ impl DesktopApp {
                         .frame(
                             egui::Frame::NONE
                                 .fill(palette.bg_elevated)
-                                .inner_margin(egui::Margin::symmetric(14, 9)),
+                                .inner_margin(egui::Margin::symmetric(14, 8)),
                         )
                         .show(vp_ctx, |ui| {
-                            let top_rect = ui.max_rect().expand2(egui::vec2(14.0, 9.0));
+                            let top_rect = ui.max_rect().expand2(egui::vec2(14.0, 8.0));
                             ui.painter().line_segment(
                                 [top_rect.left_top(), top_rect.right_top()],
-                                egui::Stroke::new(1.0_f32, palette.border),
+                                egui::Stroke::new(metrics::STROKE_UI, palette.border),
                             );
                             Self::render_shell_form_footer(
                                 ui,
@@ -1627,7 +2135,7 @@ impl DesktopApp {
                                 &mut modal,
                                 &mut submit_save,
                                 &mut submit_test,
-                                enter_in_singleline,
+                                actions.enter_in_singleline,
                             );
                         });
 
@@ -1638,19 +2146,31 @@ impl DesktopApp {
                                 .inner_margin(egui::Margin::symmetric(14, 10)),
                         )
                         .show(vp_ctx, |ui| {
-                            let body_h = ui.available_height().max(250.0);
+                            let body_h = ui.available_height().max(240.0);
                             Self::render_shell_form_tabs(
                                 ui,
                                 &palette,
                                 &self.state.c2_profiles,
                                 &mut modal,
-                                &mut enter_in_singleline,
+                                &mut actions,
                                 body_h,
                             );
                         });
                 }
             }
         });
+
+        if actions.enter_in_singleline && !modal.saving {
+            submit_save = true;
+        }
+        if actions.refresh_c2_profiles {
+            self.state.pending_c2_profiles = Some(self.state.backend.list_c2_profiles());
+            root_ctx.request_repaint();
+        }
+        if actions.open_profiles_tool {
+            self.state.open_tool(ToolWindowKind::Profiles);
+            root_ctx.request_repaint();
+        }
 
         if submit_test && !modal.saving && modal.test_pending.is_none() {
             if modal.validate() {
@@ -1685,35 +2205,50 @@ impl DesktopApp {
         } else {
             self.shell_form_focus_requested = false;
             self.viewport_positions.remove(&vp_id);
+            self.viewport_themes.remove(&vp_id);
             root_ctx.request_repaint();
         }
     }
 
     fn render_shell_form_tabs(
         ui: &mut egui::Ui,
-        palette: &crate::ui::theme::Palette,
+        palette: &Palette,
         c2_profiles: &[String],
         modal: &mut ShellFormModal,
-        enter_in_singleline: &mut bool,
+        actions: &mut ShellFormTabActions,
         body_h: f32,
     ) {
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), 28.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                for (tab, label) in [
-                    (ShellFormTab::Basic, "基础配置"),
-                    (ShellFormTab::Request, "请求配置"),
-                    (ShellFormTab::Other, "其他配置"),
-                ] {
-                    if underline_tab(ui, palette, label, modal.tab == tab).clicked() {
-                        modal.tab = tab;
+        const LABEL_W: f32 = 82.0;
+        const GRID_GAP_X: f32 = 10.0;
+
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), metrics::TAB_H_SUB),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    for (tab, label) in [
+                        (ShellFormTab::Core, "核心连接"),
+                        (ShellFormTab::Network, "网络与传输"),
+                        (ShellFormTab::Extra, "请求与附加"),
+                    ] {
+                        let resp = underline_tab(ui, palette, label, modal.tab == tab);
+                        if modal.tab_has_error(tab) {
+                            ui.painter().circle_filled(
+                                egui::pos2(resp.rect.right() - 4.0, resp.rect.top() + 7.0),
+                                3.0,
+                                palette.danger,
+                            );
+                        }
+                        if resp.clicked() {
+                            modal.tab = tab;
+                        }
                     }
-                }
-            },
-        );
-        hline(ui, palette);
+                },
+            );
+            hline(ui, palette);
+        });
         ui.add_space(6.0);
 
         if let Some(err) = &modal.error {
@@ -1723,15 +2258,38 @@ impl DesktopApp {
             ui.add_space(6.0);
         }
 
-        let content_w = ui.available_width().max(440.0);
-        let half_w = ((content_w - 14.0) * 0.5).floor();
-        let scroll_h = ui.available_height().min(body_h).max(240.0);
+        let scroll_h = ui.available_height().min(body_h).max(200.0);
 
-        let field_label = |ui: &mut egui::Ui, text: &str| {
-            ui.label(
-                egui::RichText::new(text)
-                    .size(12.0)
-                    .color(palette.text_muted),
+        let grid_label = |ui: &mut egui::Ui, text: &str| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(LABEL_W, metrics::CONTROL_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(metrics::FONT_SM)
+                            .color(palette.text_muted),
+                    );
+                },
+            );
+        };
+        let grid_required_label = |ui: &mut egui::Ui, text: &str| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(LABEL_W, metrics::CONTROL_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(metrics::FONT_SM)
+                            .color(palette.text_muted),
+                    );
+                    ui.label(
+                        egui::RichText::new("*")
+                            .size(metrics::FONT_SM)
+                            .color(palette.danger),
+                    );
+                },
             );
         };
 
@@ -1740,82 +2298,173 @@ impl DesktopApp {
             .min_scrolled_height(scroll_h)
             .max_height(scroll_h)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                let content_w = ui.available_width().max(320.0);
+                let field_w = (content_w - LABEL_W - GRID_GAP_X).max(200.0);
+                ui.spacing_mut().item_spacing.y = 8.0;
+
                 match modal.tab {
-                    ShellFormTab::Basic => {
-                        field_label(ui, "目标地址 *");
-                        let url_edit = ui.add_sized(
-                            egui::vec2(content_w, 26.0),
-                            egui::TextEdit::singleline(&mut modal.url)
-                                .hint_text("http://host:port/shell.jsp"),
-                        );
-                        if url_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            *enter_in_singleline = true;
-                        }
-                        if let Some(u_err) = &modal.url_error {
-                            ui.label(
-                                egui::RichText::new(u_err)
-                                    .size(11.0)
-                                    .color(BadgeTone::Danger.colors(palette).1),
-                            );
-                        }
-                        ui.add_space(4.0);
-
-                        field_label(ui, "流量配置 (C2 Profile) *");
-                        let selected_label = if modal.c2_profile.is_empty() {
-                            "请选择流量配置".to_string()
-                        } else {
-                            modal.c2_profile.clone()
-                        };
-                        egui::ComboBox::from_id_salt("sf_c2_profile")
-                            .selected_text(selected_label)
-                            .width(content_w)
-                            .show_ui(ui, |ui| {
-                                for name in c2_profiles {
-                                    ui.selectable_value(&mut modal.c2_profile, name.clone(), name);
+                    ShellFormTab::Core => {
+                        egui::Grid::new("shell_form_core_grid")
+                            .num_columns(2)
+                            .striped(false)
+                            .min_col_width(LABEL_W)
+                            .spacing([GRID_GAP_X, 8.0])
+                            .show(ui, |ui| {
+                                grid_required_label(ui, "目标地址");
+                                let url_edit = ui.add_sized(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::TextEdit::singleline(&mut modal.url)
+                                        .vertical_align(egui::Align::Center)
+                                        .hint_text("http://host:port/shell.jsp"),
+                                );
+                                if url_edit.changed() && !modal.runtime_touched {
+                                    if let Some(inferred) = infer_runtime_from_url(&modal.url) {
+                                        modal.runtime = inferred;
+                                    }
                                 }
-                            });
-                        if let Some(c_err) = &modal.c2_error {
-                            ui.label(
-                                egui::RichText::new(c_err)
-                                    .size(11.0)
-                                    .color(BadgeTone::Danger.colors(palette).1),
-                            );
-                        }
-                        ui.add_space(4.0);
+                                if url_edit.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    actions.enter_in_singleline = true;
+                                }
+                                ui.end_row();
 
-                        field_label(ui, "错误重试（负载均衡重连尝试次数）");
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut modal.err_retry_num)
-                                    .range(0..=3000)
-                                    .speed(1)
-                                    .suffix(" 次"),
-                            );
-                            ui.label(
-                                egui::RichText::new(
-                                    "总尝试次数：1=不重试；0=跟随流量配置 coreConfig（默认 5）",
-                                )
-                                .size(11.0)
-                                .color(palette.text_muted),
-                            );
-                        });
-                        ui.add_space(4.0);
+                                if let Some(u_err) = &modal.url_error {
+                                    ui.label("");
+                                    ui.label(
+                                        egui::RichText::new(u_err)
+                                            .size(metrics::FONT_SM)
+                                            .color(palette.danger),
+                                    );
+                                    ui.end_row();
+                                }
 
-                        // Row 2: 运行时 | 字符编码 (载荷/服务端模式/加密链统一由流量配置决定)
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(content_w, 48.0),
-                            egui::Layout::left_to_right(egui::Align::TOP),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 14.0;
+                                grid_required_label(ui, "流量配置");
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        field_label(ui, "运行时");
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if secondary_button(ui, palette, "去配置")
+                                            .on_hover_text("打开流量配置管理窗口")
+                                            .clicked()
+                                        {
+                                            actions.open_profiles_tool = true;
+                                        }
+                                        if icon_button(
+                                            ui,
+                                            palette,
+                                            IconKind::Refresh,
+                                            13.0,
+                                            "刷新流量配置列表",
+                                        )
+                                        .clicked()
+                                        {
+                                            actions.refresh_c2_profiles = true;
+                                        }
+                                        let combo_w = ui.available_width().max(120.0);
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(combo_w, metrics::CONTROL_H),
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let (selected_label, selected_color) = if modal
+                                                    .c2_profile
+                                                    .is_empty()
+                                                {
+                                                    if c2_profiles.is_empty() {
+                                                        (
+                                                            "暂无已保存配置 — 点击右侧「去配置」"
+                                                                .to_string(),
+                                                            palette.text_muted,
+                                                        )
+                                                    } else {
+                                                        (
+                                                            "请选择流量配置".to_string(),
+                                                            palette.text_muted,
+                                                        )
+                                                    }
+                                                } else {
+                                                    (modal.c2_profile.clone(), palette.text_primary)
+                                                };
+                                                egui::ComboBox::from_id_salt("sf_c2_profile")
+                                                    .selected_text(
+                                                        egui::RichText::new(selected_label)
+                                                            .size(metrics::FONT_MD)
+                                                            .color(selected_color),
+                                                    )
+                                                    .width(combo_w)
+                                                    .show_ui(ui, |ui| {
+                                                        if c2_profiles.is_empty() {
+                                                            ui.label(
+                                                                egui::RichText::new(
+                                                                    "暂无可用流量配置，请先创建或刷新",
+                                                                )
+                                                                .size(metrics::FONT_SM)
+                                                                .color(palette.text_muted),
+                                                            );
+                                                            if ui
+                                                                .selectable_label(
+                                                                    false,
+                                                                    egui::RichText::new(
+                                                                        "打开流量配置管理...",
+                                                                    )
+                                                                    .size(metrics::FONT_SM)
+                                                                    .color(palette.accent_text),
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                actions.open_profiles_tool = true;
+                                                            }
+                                                        } else {
+                                                            for name in c2_profiles {
+                                                                ui.selectable_value(
+                                                                    &mut modal.c2_profile,
+                                                                    name.clone(),
+                                                                    name,
+                                                                );
+                                                            }
+                                                        }
+                                                    });
+                                            },
+                                        );
+                                    },
+                                );
+                                ui.end_row();
+
+                                if let Some(c_err) = &modal.c2_error {
+                                    ui.label("");
+                                    ui.label(
+                                        egui::RichText::new(c_err)
+                                            .size(metrics::FONT_SM)
+                                            .color(palette.danger),
+                                    );
+                                    ui.end_row();
+                                }
+
+                                grid_label(ui, "运行时");
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        let enc_label_w = ui
+                                            .fonts(|f| {
+                                                f.layout_no_wrap(
+                                                    "编码".to_string(),
+                                                    egui::FontId::proportional(metrics::FONT_SM),
+                                                    palette.text_muted,
+                                                )
+                                                .size()
+                                                .x
+                                            })
+                                            .ceil();
+                                        let rt_w = ((field_w - enc_label_w - 16.0) * 0.54)
+                                            .floor()
+                                            .max(90.0);
+                                        let prev_rt = modal.runtime;
                                         egui::ComboBox::from_id_salt("sf_runtime")
                                             .selected_text(modal.runtime.as_str())
-                                            .width(half_w)
+                                            .width(rt_w)
                                             .show_ui(ui, |ui| {
                                                 for rt in [
                                                     RuntimeKind::Java,
@@ -1833,16 +2482,19 @@ impl DesktopApp {
                                                     );
                                                 }
                                             });
-                                    },
-                                );
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        field_label(ui, "字符编码");
+                                        if modal.runtime != prev_rt {
+                                            modal.runtime_touched = true;
+                                        }
+
+                                        ui.label(
+                                            egui::RichText::new("编码")
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        );
+                                        let enc_w = ui.available_width().max(80.0);
                                         egui::ComboBox::from_id_salt("sf_encoding")
                                             .selected_text(modal.encoding.as_str())
-                                            .width(half_w)
+                                            .width(enc_w)
                                             .show_ui(ui, |ui| {
                                                 for enc in [
                                                     TextEncoding::Utf8,
@@ -1859,285 +2511,408 @@ impl DesktopApp {
                                             });
                                     },
                                 );
-                            },
-                        );
+                                ui.end_row();
 
-                        // Row 4: 连接密码 | 通信密钥
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(content_w, 48.0),
-                            egui::Layout::left_to_right(egui::Align::TOP),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 14.0;
+                                grid_label(ui, "连接密码");
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
-                                        field_label(ui, "连接密码");
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(half_w, 26.0),
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.spacing_mut().item_spacing.x = 4.0;
-                                                if ui
-                                                    .add_sized(
-                                                        egui::vec2(48.0, 26.0),
-                                                        egui::Button::new("随机"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    modal.password = random_token(12);
-                                                }
-                                                let pw_edit = ui.add_sized(
-                                                    egui::vec2(ui.available_width(), 26.0),
-                                                    egui::TextEdit::singleline(&mut modal.password)
-                                                        .password(!modal.show_secrets)
-                                                        .hint_text(if modal.has_password {
-                                                            "已存储，留空保持"
-                                                        } else {
-                                                            "连接鉴权密码"
-                                                        }),
-                                                );
-                                                if pw_edit.lost_focus()
-                                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                                {
-                                                    *enter_in_singleline = true;
-                                                }
-                                            },
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        let eye_w = metrics::CONTROL_H;
+                                        let rand_w = 46.0;
+                                        let input_w = (field_w - eye_w - rand_w - 8.0).max(100.0);
+                                        let pw_edit = ui.add_sized(
+                                            egui::vec2(input_w, metrics::CONTROL_H),
+                                            egui::TextEdit::singleline(&mut modal.password)
+                                                .password(!modal.show_secrets)
+                                                .vertical_align(egui::Align::Center)
+                                                .hint_text(if modal.has_password {
+                                                    "已存储，留空保持"
+                                                } else {
+                                                    "连接鉴权密码"
+                                                }),
+                                        );
+                                        if pw_edit.lost_focus()
+                                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        {
+                                            actions.enter_in_singleline = true;
+                                        }
+                                        secret_visibility_button(
+                                            ui,
+                                            palette,
+                                            &mut modal.show_secrets,
+                                        );
+                                        if ui
+                                            .add_sized(
+                                                egui::vec2(rand_w, metrics::CONTROL_H),
+                                                egui::Button::new(
+                                                    egui::RichText::new("随机")
+                                                        .size(metrics::FONT_SM),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            modal.password = random_token(12);
+                                        }
+                                    },
+                                );
+                                ui.end_row();
+
+                                grid_label(ui, "通信密钥");
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        let eye_w = metrics::CONTROL_H;
+                                        let rand_w = 46.0;
+                                        let input_w = (field_w - eye_w - rand_w - 8.0).max(100.0);
+                                        let sk_edit = ui.add_sized(
+                                            egui::vec2(input_w, metrics::CONTROL_H),
+                                            egui::TextEdit::singleline(&mut modal.secret_key)
+                                                .password(!modal.show_secrets)
+                                                .vertical_align(egui::Align::Center)
+                                                .hint_text(if modal.has_secret_key {
+                                                    "已存储，留空保持"
+                                                } else {
+                                                    "16 字符密钥"
+                                                }),
+                                        );
+                                        if sk_edit.lost_focus()
+                                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        {
+                                            actions.enter_in_singleline = true;
+                                        }
+                                        secret_visibility_button(
+                                            ui,
+                                            palette,
+                                            &mut modal.show_secrets,
+                                        );
+                                        if ui
+                                            .add_sized(
+                                                egui::vec2(rand_w, metrics::CONTROL_H),
+                                                egui::Button::new(
+                                                    egui::RichText::new("随机")
+                                                        .size(metrics::FONT_SM),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            modal.secret_key = random_token(16);
+                                        }
+                                    },
+                                );
+                                ui.end_row();
+
+                                grid_label(ui, "备注名称");
+                                let r_edit = ui.add_sized(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::TextEdit::singleline(&mut modal.remark)
+                                        .vertical_align(egui::Align::Center)
+                                        .hint_text("输入目标备注（如 prod-tomcat-01）"),
+                                );
+                                if r_edit.lost_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                {
+                                    actions.enter_in_singleline = true;
+                                }
+                                ui.end_row();
+
+                                grid_label(ui, "错误重试");
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        ui.add(
+                                            egui::DragValue::new(&mut modal.err_retry_num)
+                                                .range(0..=3000)
+                                                .speed(1)
+                                                .suffix(" 次"),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("0=跟随流量配置 (默认 5)")
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
                                         );
                                     },
                                 );
+                                ui.end_row();
+                            });
+                    }
+                    ShellFormTab::Network => {
+                        egui::Grid::new("shell_form_network_grid")
+                            .num_columns(2)
+                            .striped(false)
+                            .min_col_width(LABEL_W)
+                            .spacing([GRID_GAP_X, 8.0])
+                            .show(ui, |ui| {
+                                grid_label(ui, "代理类型");
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
-                                        field_label(ui, "通信密钥");
-                                        ui.allocate_ui_with_layout(
-                                            egui::vec2(half_w, 26.0),
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                ui.spacing_mut().item_spacing.x = 4.0;
-                                                if ui
-                                                    .add_sized(
-                                                        egui::vec2(48.0, 26.0),
-                                                        egui::Button::new("随机"),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    modal.secret_key = random_token(16);
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        egui::ComboBox::from_id_salt("sf_proxy_kind")
+                                            .selected_text(&modal.proxy_kind)
+                                            .width(110.0)
+                                            .show_ui(ui, |ui| {
+                                                for k in ["off", "http", "socks5"] {
+                                                    ui.selectable_value(
+                                                        &mut modal.proxy_kind,
+                                                        k.to_string(),
+                                                        k,
+                                                    );
                                                 }
-                                                let sk_edit = ui.add_sized(
-                                                    egui::vec2(ui.available_width(), 26.0),
-                                                    egui::TextEdit::singleline(
-                                                        &mut modal.secret_key,
-                                                    )
-                                                    .password(!modal.show_secrets)
-                                                    .hint_text(if modal.has_secret_key {
-                                                        "已存储，留空保持"
-                                                    } else {
-                                                        "16 字符密钥"
-                                                    }),
-                                                );
-                                                if sk_edit.lost_focus()
-                                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                                {
-                                                    *enter_in_singleline = true;
-                                                }
-                                            },
-                                        );
-                                    },
-                                );
-                            },
-                        );
-
-                        ui.checkbox(&mut modal.show_secrets, "显示密钥明文");
-
-                        field_label(ui, "备注名称");
-                        let r_edit = ui.add_sized(
-                            egui::vec2(content_w, 26.0),
-                            egui::TextEdit::singleline(&mut modal.remark).hint_text("输入目标备注"),
-                        );
-                        if r_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                            *enter_in_singleline = true;
-                        }
-                    }
-                    ShellFormTab::Request => {
-                        let profile_label = if modal.c2_profile.is_empty() {
-                            "未选择（请在基础配置中选择流量配置）".to_string()
-                        } else {
-                            modal.c2_profile.clone()
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new("当前流量配置:")
-                                    .size(12.0)
-                                    .color(palette.text_muted),
-                            );
-                            ui.label(
-                                egui::RichText::new(profile_label)
-                                    .size(12.0)
-                                    .monospace()
-                                    .color(palette.text_primary),
-                            );
-                        });
-                        ui.label(
-                            egui::RichText::new(
-                                "流量配置决定请求/响应加密链、密钥、HTTP 封装与通道格式；自定义请求头会合并进请求。",
-                            )
-                            .size(11.0)
-                            .color(palette.text_muted),
-                        );
-                        ui.add_space(6.0);
-
-                        field_label(ui, "自定义请求头");
-                        ui.add(
-                            egui::TextEdit::multiline(&mut modal.headers_text)
-                                .desired_rows(10)
-                                .desired_width(content_w)
-                                .font(egui::TextStyle::Monospace)
-                                .hint_text("每行一条，格式: Header-Name: value"),
-                        );
-                    }
-                    ShellFormTab::Other => {
-                        field_label(ui, "代理配置");
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(content_w, 26.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                egui::ComboBox::from_id_salt("sf_proxy_kind")
-                                    .selected_text(&modal.proxy_kind)
-                                    .width(96.0)
-                                    .show_ui(ui, |ui| {
-                                        for k in ["off", "http", "socks5"] {
-                                            ui.selectable_value(
-                                                &mut modal.proxy_kind,
-                                                k.to_string(),
-                                                k,
+                                            });
+                                        if modal.proxy_kind == "off" {
+                                            ui.label(
+                                                egui::RichText::new("直连目标，不经过代理")
+                                                    .size(metrics::FONT_SM)
+                                                    .color(palette.text_muted),
                                             );
                                         }
-                                    });
-                                let proxy_on = modal.proxy_kind != "off";
-                                let host_w = (ui.available_width() - 108.0).max(140.0);
-                                ui.add_enabled(
-                                    proxy_on,
-                                    egui::TextEdit::singleline(&mut modal.proxy_host)
-                                        .desired_width(host_w)
-                                        .hint_text("代理主机"),
+                                    },
                                 );
-                                ui.add_enabled(
-                                    proxy_on,
-                                    egui::DragValue::new(&mut modal.proxy_port)
-                                        .range(0..=65535)
-                                        .prefix("端口 "),
-                                );
-                            },
-                        );
-                        if let Some(p_err) = &modal.proxy_error {
-                            ui.label(
-                                egui::RichText::new(p_err)
-                                    .size(11.0)
-                                    .color(BadgeTone::Danger.colors(palette).1),
-                            );
-                        }
+                                ui.end_row();
 
-                        if modal.proxy_kind != "off" {
-                            field_label(ui, "代理凭据");
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(content_w, 26.0),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 14.0;
-                                    ui.add_sized(
-                                        egui::vec2(half_w, 26.0),
-                                        egui::TextEdit::singleline(&mut modal.proxy_username)
-                                            .hint_text("用户名"),
+                                if modal.proxy_kind != "off" {
+                                    grid_label(ui, "代理地址");
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(field_w, metrics::CONTROL_H),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let port_label_w = 36.0;
+                                            let port_drag_w = 72.0;
+                                            let host_w =
+                                                (field_w - port_label_w - port_drag_w - 12.0)
+                                                    .max(100.0);
+                                            ui.add_sized(
+                                                egui::vec2(host_w, metrics::CONTROL_H),
+                                                egui::TextEdit::singleline(&mut modal.proxy_host)
+                                                    .vertical_align(egui::Align::Center)
+                                                    .hint_text("127.0.0.1"),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new("端口")
+                                                    .size(metrics::FONT_SM)
+                                                    .color(palette.text_muted),
+                                            );
+                                            ui.add_sized(
+                                                egui::vec2(port_drag_w, metrics::CONTROL_H),
+                                                egui::DragValue::new(&mut modal.proxy_port)
+                                                    .range(0..=65535),
+                                            );
+                                        },
                                     );
-                                    ui.add_sized(
-                                        egui::vec2(half_w, 26.0),
-                                        egui::TextEdit::singleline(&mut modal.proxy_password)
-                                            .password(!modal.show_secrets)
-                                            .hint_text(if modal.has_proxy_creds {
-                                                "留空保持"
-                                            } else {
-                                                "密码"
-                                            }),
+                                    ui.end_row();
+
+                                    if let Some(p_err) = &modal.proxy_error {
+                                        ui.label("");
+                                        ui.label(
+                                            egui::RichText::new(p_err)
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.danger),
+                                        );
+                                        ui.end_row();
+                                    }
+
+                                    grid_label(ui, "代理凭据");
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(field_w, metrics::CONTROL_H),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let eye_w = metrics::CONTROL_H;
+                                            let half_cred =
+                                                ((field_w - eye_w - 12.0) * 0.5).floor().max(80.0);
+                                            ui.add_sized(
+                                                egui::vec2(half_cred, metrics::CONTROL_H),
+                                                egui::TextEdit::singleline(
+                                                    &mut modal.proxy_username,
+                                                )
+                                                .vertical_align(egui::Align::Center)
+                                                .hint_text("用户名（可选）"),
+                                            );
+                                            ui.add_sized(
+                                                egui::vec2(half_cred, metrics::CONTROL_H),
+                                                egui::TextEdit::singleline(
+                                                    &mut modal.proxy_password,
+                                                )
+                                                .password(!modal.show_secrets)
+                                                .vertical_align(egui::Align::Center)
+                                                .hint_text(if modal.has_proxy_creds {
+                                                    "已存储，留空保持"
+                                                } else {
+                                                    "密码（可选）"
+                                                }),
+                                            );
+                                            secret_visibility_button(
+                                                ui,
+                                                palette,
+                                                &mut modal.show_secrets,
+                                            );
+                                        },
                                     );
-                                },
-                            );
-                        }
+                                    ui.end_row();
+                                }
+
+                                grid_label(ui, "连接超时");
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        ui.add(
+                                            egui::DragValue::new(&mut modal.connect_ms)
+                                                .speed(500)
+                                                .range(1000..=600_000)
+                                                .suffix(" ms"),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("默认 10000 ms")
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        );
+                                    },
+                                );
+                                ui.end_row();
+
+                                grid_label(ui, "读取超时");
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+                                        ui.add(
+                                            egui::DragValue::new(&mut modal.read_ms)
+                                                .speed(500)
+                                                .range(1000..=600_000)
+                                                .suffix(" ms"),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("默认 60000 ms")
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        );
+                                    },
+                                );
+                                ui.end_row();
+                            });
+
                         ui.add_space(4.0);
+                        egui::CollapsingHeader::new(
+                            egui::RichText::new("分块传输设置")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_primary),
+                        )
+                        .id_salt("sf_chunk_collapse")
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            egui::Grid::new("shell_form_chunk_grid")
+                                .num_columns(2)
+                                .striped(false)
+                                .min_col_width(LABEL_W)
+                                .spacing([GRID_GAP_X, 8.0])
+                                .show(ui, |ui| {
+                                    grid_label(ui, "上传分块");
+                                    ui.add(
+                                        egui::DragValue::new(&mut modal.upload_bytes)
+                                            .speed(4096)
+                                            .range(4096..=16_777_216)
+                                            .suffix(" B"),
+                                    );
+                                    ui.end_row();
 
-                        // Row 2: 超时设置 | 分块大小
+                                    grid_label(ui, "下载分块");
+                                    ui.add(
+                                        egui::DragValue::new(&mut modal.download_bytes)
+                                            .speed(4096)
+                                            .range(4096..=16_777_216)
+                                            .suffix(" B"),
+                                    );
+                                    ui.end_row();
+                                });
+                        });
+                    }
+                    ShellFormTab::Extra => {
                         ui.allocate_ui_with_layout(
-                            egui::vec2(content_w, 48.0),
-                            egui::Layout::left_to_right(egui::Align::TOP),
+                            egui::vec2(content_w, metrics::CONTROL_H),
+                            egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.spacing_mut().item_spacing.x = 14.0;
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        field_label(ui, "超时设置 (ms)");
-                                        ui.horizontal(|ui| {
-                                            ui.label("连接");
-                                            ui.add(
-                                                egui::DragValue::new(&mut modal.connect_ms)
-                                                    .speed(500)
-                                                    .range(1000..=600_000)
-                                                    .suffix("ms"),
-                                            );
-                                            ui.label("读取");
-                                            ui.add(
-                                                egui::DragValue::new(&mut modal.read_ms)
-                                                    .speed(500)
-                                                    .range(1000..=600_000)
-                                                    .suffix("ms"),
-                                            );
-                                        });
-                                    },
+                                ui.label(
+                                    egui::RichText::new("自定义请求头")
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
                                 );
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(half_w, 48.0),
-                                    egui::Layout::top_down(egui::Align::Min),
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        field_label(ui, "分块大小 (B)");
-                                        ui.horizontal(|ui| {
-                                            ui.label("上传");
-                                            ui.add(
-                                                egui::DragValue::new(&mut modal.upload_bytes)
-                                                    .speed(4096)
-                                                    .range(4096..=16_777_216)
-                                                    .suffix("B"),
-                                            );
-                                            ui.label("下载");
-                                            ui.add(
-                                                egui::DragValue::new(&mut modal.download_bytes)
-                                                    .speed(4096)
-                                                    .range(4096..=16_777_216)
-                                                    .suffix("B"),
-                                            );
-                                        });
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        let has_headers = !modal.headers_text.trim().is_empty();
+                                        if ui
+                                            .add_enabled_ui(has_headers, |ui| {
+                                                ghost_button(ui, palette, "清空", false)
+                                            })
+                                            .inner
+                                            .clicked()
+                                        {
+                                            modal.headers_text.clear();
+                                        }
+                                        if ghost_button(ui, palette, "默认 UA", false)
+                                            .on_hover_text("插入标准浏览器 User-Agent 请求头")
+                                            .clicked()
+                                        {
+                                            apply_default_ua_header(&mut modal.headers_text);
+                                        }
                                     },
                                 );
                             },
                         );
-                        ui.add_space(4.0);
+                        let box_w = (content_w - 10.0).max(200.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut modal.headers_text)
+                                .desired_rows(5)
+                                .desired_width(box_w)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("Header-Name: value（每行一条）"),
+                        );
+                        if let Some(line_no) = first_missing_colon_header_line(&modal.headers_text)
+                        {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "第 {line_no} 行缺少冒号分隔符，建议格式: Header-Name: value"
+                                ))
+                                .size(metrics::FONT_SM)
+                                .color(palette.warning),
+                            );
+                        }
 
-                        field_label(ui, "环境变量");
+                        ui.label(
+                            egui::RichText::new("环境变量")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
                         ui.add(
                             egui::TextEdit::multiline(&mut modal.env_text)
-                                .desired_rows(4)
-                                .desired_width(content_w)
+                                .desired_rows(3)
+                                .desired_width(box_w)
                                 .font(egui::TextStyle::Monospace)
-                                .hint_text("每行一条: KEY=VALUE"),
+                                .hint_text("KEY=VALUE（每行一条）"),
                         );
-                        ui.add_space(4.0);
 
-                        field_label(ui, "工作区笔记");
+                        ui.label(
+                            egui::RichText::new("工作区笔记")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
                         ui.add(
                             egui::TextEdit::multiline(&mut modal.note)
-                                .desired_rows(4)
-                                .desired_width(content_w),
+                                .desired_rows(3)
+                                .desired_width(box_w)
+                                .hint_text("记录目标背景、权限或注意事项..."),
                         );
                     }
                 }
@@ -2146,48 +2921,90 @@ impl DesktopApp {
 
     fn render_shell_form_footer(
         ui: &mut egui::Ui,
-        palette: &crate::ui::theme::Palette,
+        palette: &Palette,
         modal: &mut ShellFormModal,
         submit_save: &mut bool,
         submit_test: &mut bool,
         enter_in_singleline: bool,
     ) {
-        if modal.test_pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("正在测试连接（仅试连，不写入数据库）...");
-            });
-            ui.add_space(4.0);
-        } else if let Some(ok_msg) = &modal.test_status {
-            ui.label(
-                egui::RichText::new(ok_msg)
-                    .size(12.0)
-                    .color(BadgeTone::Success.colors(palette).1),
-            );
-            ui.add_space(4.0);
-        } else if let Some(err_msg) = &modal.test_error {
-            let err_copy = err_msg.clone();
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("测试失败:")
-                        .size(12.0)
-                        .strong()
-                        .color(BadgeTone::Danger.colors(palette).1),
-                );
-                egui::ScrollArea::horizontal()
-                    .id_salt("sf_test_err_scroll")
-                    .max_width(400.0)
-                    .show(ui, |ui| {
+        let has_test_feedback = modal.test_pending.is_some()
+            || modal.test_status.is_some()
+            || modal.test_error.is_some();
+        if has_test_feedback {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), metrics::SUB_BAR_H),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if modal.test_pending.is_some() {
+                        ui.spinner();
                         ui.label(
-                            egui::RichText::new(&err_copy)
-                                .size(12.0)
-                                .color(BadgeTone::Danger.colors(palette).1),
+                            egui::RichText::new("正在测试连接（仅试连，不写入数据库）...")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
                         );
-                    });
-                if ui.small_button("复制").clicked() {
-                    copy_to_clipboard(ui.ctx(), &err_copy);
-                }
-            });
+                    } else if let Some(ok_msg) = &modal.test_status {
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 3.0, palette.success);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(ok_msg)
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.success),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(ok_msg);
+                    } else if let Some(err_msg) = &modal.test_error {
+                        let err_copy = err_msg.clone();
+                        let (dot_rect, _) =
+                            ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
+                        ui.painter()
+                            .circle_filled(dot_rect.center(), 3.0, palette.danger);
+                        ui.label(
+                            egui::RichText::new("测试失败:")
+                                .font(semibold_font_for(ui, metrics::FONT_SM))
+                                .color(palette.danger),
+                        );
+                        let copy_w = 42.0;
+                        let msg_w = (ui.available_width() - copy_w - 8.0).max(80.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(msg_w, metrics::SUB_BAR_H),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&err_copy)
+                                            .size(metrics::FONT_SM)
+                                            .color(palette.danger),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&err_copy);
+                            },
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new("复制")
+                                            .size(metrics::FONT_SM)
+                                            .color(palette.text_muted),
+                                    )
+                                    .fill(egui::Color32::TRANSPARENT)
+                                    .stroke(egui::Stroke::NONE),
+                                )
+                                .on_hover_text("复制失败原因")
+                                .clicked()
+                            {
+                                copy_to_clipboard(ui.ctx(), &err_copy);
+                            }
+                        });
+                    }
+                },
+            );
             ui.add_space(4.0);
         }
 
@@ -2200,14 +3017,39 @@ impl DesktopApp {
                 if ui
                     .add_enabled_ui(!busy, |ui| secondary_button(ui, palette, "测试连接"))
                     .inner
-                    .on_hover_text("测试草稿配置连通性，不会自动保存")
+                    .on_hover_text("测试草稿配置连通性，不会自动保存 (Ctrl+T)")
                     .clicked()
                 {
                     *submit_test = true;
                 }
                 if modal.saving {
                     ui.spinner();
-                    ui.label("保存中...");
+                    ui.label(
+                        egui::RichText::new("保存中...")
+                            .size(metrics::FONT_SM)
+                            .color(palette.text_muted),
+                    );
+                } else if !has_test_feedback {
+                    let right_reserve_w = 116.0;
+                    let hint_w = (ui.available_width() - right_reserve_w).max(0.0);
+                    if hint_w >= 80.0 {
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(hint_w, 28.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(
+                                            "按 Ctrl+T 试连草稿配置，Ctrl+Enter 保存",
+                                        )
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                    )
+                                    .truncate(),
+                                );
+                            },
+                        );
+                    }
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2216,15 +3058,15 @@ impl DesktopApp {
                         .inner
                         .on_hover_text("保存目标配置 (Ctrl+Enter)")
                         .clicked()
-                        || (!modal.saving
-                            && (enter_in_singleline
-                                || ui.input(|i| {
-                                    i.modifiers.ctrl && i.key_pressed(egui::Key::Enter)
-                                })))
+                        || (!modal.saving && enter_in_singleline)
                     {
                         *submit_save = true;
                     }
-                    if secondary_button(ui, palette, "取消").clicked() {
+                    if ui
+                        .add_enabled_ui(!modal.saving, |ui| secondary_button(ui, palette, "取消"))
+                        .inner
+                        .clicked()
+                    {
                         modal.cancelled = true;
                     }
                 });
@@ -2240,19 +3082,40 @@ impl DesktopApp {
             return;
         };
         let palette = self.state.palette();
-        let shell_url = self
-            .state
-            .find_shell(&modal.shell_id)
-            .map(|s| s.url.clone())
-            .unwrap_or_else(|| modal.shell_id.clone());
+        let (shell_url, meta_line) = if let Some(s) = self.state.find_shell(&modal.shell_id) {
+            let proxy_desc = if s.proxy.kind == "off" || s.proxy.host.trim().is_empty() {
+                "直连".to_string()
+            } else {
+                format!("代理 {}://{}:{}", s.proxy.kind, s.proxy.host, s.proxy.port)
+            };
+            let profile_desc = if s.c2_profile.trim().is_empty() {
+                "-"
+            } else {
+                s.c2_profile.as_str()
+            };
+            (
+                s.url.clone(),
+                format!(
+                    "{} · {} · {} · {}",
+                    s.runtime.as_str(),
+                    profile_desc,
+                    s.encoding.as_str(),
+                    proxy_desc
+                ),
+            )
+        } else {
+            (modal.shell_id.clone(), String::new())
+        };
 
         let mut keep_open = true;
         let mut close_clicked = false;
         let mut open_wb = false;
         let mut retest = false;
+        let mut copy_details: Option<String> = None;
 
-        egui::Window::new("目标连通性测试")
+        let win_resp = egui::Window::new("目标连通性测试")
             .id(egui::Id::new(("test_modal_win", owner_salt(owner))))
+            .order(egui::Order::Middle)
             .collapsible(false)
             .resizable(false)
             .default_width(480.0)
@@ -2263,18 +3126,31 @@ impl DesktopApp {
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(&shell_url)
+                            .size(metrics::FONT_SM)
                             .monospace()
-                            .color(palette.text_muted),
+                            .color(palette.text_primary),
                     )
                     .wrap(),
                 );
+                if !meta_line.is_empty() {
+                    ui.label(
+                        egui::RichText::new(&meta_line)
+                            .size(metrics::FONT_SM)
+                            .color(palette.text_muted),
+                    );
+                }
+                ui.add_space(4.0);
                 hline(ui, &palette);
                 ui.add_space(6.0);
 
                 if modal.pending.is_some() {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("正在探测目标运行时...");
+                        ui.label(
+                            egui::RichText::new("正在探测目标运行时...")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
                     });
                 } else if let Some(err) = &modal.error {
                     let _ = error_banner(ui, &palette, err);
@@ -2301,23 +3177,39 @@ impl DesktopApp {
                         }
                     });
                     ui.add_space(6.0);
-                    elevated_frame(&palette).show(ui, |ui| {
+                    framed_container(&palette).show(ui, |ui| {
                         egui::Grid::new("test_modal_info_grid")
                             .num_columns(2)
                             .striped(false)
                             .min_col_width(88.0)
                             .spacing([12.0, 6.0])
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new("操作系统").color(palette.text_muted));
+                                ui.label(
+                                    egui::RichText::new("操作系统")
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                );
                                 ui.monospace(&res.info.os);
                                 ui.end_row();
-                                ui.label(egui::RichText::new("当前用户").color(palette.text_muted));
+                                ui.label(
+                                    egui::RichText::new("当前用户")
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                );
                                 ui.monospace(&res.info.user);
                                 ui.end_row();
-                                ui.label(egui::RichText::new("系统架构").color(palette.text_muted));
+                                ui.label(
+                                    egui::RichText::new("系统架构")
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                );
                                 ui.monospace(&res.info.arch);
                                 ui.end_row();
-                                ui.label(egui::RichText::new("主机名称").color(palette.text_muted));
+                                ui.label(
+                                    egui::RichText::new("主机名称")
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                );
                                 ui.monospace(&res.info.hostname);
                                 ui.end_row();
                             });
@@ -2328,6 +3220,7 @@ impl DesktopApp {
                 hline(ui, &palette);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if ui
                         .add_enabled_ui(modal.pending.is_none(), |ui| {
                             secondary_button(ui, &palette, "重新测试")
@@ -2336,6 +3229,39 @@ impl DesktopApp {
                         .clicked()
                     {
                         retest = true;
+                    }
+                    let has_details = modal.result.is_some() || modal.error.is_some();
+                    if ui
+                        .add_enabled_ui(has_details, |ui| {
+                            secondary_button(ui, &palette, "复制详情")
+                        })
+                        .inner
+                        .clicked()
+                    {
+                        let mut lines = vec![format!("URL: {shell_url}")];
+                        if !meta_line.is_empty() {
+                            lines.push(format!("配置: {meta_line}"));
+                        }
+                        if let Some(ms) = modal.latency_ms {
+                            lines.push(format!("耗时: {ms} ms"));
+                        }
+                        if let Some(res) = &modal.result {
+                            lines.push(format!(
+                                "状态: {}",
+                                if res.connected {
+                                    "连通正常"
+                                } else {
+                                    "未连通"
+                                }
+                            ));
+                            lines.push(format!(
+                                "信息: OS={} | User={} | Arch={} | Host={}",
+                                res.info.os, res.info.user, res.info.arch, res.info.hostname
+                            ));
+                        } else if let Some(err) = &modal.error {
+                            lines.push(format!("错误: {err}"));
+                        }
+                        copy_details = Some(lines.join("\n"));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let already_inside =
@@ -2352,7 +3278,14 @@ impl DesktopApp {
                     });
                 });
             });
+        if let Some(inner) = win_resp {
+            ctx.move_to_top(inner.response.layer_id);
+        }
 
+        if let Some(text) = copy_details {
+            copy_to_clipboard(ctx, &text);
+            self.state.toast_info("已复制连通性诊断详情");
+        }
         if retest {
             modal.started = Instant::now();
             modal.error = None;
@@ -2386,77 +3319,57 @@ impl DesktopApp {
             return;
         };
         let palette = self.state.palette();
-        let mut keep_open = true;
-        let mut cancel = false;
-        let mut confirm = false;
+        let spec = ConfirmDialogSpec {
+            id: egui::Id::new(("delete_modal_win", owner_salt(owner))),
+            title: "确认删除目标",
+            confirm_label: "确认删除",
+            cancel_label: "取消",
+            tone: ConfirmTone::Danger,
+            busy: modal.deleting,
+            busy_label: Some("删除中..."),
+            error: modal.error.as_deref(),
+        };
 
-        egui::Window::new("确认删除目标")
-            .id(egui::Id::new(("delete_modal_win", owner_salt(owner))))
-            .collapsible(false)
-            .resizable(false)
-            .default_width(450.0)
-            .min_width(420.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .open(&mut keep_open)
-            .show(ctx, |ui| {
-                if let Some(err) = &modal.error {
-                    let _ = error_banner(ui, &palette, err);
-                    ui.add_space(4.0);
+        let outcome = confirm_dialog_window(ctx, &palette, &spec, |ui| {
+            ui.label(
+                egui::RichText::new(format!("确定要删除目标 \"{}\" 吗？", modal.label))
+                    .font(semibold_font_for(ui, metrics::FONT_MD))
+                    .color(palette.text_primary),
+            );
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&modal.url)
+                        .size(metrics::FONT_SM)
+                        .monospace()
+                        .color(palette.text_muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("此操作会从本地数据库永久移除该目标配置与密钥。")
+                    .size(metrics::FONT_SM)
+                    .color(palette.warning),
+            );
+        });
+
+        match outcome {
+            ConfirmDialogOutcome::Confirmed => {
+                modal.deleting = true;
+                modal.error = None;
+                let rx = self.state.backend.delete_shell(&modal.shell_id);
+                self.pending_delete_shell = Some((modal.shell_id.clone(), modal.owner.clone(), rx));
+                self.delete_modal = Some(modal);
+            }
+            ConfirmDialogOutcome::Cancelled => {
+                if modal.deleting {
+                    self.delete_modal = Some(modal);
                 }
-                ui.label(
-                    egui::RichText::new(format!("确定要删除目标 \"{}\" 吗？", modal.label))
-                        .strong(),
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&modal.url)
-                            .size(12.0)
-                            .monospace()
-                            .color(palette.text_muted),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("此操作会从本地数据库永久移除该目标配置与密钥。")
-                        .size(12.0)
-                        .color(BadgeTone::Warning.colors(&palette).1),
-                );
-                ui.add_space(10.0);
-                hline(ui, &palette);
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if modal.deleting {
-                        ui.spinner();
-                        ui.label("删除中...");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !modal.deleting && danger_button(ui, &palette, "确认删除").clicked()
-                        {
-                            confirm = true;
-                        }
-                        if ui
-                            .add_enabled_ui(!modal.deleting, |ui| {
-                                secondary_button(ui, &palette, "取消")
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            cancel = true;
-                        }
-                    });
-                });
-            });
-
-        if confirm {
-            modal.deleting = true;
-            modal.error = None;
-            let rx = self.state.backend.delete_shell(&modal.shell_id);
-            self.pending_delete_shell = Some((modal.shell_id.clone(), rx));
-        }
-
-        if keep_open && !cancel {
-            self.delete_modal = Some(modal);
+            }
+            ConfirmDialogOutcome::Open => {
+                self.delete_modal = Some(modal);
+            }
         }
     }
 
@@ -2472,8 +3385,9 @@ impl DesktopApp {
         let mut close = false;
         let mut run = false;
 
-        egui::Window::new("压缩包管理")
+        let win_resp = egui::Window::new("压缩包管理")
             .id(egui::Id::new(("zip_modal_win", owner_salt(owner))))
+            .order(egui::Order::Middle)
             .collapsible(false)
             .resizable(true)
             .default_width(550.0)
@@ -2481,7 +3395,7 @@ impl DesktopApp {
             .open(&mut keep_open)
             .show(ctx, |ui| {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 28.0),
+                    egui::vec2(ui.available_width(), metrics::TAB_H_SUB + 2.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.spacing_mut().item_spacing.x = 12.0;
@@ -2512,7 +3426,7 @@ impl DesktopApp {
                     .show(ui, |ui| {
                         ui.label("压缩包路径");
                         ui.add_sized(
-                            egui::vec2(400.0, 24.0),
+                            egui::vec2(400.0, metrics::CONTROL_H),
                             egui::TextEdit::singleline(&mut modal.archive_path),
                         );
                         ui.end_row();
@@ -2520,7 +3434,7 @@ impl DesktopApp {
                         if modal.mode == ZipModalMode::Compress {
                             ui.label("源路径");
                             ui.add_sized(
-                                egui::vec2(400.0, 24.0),
+                                egui::vec2(400.0, metrics::CONTROL_H),
                                 egui::TextEdit::singleline(&mut modal.source_path),
                             );
                             ui.end_row();
@@ -2531,7 +3445,7 @@ impl DesktopApp {
                         } else if modal.mode == ZipModalMode::Extract {
                             ui.label("解压目标目录");
                             ui.add_sized(
-                                egui::vec2(400.0, 24.0),
+                                egui::vec2(400.0, metrics::CONTROL_H),
                                 egui::TextEdit::singleline(&mut modal.dest_path),
                             );
                             ui.end_row();
@@ -2569,6 +3483,9 @@ impl DesktopApp {
                     );
                 }
             });
+        if let Some(inner) = win_resp {
+            ctx.move_to_top(inner.response.layer_id);
+        }
 
         if run && modal.pending.is_none() {
             modal.error = None;
@@ -2603,40 +3520,102 @@ impl DesktopApp {
         let palette = self.state.palette();
         let mut open = self.shortcuts_modal_open;
         let mut close_clicked = false;
-        egui::Window::new("快捷键说明")
+        let max_body_h = (ctx.screen_rect().height() - 160.0).clamp(240.0, 480.0);
+
+        let win_resp = egui::Window::new("快捷键说明")
             .id(egui::Id::new(("shortcuts_modal_win", owner_salt(owner))))
+            .order(egui::Order::Middle)
             .collapsible(false)
             .resizable(false)
-            .default_width(440.0)
+            .default_width(480.0)
+            .min_width(440.0)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .open(&mut open)
             .show(ctx, |ui| {
-                egui::Grid::new("shortcuts_help_grid")
-                    .num_columns(2)
-                    .striped(false)
-                    .min_col_width(140.0)
-                    .spacing([14.0, 7.0])
-                    .show(ui, |ui| {
-                        for (keys, desc) in [
+                let sections: &[(&str, &[(&str, &str)])] = &[
+                    (
+                        "主窗口",
+                        &[
                             ("Ctrl + N", "新建目标配置"),
-                            ("Enter", "打开选中目标工作台"),
-                            ("F2", "编辑选中目标配置"),
-                            ("Delete", "删除选中目标配置"),
-                            ("Ctrl + F", "定位工具栏目标过滤框"),
-                            ("F5", "刷新目标列表与状态"),
-                            ("Ctrl + W", "关闭当前目标工作台窗口"),
-                            ("Ctrl + 1..6", "目标窗口直达 6 大核心工具"),
-                            ("Ctrl + Tab", "目标窗口切换工作区模块"),
+                            ("Ctrl + F", "聚焦顶部目标过滤框"),
+                            ("Ctrl + B", "显示 / 隐藏筛选侧栏（宽屏）"),
                             ("Ctrl + L", "展开 / 收起底部运行日志"),
+                            ("F5", "刷新目标列表、任务与健康状态"),
+                            ("↑ / ↓ / Enter", "切换选中目标 / 打开目标工作台"),
+                            ("F2 / Delete", "编辑 / 删除选中目标配置"),
+                            ("Ctrl + T / Ctrl + C", "测试选中目标连通性 / 复制目标地址"),
+                            ("Ctrl + A", "全选当前筛选目标"),
+                        ],
+                    ),
+                    (
+                        "目标工作台",
+                        &[
+                            ("Ctrl + 1..9", "切换 9 大顶层工作台分组"),
+                            ("Ctrl + Tab / Shift+Tab", "顺序 / 逆序切换工作台分组"),
+                            ("F5", "刷新当前工作台模块"),
+                            ("Ctrl + Enter", "执行命令 / 发送请求 / 生成载荷"),
+                            ("Ctrl + S / Ctrl + F", "保存内容 / 页内检索"),
+                            (
+                                "Ctrl + L / Ctrl + U",
+                                "终端清屏 / 清空输入行（文件管理切路径）",
+                            ),
+                            ("Ctrl + W", "关闭当前目标窗口（非输入焦点时）"),
+                        ],
+                    ),
+                    (
+                        "全局与工具窗",
+                        &[
+                            ("Alt + 0", "聚焦返回主窗口"),
                             ("Ctrl + Shift + T", "打开任务与传输独立窗口"),
-                            ("Ctrl + Enter", "弹窗保存或工作台提交"),
-                            ("Esc", "关闭当前弹窗或工具窗口"),
-                        ] {
-                            ui.monospace(keys);
-                            ui.label(desc);
-                            ui.end_row();
+                            ("F1 / ?", "打开快捷键说明（主窗非输入焦点）"),
+                            ("Ctrl + T / Ctrl + Enter", "目标表单窗口内试连 / 保存"),
+                            ("Ctrl + W", "关闭当前独立工具窗口"),
+                            ("Esc", "依次关闭下拉菜单 / 弹窗 / 关于与任务窗"),
+                        ],
+                    ),
+                ];
+
+                egui::ScrollArea::vertical()
+                    .id_salt("shortcuts_help_scroll")
+                    .max_height(max_body_h)
+                    .show(ui, |ui| {
+                        for (idx, (section_title, rows)) in sections.iter().enumerate() {
+                            if idx > 0 {
+                                ui.add_space(10.0);
+                            }
+                            ui.label(
+                                egui::RichText::new(*section_title)
+                                    .font(semibold_font_for(ui, metrics::FONT_SM))
+                                    .color(palette.accent_text),
+                            );
+                            ui.add_space(3.0);
+                            hline(ui, &palette);
+                            ui.add_space(5.0);
+
+                            egui::Grid::new(("shortcuts_help_grid", idx))
+                                .num_columns(2)
+                                .striped(false)
+                                .min_col_width(168.0)
+                                .spacing([14.0, 5.0])
+                                .show(ui, |ui| {
+                                    for (keys, desc) in *rows {
+                                        ui.label(
+                                            egui::RichText::new(*keys)
+                                                .size(metrics::FONT_SM)
+                                                .monospace()
+                                                .color(palette.text_primary),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(*desc)
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
                         }
                     });
+
                 ui.add_space(10.0);
                 hline(ui, &palette);
                 ui.add_space(6.0);
@@ -2646,6 +3625,9 @@ impl DesktopApp {
                     }
                 });
             });
+        if let Some(inner) = win_resp {
+            ctx.move_to_top(inner.response.layer_id);
+        }
         self.shortcuts_modal_open = open && !close_clicked;
     }
 }
@@ -2653,9 +3635,16 @@ impl DesktopApp {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ShellFormTab {
     #[default]
-    Basic,
-    Request,
-    Other,
+    Core,
+    Network,
+    Extra,
+}
+
+#[derive(Default)]
+struct ShellFormTabActions {
+    enter_in_singleline: bool,
+    refresh_c2_profiles: bool,
+    open_profiles_tool: bool,
 }
 
 struct ShellFormModal {
@@ -2666,6 +3655,7 @@ struct ShellFormModal {
     url_error: Option<String>,
     c2_error: Option<String>,
     runtime: RuntimeKind,
+    runtime_touched: bool,
     encoding: TextEncoding,
     c2_profile: String,
     password: String,
@@ -2703,13 +3693,14 @@ impl ShellFormModal {
     fn new_create() -> Self {
         let def = ShellProfile::default();
         Self {
-            tab: ShellFormTab::Basic,
+            tab: ShellFormTab::Core,
             is_edit: false,
             id: String::new(),
             url: String::new(),
             url_error: None,
             c2_error: None,
             runtime: def.runtime,
+            runtime_touched: false,
             encoding: TextEncoding::Utf8,
             c2_profile: def.c2_profile,
             password: String::new(),
@@ -2758,13 +3749,14 @@ impl ShellFormModal {
             .collect::<Vec<_>>()
             .join("\n");
         Self {
-            tab: ShellFormTab::Basic,
+            tab: ShellFormTab::Core,
             is_edit: true,
             id: p.id.clone(),
             url: p.url.clone(),
             url_error: None,
             c2_error: None,
             runtime: p.runtime,
+            runtime_touched: true,
             encoding: p.encoding,
             c2_profile: p.c2_profile.clone(),
             password: String::new(),
@@ -2799,6 +3791,55 @@ impl ShellFormModal {
         }
     }
 
+    fn from_clone(p: &PublicShellProfile) -> Self {
+        let mut modal = Self::from_existing(p);
+        modal.is_edit = false;
+        modal.id.clear();
+        modal.has_password = false;
+        modal.has_secret_key = false;
+        modal.has_proxy_creds = false;
+        let base = if !p.remark.trim().is_empty() {
+            p.remark.trim()
+        } else {
+            p.url.trim()
+        };
+        modal.remark = if base.is_empty() {
+            "副本".to_string()
+        } else {
+            format!("{base} (副本)")
+        };
+        modal
+    }
+
+    fn new_prefilled(pass: String, key: String, c2_profile: String, filename: String) -> Self {
+        let mut modal = Self::new_create();
+        modal.password = pass;
+        modal.secret_key = key;
+        if !c2_profile.trim().is_empty() {
+            modal.c2_profile = c2_profile;
+        }
+        let trimmed = filename.trim();
+        if !trimmed.is_empty() {
+            if let Some(rt) = infer_runtime_from_url(trimmed) {
+                modal.runtime = rt;
+            }
+            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+                modal.url = trimmed.to_string();
+            } else {
+                modal.remark = trimmed.to_string();
+            }
+        }
+        modal
+    }
+
+    fn tab_has_error(&self, tab: ShellFormTab) -> bool {
+        match tab {
+            ShellFormTab::Core => self.url_error.is_some() || self.c2_error.is_some(),
+            ShellFormTab::Network => self.proxy_error.is_some(),
+            ShellFormTab::Extra => false,
+        }
+    }
+
     fn validate(&mut self) -> bool {
         self.url_error = None;
         self.c2_error = None;
@@ -2824,9 +3865,9 @@ impl ShellFormModal {
 
     fn first_invalid_tab(&self) -> ShellFormTab {
         if self.url_error.is_some() || self.c2_error.is_some() {
-            ShellFormTab::Basic
+            ShellFormTab::Core
         } else if self.proxy_error.is_some() {
-            ShellFormTab::Other
+            ShellFormTab::Network
         } else {
             self.tab
         }
@@ -2895,6 +3936,113 @@ impl ShellFormModal {
             env,
             extras: self.extras.clone(),
         }
+    }
+}
+
+fn infer_runtime_from_url(url: &str) -> Option<RuntimeKind> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
+    let without_query = without_frag.split('?').next().unwrap_or(without_frag);
+    let path_part = if let Some(idx) = without_query.find("://") {
+        let rest = &without_query[idx + 3..];
+        let slash = rest.find('/')?;
+        &rest[slash + 1..]
+    } else {
+        without_query
+    };
+    let file_name = path_part.rsplit(['/', '\\']).next().unwrap_or("");
+    let (_, ext) = file_name.rsplit_once('.')?;
+    match ext.to_ascii_lowercase().as_str() {
+        "jsp" | "jspx" | "do" | "action" => Some(RuntimeKind::Java),
+        "php" | "phtml" | "php5" | "php7" => Some(RuntimeKind::Php),
+        "aspx" | "ashx" | "asmx" | "cs" => Some(RuntimeKind::Aspx),
+        "asp" => Some(RuntimeKind::Asp),
+        "js" | "mjs" | "cjs" | "node" => Some(RuntimeKind::NodeJs),
+        _ => None,
+    }
+}
+
+fn first_missing_colon_header_line(headers_text: &str) -> Option<usize> {
+    headers_text
+        .lines()
+        .enumerate()
+        .find(|(_, line)| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && !trimmed.contains(':')
+        })
+        .map(|(idx, _)| idx + 1)
+}
+
+fn apply_default_ua_header(headers_text: &mut String) {
+    const DEFAULT_UA: &str = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+    let mut replaced = false;
+    let mut out_lines: Vec<String> = headers_text
+        .lines()
+        .map(|line| {
+            if let Some((k, _)) = line.split_once(':') {
+                if k.trim().eq_ignore_ascii_case("user-agent") {
+                    replaced = true;
+                    return DEFAULT_UA.to_string();
+                }
+            }
+            line.to_string()
+        })
+        .collect();
+    if !replaced {
+        out_lines.push(DEFAULT_UA.to_string());
+    }
+    *headers_text = out_lines.join("\n");
+}
+
+fn secret_visibility_button(ui: &mut egui::Ui, palette: &Palette, visible: &mut bool) {
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::Vec2::splat(metrics::CONTROL_H), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
+        }
+        let fg = if resp.hovered() || *visible {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
+        let stroke = egui::Stroke::new(metrics::STROKE_ICON, fg);
+        let c = rect.center();
+        let rx = 6.0;
+        let ry = 3.6;
+        let left = egui::pos2(c.x - rx, c.y);
+        let right = egui::pos2(c.x + rx, c.y);
+        let top = egui::pos2(c.x, c.y - ry);
+        let bottom = egui::pos2(c.x, c.y + ry);
+        ui.painter().line_segment([left, top], stroke);
+        ui.painter().line_segment([top, right], stroke);
+        ui.painter().line_segment([left, bottom], stroke);
+        ui.painter().line_segment([bottom, right], stroke);
+        ui.painter().circle_filled(c, 1.8, fg);
+        if !*visible {
+            ui.painter().line_segment(
+                [
+                    egui::pos2(c.x - 5.2, c.y + 4.8),
+                    egui::pos2(c.x + 5.2, c.y - 4.8),
+                ],
+                stroke,
+            );
+        }
+    }
+    let tip = if *visible {
+        "隐藏密钥明文"
+    } else {
+        "显示密钥明文"
+    };
+    if resp.on_hover_text(tip).clicked() {
+        *visible = !*visible;
     }
 }
 
@@ -3089,5 +4237,253 @@ BAZ=qux"
             .emit_event(UiEvent::CloseTargetWindow(shell.id.clone()));
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.render_ui(ctx));
         assert!(!app.state.is_target_window_open(&shell.id));
+    }
+
+    fn key_raw_input(key: egui::Key, modifiers: egui::Modifiers) -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tool_window_esc_preserves_editor_tools_while_ctrl_w_closes() {
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let ctx = egui::Context::default();
+        let mut app = DesktopApp::from_egui_ctx(&ctx, backend);
+        let base_input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+
+        // Non-editor tool windows (About & Tasks) close on bare Esc when no keyboard focus.
+        for kind in [ToolWindowKind::About, ToolWindowKind::Tasks] {
+            app.state.open_tool(kind);
+            let _ = ctx.run(base_input(), |ctx| app.render_ui(ctx));
+            assert!(
+                app.state.is_tool_window_open(kind),
+                "{kind:?} should be open before Esc"
+            );
+
+            let _ = ctx.run(
+                key_raw_input(egui::Key::Escape, egui::Modifiers::NONE),
+                |ctx| app.render_ui(ctx),
+            );
+            assert!(
+                !app.state.is_tool_window_open(kind),
+                "{kind:?} should close on bare Esc"
+            );
+        }
+
+        // Editor tool windows stay open on bare Esc and close on Ctrl+W.
+        for kind in [
+            ToolWindowKind::Generator,
+            ToolWindowKind::Profiles,
+            ToolWindowKind::Settings,
+            ToolWindowKind::Mcp,
+            ToolWindowKind::AuditTasks,
+        ] {
+            app.state.open_tool(kind);
+            let _ = ctx.run(base_input(), |ctx| app.render_ui(ctx));
+            assert!(
+                app.state.is_tool_window_open(kind),
+                "{kind:?} should be open before Esc"
+            );
+
+            let _ = ctx.run(
+                key_raw_input(egui::Key::Escape, egui::Modifiers::NONE),
+                |ctx| app.render_ui(ctx),
+            );
+            assert!(
+                app.state.is_tool_window_open(kind),
+                "{kind:?} must stay open on bare Esc"
+            );
+
+            let _ = ctx.run(key_raw_input(egui::Key::W, egui::Modifiers::CTRL), |ctx| {
+                app.render_ui(ctx)
+            });
+            assert!(
+                !app.state.is_tool_window_open(kind),
+                "{kind:?} should close on Ctrl+W"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_form_modal_clone_and_url_runtime_inference_and_3_tabs_headless() {
+        // 1. URL runtime inference
+        assert_eq!(
+            infer_runtime_from_url("http://127.0.0.1:8080/app/shell.jsp?x=1#top"),
+            Some(RuntimeKind::Java)
+        );
+        assert_eq!(
+            infer_runtime_from_url("https://host/api.jspx"),
+            Some(RuntimeKind::Java)
+        );
+        assert_eq!(
+            infer_runtime_from_url("https://host/login.do"),
+            Some(RuntimeKind::Java)
+        );
+        assert_eq!(
+            infer_runtime_from_url("https://host/index.action"),
+            Some(RuntimeKind::Java)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/shell.php"),
+            Some(RuntimeKind::Php)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/upload.phtml"),
+            Some(RuntimeKind::Php)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/handler.aspx"),
+            Some(RuntimeKind::Aspx)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/api.ashx"),
+            Some(RuntimeKind::Aspx)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/service.asmx"),
+            Some(RuntimeKind::Aspx)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/shell.cs"),
+            Some(RuntimeKind::Aspx)
+        );
+        assert_eq!(
+            infer_runtime_from_url("http://host/legacy.asp"),
+            Some(RuntimeKind::Asp)
+        );
+        assert_eq!(infer_runtime_from_url("http://127.0.0.1:8080"), None);
+
+        // 2. from_clone & new_prefilled
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let saved = backend
+            .save_shell(ShellProfile {
+                url: "http://127.0.0.1:8080/demo.jsp".into(),
+                runtime: RuntimeKind::Java,
+                c2_profile: "default_json".into(),
+                remark: "prod-tomcat".into(),
+                ..Default::default()
+            })
+            .wait_blocking()
+            .expect("save shell");
+
+        let cloned = ShellFormModal::from_clone(&saved);
+        assert!(!cloned.is_edit);
+        assert!(cloned.id.is_empty());
+        assert_eq!(cloned.remark, "prod-tomcat (副本)");
+        assert_eq!(cloned.url, saved.url);
+        assert_eq!(cloned.runtime, RuntimeKind::Java);
+        assert!(!cloned.has_password);
+        assert!(!cloned.has_secret_key);
+
+        let mut no_remark = saved.clone();
+        no_remark.remark.clear();
+        let cloned_no_remark = ShellFormModal::from_clone(&no_remark);
+        assert_eq!(
+            cloned_no_remark.remark,
+            "http://127.0.0.1:8080/demo.jsp (副本)"
+        );
+
+        let prefilled = ShellFormModal::new_prefilled(
+            "p@ss".into(),
+            "k3y".into(),
+            "default_json".into(),
+            "server.php".into(),
+        );
+        assert_eq!(prefilled.password, "p@ss");
+        assert_eq!(prefilled.secret_key, "k3y");
+        assert_eq!(prefilled.c2_profile, "default_json");
+        assert_eq!(prefilled.runtime, RuntimeKind::Php);
+        assert!(!prefilled.runtime_touched);
+
+        // 3. Headless render of all 3 tabs in Dark & Light at 560x500 with zero horizontal overflow
+        let c2_profiles = vec!["default_json".to_string(), "stealth_form".to_string()];
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let ctx = egui::Context::default();
+            apply_theme(&ctx, mode);
+            let palette = crate::ui::theme::palette(mode);
+            let mut modal = ShellFormModal::from_clone(&saved);
+            modal.proxy_kind = "socks5".to_string();
+            modal.proxy_host = "127.0.0.1".to_string();
+            modal.proxy_port = 1080;
+            modal.headers_text = "User-Agent: custom\nInvalidHeaderLine".to_string();
+
+            for tab in [
+                ShellFormTab::Core,
+                ShellFormTab::Network,
+                ShellFormTab::Extra,
+            ] {
+                modal.tab = tab;
+                let mut max_right = 0.0_f32;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(560.0, 500.0),
+                    )),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    let mut submit_save = false;
+                    let mut submit_test = false;
+                    let mut actions = ShellFormTabActions::default();
+                    egui::TopBottomPanel::bottom("test_sf_footer")
+                        .frame(
+                            egui::Frame::NONE
+                                .fill(palette.bg_elevated)
+                                .inner_margin(egui::Margin::symmetric(14, 8)),
+                        )
+                        .show(ctx, |ui| {
+                            DesktopApp::render_shell_form_footer(
+                                ui,
+                                &palette,
+                                &mut modal,
+                                &mut submit_save,
+                                &mut submit_test,
+                                false,
+                            );
+                            max_right = max_right.max(ui.min_rect().right());
+                        });
+                    egui::CentralPanel::default()
+                        .frame(
+                            egui::Frame::NONE
+                                .fill(palette.bg_surface)
+                                .inner_margin(egui::Margin::symmetric(14, 10)),
+                        )
+                        .show(ctx, |ui| {
+                            let body_h = ui.available_height().max(240.0);
+                            DesktopApp::render_shell_form_tabs(
+                                ui,
+                                &palette,
+                                &c2_profiles,
+                                &mut modal,
+                                &mut actions,
+                                body_h,
+                            );
+                            max_right = max_right.max(ui.min_rect().right());
+                        });
+                });
+                assert!(
+                    max_right <= 560.0 + 1.0,
+                    "ShellFormModal {tab:?} in {mode:?} overflowed horizontally: {max_right} > 560.0"
+                );
+            }
+        }
     }
 }

@@ -1,7 +1,8 @@
 //! Target Workbench:
-//! Slim `32px` target header bar + ONE `34px` top horizontal `border-card` tab strip
+//! Slim `30px` (`TOOLBAR_H`) target header bar + ONE `30px` (`TAB_H_PRIMARY`) top horizontal
+//! `border-card` tab strip
 //! (`基础信息 | 命令执行 | 交互终端 | 文件管理 | 数据库 | 网络相关 | 进程管理 | 后渗透 | 审计与笔记`)
-//! mapping all 20 `WorkbenchTab` routes cleanly with ZERO VSCode/IDEA left rail.
+//! mapping all 20 `WorkbenchTab` routes cleanly with ZERO nested `SidePanel` or left icon rail.
 
 pub mod audit;
 pub mod base_info;
@@ -21,20 +22,23 @@ pub mod task_manager;
 pub mod tunnels;
 
 use egui::{
-    Align, CornerRadius, FontId, Frame, Key, Layout, Margin, Rect, RichText, Stroke, Ui, Vec2,
+    Align, Color32, FontId, Frame, Key, Layout, Margin, Modifiers, RichText, Stroke, Ui, Vec2,
 };
 
 use crate::ui::components::{
-    danger_button, empty_state_with_action, hline, secondary_button, status_badge,
-    target_status_dot, BadgeTone,
+    centered_empty_state, danger_button, hline, secondary_button, sidebar_nav_item, status_badge,
+    target_status_dot, vline, BadgeTone, IconKind,
 };
 use crate::ui::state::{DesktopAppState, TargetConnState, UiEvent, WorkbenchTab};
-use crate::ui::workbench::common::{wb_border_card_tab, wb_sub_tab_button};
+use crate::ui::theme::{metrics, semibold_font_for, Palette};
+use crate::ui::workbench::common::{
+    split_two_panes_resizable, wb_border_card_tab, wb_sub_tab_button, SplitPaneSpec,
+};
 
 #[cfg(test)]
 mod tests;
 
-/// 10 domain-native top horizontal tabs.
+/// 9 domain-native top horizontal workbench groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TopWorkbenchGroup {
     BaseInfo,
@@ -83,11 +87,20 @@ impl TopWorkbenchGroup {
             Self::FileManager => Some("Ctrl+4"),
             Self::Database => Some("Ctrl+5"),
             Self::NetworkSuite => Some("Ctrl+6"),
-            _ => None,
+            Self::TaskManager => Some("Ctrl+7"),
+            Self::PostExHub => Some("Ctrl+8"),
+            Self::AuditAndNote => Some("Ctrl+9"),
         }
     }
 
-    /// Map every single one of the 21 `WorkbenchTab` routes cleanly to its top tab group.
+    fn step(self, delta: isize) -> Self {
+        let len = Self::ALL.len() as isize;
+        let idx = Self::ALL.iter().position(|&g| g == self).unwrap_or(0) as isize;
+        let next_idx = (idx + delta).rem_euclid(len) as usize;
+        Self::ALL[next_idx]
+    }
+
+    /// Map every single one of the 20 `WorkbenchTab` routes cleanly to its top tab group.
     pub fn from_tab(tab: WorkbenchTab) -> Self {
         match tab {
             WorkbenchTab::BaseInfo => Self::BaseInfo,
@@ -115,7 +128,7 @@ impl TopWorkbenchGroup {
 
 const NETWORK_SUB_TABS: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::Repeater, "HTTP 重放"),
-    (WorkbenchTab::Network, "网络状态"),
+    (WorkbenchTab::Network, "网络诊断"),
     (WorkbenchTab::PortForward, "端口转发"),
     (WorkbenchTab::Tunnels, "隧道代理"),
 ];
@@ -158,17 +171,57 @@ const POSTEX_DEFAULT_ORDER: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::CSharpTools, "C# 工具"),
 ];
 
-fn postex_items_for_runtime(runtime_lower: &str) -> &'static [(WorkbenchTab, &'static str)] {
+const GROUP_SHORTCUT_KEYS: [(Key, TopWorkbenchGroup); 9] = [
+    (Key::Num1, TopWorkbenchGroup::BaseInfo),
+    (Key::Num2, TopWorkbenchGroup::CmdExec),
+    (Key::Num3, TopWorkbenchGroup::InteractiveShell),
+    (Key::Num4, TopWorkbenchGroup::FileManager),
+    (Key::Num5, TopWorkbenchGroup::Database),
+    (Key::Num6, TopWorkbenchGroup::NetworkSuite),
+    (Key::Num7, TopWorkbenchGroup::TaskManager),
+    (Key::Num8, TopWorkbenchGroup::PostExHub),
+    (Key::Num9, TopWorkbenchGroup::AuditAndNote),
+];
+
+fn postex_items_for_runtime(
+    runtime_lower: &str,
+) -> (&'static [(WorkbenchTab, &'static str)], usize) {
     if runtime_lower.contains("java") || runtime_lower.contains("jsp") {
-        POSTEX_JAVA_ORDER
+        (POSTEX_JAVA_ORDER, 5)
     } else if runtime_lower.contains("dotnet")
         || runtime_lower.contains("csharp")
         || runtime_lower.contains("aspx")
     {
-        POSTEX_DOTNET_ORDER
+        (POSTEX_DOTNET_ORDER, 6)
     } else {
-        POSTEX_DEFAULT_ORDER
+        (POSTEX_DEFAULT_ORDER, 5)
     }
+}
+
+fn consume_primary_shortcut(input: &mut egui::InputState, with_shift: bool, key: Key) -> bool {
+    let shift = if with_shift {
+        Modifiers::SHIFT
+    } else {
+        Modifiers::NONE
+    };
+    input.consume_key(Modifiers::COMMAND | shift, key)
+        || input.consume_key(Modifiers::CTRL | shift, key)
+}
+
+fn format_host_identity(user: &str, hostname: &str) -> Option<String> {
+    let u = user.trim();
+    let h = hostname.trim();
+    match (!u.is_empty(), !h.is_empty()) {
+        (true, true) => Some(format!("{u}@{h}")),
+        (true, false) => Some(u.to_string()),
+        (false, true) => Some(h.to_string()),
+        (false, false) => None,
+    }
+}
+
+fn measure_button_width(ui: &Ui, text: &str, font: FontId, color: Color32) -> f32 {
+    let text_w = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, color).size().x);
+    text_w + ui.spacing().button_padding.x * 2.0 + metrics::STROKE_UI * 2.0 + 2.0
 }
 
 struct WorkbenchNavMemory {
@@ -208,7 +261,7 @@ impl WorkbenchNavMemory {
             TopWorkbenchGroup::TaskManager => WorkbenchTab::TaskManager,
             TopWorkbenchGroup::PostExHub => self
                 .last_postex
-                .unwrap_or_else(|| postex_items_for_runtime(runtime_lower)[0].0),
+                .unwrap_or_else(|| postex_items_for_runtime(runtime_lower).0[0].0),
             TopWorkbenchGroup::AuditAndNote => self.last_audit_note,
         }
     }
@@ -224,12 +277,13 @@ pub fn render(
     let shell_opt = state.find_shell(shell_id).cloned();
 
     let Some(shell) = shell_opt else {
-        if empty_state_with_action(
+        if centered_empty_state(
             ui,
             &palette,
+            Some(IconKind::Alert),
             "目标已不存在",
             "该目标可能已被删除，请关闭当前工作台窗口。",
-            "关闭窗口",
+            Some("关闭窗口"),
         ) {
             state.emit_event(UiEvent::CloseShellSession(shell_id.to_string()));
         }
@@ -238,33 +292,35 @@ pub fn render(
 
     if let Some(target_tab) = common::take_tab_switch(state, shell_id) {
         *active_tab = target_tab;
+        let nav = state
+            .workbench_store
+            .get_or_default::<WorkbenchNavMemory>(shell_id);
+        nav.record(target_tab);
     }
 
     let runtime_lower = format!("{:?}", shell.runtime).to_ascii_lowercase();
 
-    // Keyboard shortcuts when text inputs are not focused
-    if !ui.ctx().wants_keyboard_input() {
-        let mut shortcut_group: Option<TopWorkbenchGroup> = None;
-        let mut press_f5 = false;
-        ui.input(|i| {
-            if i.modifiers.command || i.modifiers.ctrl {
-                if i.key_pressed(Key::Num1) {
-                    shortcut_group = Some(TopWorkbenchGroup::BaseInfo);
-                } else if i.key_pressed(Key::Num2) {
-                    shortcut_group = Some(TopWorkbenchGroup::CmdExec);
-                } else if i.key_pressed(Key::Num3) {
-                    shortcut_group = Some(TopWorkbenchGroup::InteractiveShell);
-                } else if i.key_pressed(Key::Num4) {
-                    shortcut_group = Some(TopWorkbenchGroup::FileManager);
-                } else if i.key_pressed(Key::Num5) {
-                    shortcut_group = Some(TopWorkbenchGroup::Database);
-                } else if i.key_pressed(Key::Num6) {
-                    shortcut_group = Some(TopWorkbenchGroup::NetworkSuite);
+    // Single source of truth for Window 2 workbench shortcuts (Ctrl+1..=9, Ctrl+Tab, Ctrl+Shift+Tab, F5).
+    let popup_open = ui.ctx().memory(|m| m.any_popup_open());
+    if !popup_open {
+        let current_group = TopWorkbenchGroup::from_tab(*active_tab);
+        let (shortcut_group, press_f5) = ui.ctx().input_mut(|i| {
+            let mut target_group = None;
+            for (key, group) in GROUP_SHORTCUT_KEYS {
+                if consume_primary_shortcut(i, false, key) {
+                    target_group = Some(group);
+                    break;
                 }
             }
-            if i.key_pressed(Key::F5) {
-                press_f5 = true;
+            if target_group.is_none() {
+                if consume_primary_shortcut(i, true, Key::Tab) {
+                    target_group = Some(current_group.step(-1));
+                } else if consume_primary_shortcut(i, false, Key::Tab) {
+                    target_group = Some(current_group.step(1));
+                }
             }
+            let f5 = i.consume_key(Modifiers::NONE, Key::F5);
+            (target_group, f5)
         });
         if let Some(grp) = shortcut_group {
             let nav = state
@@ -290,25 +346,25 @@ pub fn render(
     // Zero spacing on outer workbench frame so 1px hairlines sit flush edge-to-edge.
     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-    // 1. Slim 32px Target Header Bar
+    // 1. Slim 30px (TOOLBAR_H) Target Header Bar
     render_target_header(ui, shell_id, &shell, &runtime_lower, active_tab, state);
     hline(ui, &palette);
 
-    // 2. ONE 34px Top Horizontal border-card Tab Bar
+    // 2. ONE 30px (TAB_H_PRIMARY) Top Horizontal border-card Tab Bar
     let mut clicked_group: Option<TopWorkbenchGroup> = None;
     Frame::NONE
         .fill(palette.bg_base)
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_height(34.0);
+            ui.set_height(metrics::TAB_H_PRIMARY);
             let strip_rect = ui.max_rect();
             ui.painter().line_segment(
                 [
                     egui::pos2(strip_rect.left(), strip_rect.bottom() - 0.5),
                     egui::pos2(strip_rect.right(), strip_rect.bottom() - 0.5),
                 ],
-                Stroke::new(1.0_f32, palette.border),
+                Stroke::new(metrics::STROKE_UI, palette.border),
             );
             egui::ScrollArea::horizontal()
                 .id_salt(("wb_top_tabs_scroll", shell_id))
@@ -334,18 +390,18 @@ pub fn render(
                 });
         });
 
-    if let Some(group) = clicked_group {
-        if group != active_group {
-            let nav = state
-                .workbench_store
-                .get_or_default::<WorkbenchNavMemory>(shell_id);
-            *active_tab = nav.resolve_group(group, &runtime_lower);
-        }
+    if let Some(group) = clicked_group.filter(|&g| g != active_group) {
+        let nav = state
+            .workbench_store
+            .get_or_default::<WorkbenchNavMemory>(shell_id);
+        *active_tab = nav.resolve_group(group, &runtime_lower);
+        nav.record(*active_tab);
+        state.record_domain_tab(shell_id, *active_tab);
     }
 
     let active_group = TopWorkbenchGroup::from_tab(*active_tab);
 
-    // 3. Edge-to-Edge Main Workspace Body (with sub-tabs or PostExHub tree only for grouped tabs)
+    // 3. Edge-to-Edge Main Workspace Body (with sub-tabs or minimal PostExHub sidebar for grouped tabs)
     egui::CentralPanel::default()
         .frame(
             Frame::NONE
@@ -371,6 +427,18 @@ pub fn render(
                 }
             }
         });
+
+    if let Some(target_tab) = common::take_tab_switch(state, shell_id) {
+        *active_tab = target_tab;
+        ui.ctx().request_repaint();
+    }
+    {
+        let nav = state
+            .workbench_store
+            .get_or_default::<WorkbenchNavMemory>(shell_id);
+        nav.record(*active_tab);
+    }
+    state.record_domain_tab(shell_id, *active_tab);
 }
 
 fn render_target_header(
@@ -394,38 +462,46 @@ fn render_target_header(
     } else {
         format!("{} — {}", shell.remark.trim(), shell.url)
     };
-    let tech_meta = format!(
-        "[{} · {} · {}]",
-        runtime_lower, shell.payload, shell.cryption
-    );
-    let full_hover = if shell.remark.trim().is_empty() {
-        format!("{}\n{}", shell.url, tech_meta)
+    let tech_meta = if !shell.c2_profile.trim().is_empty() {
+        format!("[{} · {}]", runtime_lower, shell.c2_profile.trim())
     } else {
-        format!("{}\n{}\n{}", shell.remark.trim(), shell.url, tech_meta)
+        format!(
+            "[{} · {} · {}]",
+            runtime_lower, shell.payload, shell.cryption
+        )
     };
 
-    let (badge_text, badge_tone, err_hover) = match &conn_state {
+    let (badge_text, badge_tone, host_identity, err_hover) = match &conn_state {
         TargetConnState::Online {
             info, latency_ms, ..
         } => {
-            let host_part = match (!info.user.is_empty(), !info.hostname.is_empty()) {
-                (true, true) => Some(format!("{}@{}", info.user, info.hostname)),
-                (true, false) => Some(info.user.clone()),
-                (false, true) => Some(info.hostname.clone()),
-                (false, false) => None,
-            };
+            let host_part = format_host_identity(&info.user, &info.hostname);
             let text = match *latency_ms {
                 Some(ms) if ms > 0 => format!("在线 {ms} ms"),
                 _ => "在线".to_string(),
             };
-            (text, BadgeTone::Success, host_part)
+            (text, BadgeTone::Success, host_part.clone(), host_part)
         }
-        TargetConnState::Testing => ("检测中...".to_string(), BadgeTone::Warning, None),
-        TargetConnState::Offline { error, .. } => {
-            ("离线".to_string(), BadgeTone::Danger, Some(error.clone()))
-        }
-        TargetConnState::Unknown => ("未检测".to_string(), BadgeTone::Neutral, None),
+        TargetConnState::Testing => ("检测中...".to_string(), BadgeTone::Warning, None, None),
+        TargetConnState::Offline { error, .. } => (
+            "离线".to_string(),
+            BadgeTone::Danger,
+            None,
+            Some(error.clone()),
+        ),
+        TargetConnState::Unknown => ("未检测".to_string(), BadgeTone::Neutral, None, None),
     };
+
+    let mut hover_lines = Vec::new();
+    if !shell.remark.trim().is_empty() {
+        hover_lines.push(shell.remark.trim().to_string());
+    }
+    hover_lines.push(shell.url.clone());
+    if let Some(ident) = &host_identity {
+        hover_lines.push(ident.clone());
+    }
+    hover_lines.push(tech_meta.clone());
+    let full_hover = hover_lines.join("\n");
 
     let mut switch_target_id: Option<String> = None;
     let mut open_main_win = false;
@@ -435,32 +511,92 @@ fn render_target_header(
         .inner_margin(Margin::symmetric(10, 3))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_height(26.0);
+            ui.set_height(metrics::CONTROL_H);
             ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
 
             ui.horizontal(|ui| {
-                let has_other_shells = state.shells.len() > 1;
-                let right_actions_w = 216.0;
-                let switcher_w = if has_other_shells { 22.0 } else { 0.0 };
-                let left_budget = (ui.available_width() - right_actions_w - 8.0).max(160.0);
-                let badge_w = (badge_text.chars().count() as f32 * 7.5 + 18.0).max(46.0);
-                let meta_galley = ui.painter().layout_no_wrap(
-                    tech_meta.clone(),
-                    FontId::proportional(11.5),
-                    palette.text_muted,
-                );
-                let show_meta = left_budget >= 360.0;
-                let meta_w = if show_meta {
-                    meta_galley.size().x + 10.0
+                let spacing_x = ui.spacing().item_spacing.x;
+                let avail_w = ui.available_width();
+                let total_w = if avail_w.is_finite() {
+                    avail_w.max(160.0)
                 } else {
-                    0.0
+                    920.0
                 };
-                let name_max_w = (left_budget - badge_w - meta_w - switcher_w - 30.0).max(64.0);
+
+                let regular_md = FontId::proportional(metrics::FONT_MD);
+                let bold_md = semibold_font_for(ui, metrics::FONT_MD);
+                let regular_sm = FontId::proportional(metrics::FONT_SM);
+                let badge_font = semibold_font_for(ui, metrics::FONT_XS);
+
+                let close_label = if is_online { "断开" } else { "关闭" };
+                let close_font = if is_online {
+                    bold_md
+                } else {
+                    regular_md.clone()
+                };
+                let right_actions_w =
+                    measure_button_width(ui, "测试", regular_md.clone(), palette.text_primary)
+                        + measure_button_width(
+                            ui,
+                            "刷新",
+                            regular_md.clone(),
+                            palette.text_primary,
+                        )
+                        + measure_button_width(ui, "编辑", regular_md, palette.text_primary)
+                        + measure_button_width(ui, close_label, close_font, palette.text_primary)
+                        + metrics::STROKE_UI
+                        + spacing_x * 4.0
+                        + 8.0;
+
+                let left_budget = (total_w - right_actions_w - spacing_x).max(80.0);
+
+                let badge_text_w = ui.fonts(|f| {
+                    f.layout_no_wrap(badge_text.clone(), badge_font, palette.text_primary)
+                        .size()
+                        .x
+                });
+                let badge_w = badge_text_w + 10.0 + metrics::STROKE_UI * 2.0 + 4.0;
+
+                let switcher_w = (ui.fonts(|f| {
+                    f.layout_no_wrap("▼".to_string(), regular_sm.clone(), palette.text_muted)
+                        .size()
+                        .x
+                }) + ui.spacing().button_padding.x * 2.0
+                    + 4.0)
+                    .max(24.0);
+
+                let host_w = host_identity.as_ref().map_or(0.0, |ident| {
+                    ui.fonts(|f| {
+                        f.layout_no_wrap(ident.clone(), regular_sm.clone(), palette.text_muted)
+                            .size()
+                            .x
+                    }) + spacing_x
+                });
+
+                let meta_w = ui.fonts(|f| {
+                    f.layout_no_wrap(tech_meta.clone(), regular_sm, palette.text_muted)
+                        .size()
+                        .x
+                }) + spacing_x;
+
+                let dot_w = 10.0;
+                let fixed_left_w = dot_w + switcher_w + badge_w + spacing_x * 3.0 + 4.0;
+                let min_name_w = 110.0;
+                let remaining_for_extras = (left_budget - fixed_left_w - min_name_w).max(0.0);
+
+                let show_host =
+                    host_identity.is_some() && host_w > 0.0 && host_w <= remaining_for_extras;
+                let used_host_w = if show_host { host_w } else { 0.0 };
+                let show_meta = meta_w <= (remaining_for_extras - used_host_w);
+                let used_meta_w = if show_meta { meta_w } else { 0.0 };
+
+                let name_max_w = (left_budget - fixed_left_w - used_host_w - used_meta_w).max(48.0);
 
                 ui.allocate_ui_with_layout(
-                    Vec2::new(left_budget, 26.0),
+                    Vec2::new(left_budget, metrics::CONTROL_H),
                     Layout::left_to_right(Align::Center),
                     |ui| {
+                        ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                         target_status_dot(ui, &palette, &conn_state, 4.0);
                         ui.scope(|ui| {
                             ui.set_max_width(name_max_w);
@@ -468,8 +604,7 @@ fn render_target_header(
                                 .add(
                                     egui::Label::new(
                                         RichText::new(&display_title)
-                                            .size(12.5)
-                                            .strong()
+                                            .font(semibold_font_for(ui, metrics::FONT_MD))
                                             .color(palette.text_primary),
                                     )
                                     .truncate(),
@@ -486,38 +621,67 @@ fn render_target_header(
                                 }
                             });
                         });
-                        if has_other_shells {
-                            ui.menu_button(
-                                RichText::new("▼").size(11.0).color(palette.text_muted),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new("切换目标")
-                                            .size(11.5)
-                                            .strong()
-                                            .color(palette.text_muted),
-                                    );
-                                    ui.separator();
-                                    for other in &state.shells {
-                                        let lbl = if other.remark.trim().is_empty() {
-                                            other.url.clone()
-                                        } else {
-                                            format!("{} ({})", other.remark.trim(), other.url)
-                                        };
-                                        let is_cur = other.id == shell_id;
-                                        if ui.selectable_label(is_cur, lbl).clicked() && !is_cur {
-                                            switch_target_id = Some(other.id.clone());
+                        ui.menu_button(
+                            RichText::new("▼")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                            |ui| {
+                                ui.set_min_width(220.0);
+                                if ui
+                                    .button(
+                                        RichText::new("返回主窗口 (Alt+0)")
+                                            .font(semibold_font_for(ui, metrics::FONT_SM))
+                                            .color(palette.text_primary),
+                                    )
+                                    .clicked()
+                                {
+                                    open_main_win = true;
+                                    ui.close_menu();
+                                }
+                                ui.separator();
+                                ui.label(
+                                    RichText::new("切换目标")
+                                        .font(semibold_font_for(ui, metrics::FONT_SM))
+                                        .color(palette.text_muted),
+                                );
+                                for other in &state.shells {
+                                    let other_conn = state
+                                        .shell_states
+                                        .get(&other.id)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let lbl = if other.remark.trim().is_empty() {
+                                        other.url.clone()
+                                    } else {
+                                        format!("{} ({})", other.remark.trim(), other.url)
+                                    };
+                                    let is_cur = other.id == shell_id;
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
+                                        target_status_dot(ui, &palette, &other_conn, 3.5);
+                                        if ui.selectable_label(is_cur, lbl).clicked() {
+                                            if !is_cur {
+                                                switch_target_id = Some(other.id.clone());
+                                            }
                                             ui.close_menu();
                                         }
-                                    }
-                                },
-                            )
-                            .response
-                            .on_hover_text("快速切换到其他目标工作台");
+                                    });
+                                }
+                            },
+                        )
+                        .response
+                        .on_hover_text("切换目标或返回主窗口 (Alt+0)");
+                        if let Some(ident) = host_identity.as_deref().filter(|_| show_host) {
+                            ui.label(
+                                RichText::new(ident)
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.text_muted),
+                            );
                         }
                         if show_meta {
                             ui.label(
                                 RichText::new(&tech_meta)
-                                    .size(11.5)
+                                    .size(metrics::FONT_SM)
                                     .color(palette.text_muted),
                             );
                         }
@@ -547,6 +711,13 @@ fn render_target_header(
                     {
                         state.emit_event(UiEvent::CloseShellSession(shell_id.to_string()));
                     }
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(metrics::STROKE_UI, 16.0),
+                        Layout::top_down(Align::Center),
+                        |ui| {
+                            vline(ui, &palette);
+                        },
+                    );
                     if secondary_button(ui, &palette, "编辑")
                         .on_hover_text("编辑当前目标配置")
                         .clicked()
@@ -554,7 +725,7 @@ fn render_target_header(
                         state.emit_event(UiEvent::OpenEditShellModal(shell_id.to_string()));
                     }
                     if secondary_button(ui, &palette, "刷新")
-                        .on_hover_text("刷新当前模块 (F5)")
+                        .on_hover_text("刷新目标状态与当前视图数据 (F5)")
                         .clicked()
                     {
                         common::request_tab_refresh(state, shell_id, *active_tab);
@@ -583,7 +754,7 @@ fn render_target_header(
 
 fn render_sub_tab_bar(
     ui: &mut Ui,
-    palette: &crate::ui::theme::Palette,
+    palette: &Palette,
     items: &[(WorkbenchTab, &str)],
     active_tab: &mut WorkbenchTab,
 ) {
@@ -592,14 +763,14 @@ fn render_sub_tab_bar(
         .inner_margin(Margin::ZERO)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_height(30.0);
+            ui.set_height(metrics::TAB_H_SUB);
             let rect = ui.max_rect();
             ui.painter().line_segment(
                 [
                     egui::pos2(rect.left(), rect.bottom() - 0.5),
                     egui::pos2(rect.right(), rect.bottom() - 0.5),
                 ],
-                Stroke::new(1.0_f32, palette.border),
+                Stroke::new(metrics::STROKE_UI, palette.border),
             );
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.horizontal(|ui| {
@@ -620,103 +791,109 @@ fn render_postex_hub(
     state: &mut DesktopAppState,
 ) {
     let palette = state.palette();
-    let items = postex_items_for_runtime(runtime_lower);
-    let mut picked: Option<WorkbenchTab> = None;
+    let (items, primary_count) = postex_items_for_runtime(runtime_lower);
 
-    egui::SidePanel::left(egui::Id::new(("wb_postex_hub_tree", shell_id)))
-        .resizable(false)
-        .exact_width(168.0)
-        .show_separator_line(false)
-        .frame(Frame::NONE.fill(palette.bg_base).inner_margin(Margin::ZERO))
-        .show_inside(ui, |ui| {
-            let panel_rect = ui.max_rect();
-            ui.set_min_height(panel_rect.height().max(240.0));
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
+    let avail_w = ui.available_width();
+    let total_w = if avail_w.is_finite() {
+        avail_w.max(16.0)
+    } else {
+        480.0
+    };
+    let usable_w = (total_w - 4.0).max(2.0);
+    let min_left = 136.0_f32;
+    let max_left = (usable_w - 240.0).clamp(min_left, 220.0);
+    let min_right = (usable_w - max_left).max(120.0);
+    let default_ratio = (metrics::SIDEBAR_NAV_W / usable_w).clamp(0.05, 0.95);
 
-            // Slim 30px header for the post-ex hub sidebar
+    let mut pane_state = (state, active_tab);
+    split_two_panes_resizable(
+        ui,
+        &palette,
+        SplitPaneSpec::new(
+            egui::Id::new(("wb_postex_hub_split", shell_id)),
+            default_ratio,
+            min_left,
+            min_right,
+        ),
+        &mut pane_state,
+        |ui, (_state, active_tab), body_h| {
             Frame::NONE
-                .fill(palette.bg_elevated)
-                .inner_margin(Margin::symmetric(10, 6))
+                .fill(palette.bg_base)
+                .inner_margin(Margin::ZERO)
                 .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.label(
-                        RichText::new("后渗透模块")
-                            .size(12.0)
-                            .strong()
-                            .color(palette.text_muted),
-                    );
-                });
-            hline(ui, &palette);
+                    let left_w = ui.available_width().max(1.0);
+                    ui.set_min_size(Vec2::new(left_w, body_h));
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-            egui::ScrollArea::vertical()
-                .id_salt(("wb_postex_hub_scroll", shell_id))
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(4.0);
-                    for &(tab, label) in items {
-                        let is_active = *active_tab == tab;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(Vec2::new(168.0, 28.0), egui::Sense::click());
-                        if ui.is_rect_visible(rect) {
-                            let p = ui.painter();
-                            if is_active {
-                                p.rect_filled(rect, CornerRadius::ZERO, palette.bg_selected);
-                                p.rect_filled(
-                                    Rect::from_min_max(
-                                        rect.left_top(),
-                                        egui::pos2(rect.left() + 2.5, rect.bottom()),
-                                    ),
-                                    CornerRadius::ZERO,
-                                    palette.accent,
+                    Frame::NONE
+                        .fill(palette.bg_elevated)
+                        .inner_margin(Margin::symmetric(10, 0))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width().max(1.0));
+                            ui.set_height(metrics::SUB_BAR_H);
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new("后渗透模块")
+                                        .font(semibold_font_for(ui, metrics::FONT_SM))
+                                        .color(palette.text_muted),
                                 );
-                            } else if resp.hovered() {
-                                p.rect_filled(rect, CornerRadius::ZERO, palette.bg_hover);
-                            }
-                            let color = if is_active || resp.hovered() {
-                                palette.text_primary
-                            } else {
-                                palette.text_muted
-                            };
-                            let font = FontId::proportional(if is_active { 12.5 } else { 12.0 });
-                            let galley = p.layout_no_wrap(label.to_string(), font, color);
-                            p.galley(
-                                egui::pos2(
-                                    rect.left() + 14.0,
-                                    rect.center().y - galley.size().y * 0.5,
-                                ),
-                                galley,
-                                color,
-                            );
-                        }
-                        if resp.clicked() {
-                            picked = Some(tab);
-                        }
-                    }
+                            });
+                        });
+                    hline(ui, &palette);
+
+                    egui::ScrollArea::vertical()
+                        .id_salt(("wb_postex_hub_scroll", shell_id))
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            Frame::NONE
+                                .inner_margin(Margin::symmetric(4, 4))
+                                .show(ui, |ui| {
+                                    ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
+                                    for (idx, &(tab, label)) in items.iter().enumerate() {
+                                        if idx == primary_count
+                                            && primary_count > 0
+                                            && primary_count < items.len()
+                                        {
+                                            ui.add_space(2.0);
+                                            hline(ui, &palette);
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                ui.add_space(10.0);
+                                                ui.label(
+                                                    RichText::new("其他运行时")
+                                                        .size(metrics::FONT_XS)
+                                                        .color(palette.text_muted),
+                                                );
+                                            });
+                                            ui.add_space(2.0);
+                                        }
+                                        if sidebar_nav_item(
+                                            ui,
+                                            &palette,
+                                            label,
+                                            None,
+                                            **active_tab == tab,
+                                        )
+                                        .clicked()
+                                        {
+                                            **active_tab = tab;
+                                        }
+                                    }
+                                });
+                        });
                 });
-
-            // Crisp 1px vertical hairline right border
-            ui.painter().line_segment(
-                [
-                    egui::pos2(panel_rect.right() - 0.5, panel_rect.top()),
-                    egui::pos2(panel_rect.right() - 0.5, panel_rect.bottom()),
-                ],
-                Stroke::new(1.0_f32, palette.border),
-            );
-        });
-
-    if let Some(tab) = picked {
-        *active_tab = tab;
-    }
-
-    egui::CentralPanel::default()
-        .frame(
+        },
+        |ui, (state, active_tab), body_h| {
             Frame::NONE
                 .fill(palette.bg_surface)
-                .inner_margin(Margin::ZERO),
-        )
-        .show_inside(ui, |ui| {
-            render_active_module(ui, shell_id, *active_tab, state);
-        });
+                .inner_margin(Margin::ZERO)
+                .show(ui, |ui| {
+                    let right_w = ui.available_width().max(1.0);
+                    ui.set_min_size(Vec2::new(right_w, body_h));
+                    render_active_module(ui, shell_id, **active_tab, state);
+                });
+        },
+    );
 }
 
 fn render_active_module(
@@ -747,5 +924,242 @@ fn render_active_module(
         WorkbenchTab::MemshellInjector => post_ex::render_memshell_injector(ui, shell_id, state),
         WorkbenchTab::MemorySpider => post_ex::render_memory_spider(ui, shell_id, state),
         WorkbenchTab::Audit => audit::render(ui, shell_id, state),
+    }
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::*;
+    use crate::backend::{BackendHandle, PublicShellProfile, ShellProfile};
+    use crate::ui::theme::ThemeMode;
+
+    fn collect_visible_texts(
+        shape: &egui::epaint::Shape,
+        clip: egui::Rect,
+        out: &mut Vec<(String, egui::Rect)>,
+    ) {
+        match shape {
+            egui::epaint::Shape::Text(t) => {
+                let rect = t.visual_bounding_rect().intersect(clip);
+                if rect.width() > 0.0 && rect.height() > 0.0 {
+                    out.push((t.galley.text().to_string(), rect));
+                }
+            }
+            egui::epaint::Shape::Vec(items) => {
+                for s in items {
+                    collect_visible_texts(s, clip, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn run_workbench_frame(
+        ctx: &egui::Context,
+        size: Vec2,
+        key_event: Option<(Key, Modifiers)>,
+        shell_id: &str,
+        active: &mut WorkbenchTab,
+        state: &mut DesktopAppState,
+    ) -> Vec<(String, egui::Rect)> {
+        let events = key_event
+            .map(|(key, modifiers)| {
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }]
+            })
+            .unwrap_or_default();
+        let full = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render(ui, shell_id, active, state);
+                });
+            },
+        );
+        let mut texts = Vec::new();
+        for clipped in &full.shapes {
+            collect_visible_texts(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        texts
+    }
+
+    #[test]
+    fn workbench_ctrl_7_to_9_and_narrow_800px_show_all_9_tabs() {
+        assert_eq!(
+            format_host_identity("root", "web-01").as_deref(),
+            Some("root@web-01")
+        );
+        assert_eq!(format_host_identity("root", "").as_deref(), Some("root"));
+        assert_eq!(
+            format_host_identity("", "web-01").as_deref(),
+            Some("web-01")
+        );
+        assert_eq!(format_host_identity("", ""), None);
+        assert_eq!(format_host_identity("  ", " "), None);
+
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let mut state = DesktopAppState::new(backend);
+        let shell_id = "wb-phase3-shell";
+        let profile = ShellProfile {
+            id: shell_id.to_string(),
+            remark: "核心目标".to_string(),
+            url: "http://127.0.0.1:8080/app/index.jsp".to_string(),
+            ..ShellProfile::default()
+        };
+        state
+            .shells
+            .push(PublicShellProfile::from_profile(&profile));
+        state.mark_shell_online(shell_id, None, Some(33));
+
+        let ctx = egui::Context::default();
+        let mut active = WorkbenchTab::BaseInfo;
+
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            Some((Key::Num7, Modifiers::CTRL)),
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(
+            TopWorkbenchGroup::from_tab(active),
+            TopWorkbenchGroup::TaskManager
+        );
+
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            Some((Key::Num8, Modifiers::CTRL)),
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(
+            TopWorkbenchGroup::from_tab(active),
+            TopWorkbenchGroup::PostExHub
+        );
+
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            Some((Key::Num9, Modifiers::CTRL)),
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(
+            TopWorkbenchGroup::from_tab(active),
+            TopWorkbenchGroup::AuditAndNote
+        );
+
+        // Ctrl+Tab cycles forward cleanly through all 9 groups (AuditAndNote -> BaseInfo -> ... -> AuditAndNote).
+        for &expected in TopWorkbenchGroup::ALL {
+            let _ = run_workbench_frame(
+                &ctx,
+                egui::vec2(1280.0, 800.0),
+                Some((Key::Tab, Modifiers::CTRL)),
+                shell_id,
+                &mut active,
+                &mut state,
+            );
+            assert_eq!(
+                TopWorkbenchGroup::from_tab(active),
+                expected,
+                "Ctrl+Tab should advance to {expected:?}"
+            );
+        }
+
+        // Ctrl+Shift+Tab cycles backward cleanly through all 9 groups.
+        let mut rev_expected: Vec<TopWorkbenchGroup> = TopWorkbenchGroup::ALL
+            .iter()
+            .copied()
+            .rev()
+            .skip(1)
+            .collect();
+        rev_expected.push(TopWorkbenchGroup::AuditAndNote);
+        for expected in rev_expected {
+            let _ = run_workbench_frame(
+                &ctx,
+                egui::vec2(1280.0, 800.0),
+                Some((Key::Tab, Modifiers::CTRL | Modifiers::SHIFT)),
+                shell_id,
+                &mut active,
+                &mut state,
+            );
+            assert_eq!(
+                TopWorkbenchGroup::from_tab(active),
+                expected,
+                "Ctrl+Shift+Tab should step back to {expected:?}"
+            );
+        }
+
+        // Verify WorkbenchRefreshFlag.switch_tab switches tab and syncs WorkbenchNavMemory.
+        common::request_tab_switch(&mut state, shell_id, WorkbenchTab::PortForward);
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            None,
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(active, WorkbenchTab::PortForward);
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            Some((Key::Num1, Modifiers::CTRL)),
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(active, WorkbenchTab::BaseInfo);
+        let _ = run_workbench_frame(
+            &ctx,
+            egui::vec2(1280.0, 800.0),
+            Some((Key::Num6, Modifiers::CTRL)),
+            shell_id,
+            &mut active,
+            &mut state,
+        );
+        assert_eq!(active, WorkbenchTab::PortForward);
+
+        // Narrow 800x600 Dark & Light render all 9 top-bar labels and PostExHub without panic.
+        for theme in [ThemeMode::Dark, ThemeMode::Light] {
+            state.theme = theme;
+            active = WorkbenchTab::BofLoader;
+            let texts = run_workbench_frame(
+                &ctx,
+                egui::vec2(800.0, 600.0),
+                None,
+                shell_id,
+                &mut active,
+                &mut state,
+            );
+            for group in TopWorkbenchGroup::ALL {
+                assert!(
+                    texts.iter().any(|(t, _)| t == group.label()),
+                    "800x600 {theme:?} must render top tab {:?}",
+                    group.label()
+                );
+            }
+            assert!(
+                texts.iter().any(|(t, _)| t == "后渗透模块"),
+                "800x600 {theme:?} PostExHub must render heading"
+            );
+            assert!(
+                texts.iter().any(|(t, _)| t == "BOF 加载"),
+                "800x600 {theme:?} PostExHub must render BOF 加载"
+            );
+        }
     }
 }

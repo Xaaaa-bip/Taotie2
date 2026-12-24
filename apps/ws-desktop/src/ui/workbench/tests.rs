@@ -753,3 +753,1576 @@ fn all_20_workbench_tabs_render_in_light_theme_without_panic() {
         );
     }
 }
+
+#[test]
+fn numbered_code_area_counts_trailing_newline_and_resizable_splits_survive_small_viewport() {
+    use crate::backend::{TunnelLogEntry, TunnelRecord};
+    use crate::ui::components::CodeLang;
+    use crate::ui::fonts;
+    use crate::ui::theme::{self, metrics};
+    use crate::ui::workbench::common::{
+        count_code_lines, numbered_workbench_code_area_with_lang, render_result_area_with_meta,
+        split_two_panes_resizable, split_vertical_panes_resizable, wb_sortable_header_cell,
+        wb_tunnel_endpoint_summary, wb_tunnel_logs_panel, ResultAreaSpec, SplitPaneSpec,
+        TunnelLogsPanelSpec,
+    };
+    use egui_extras::{Column, TableBuilder};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DemoCol {
+        Name,
+        Port,
+    }
+
+    assert_eq!(count_code_lines("a\nb\n"), 3);
+    assert_eq!(count_code_lines(""), 1);
+    assert_eq!(count_code_lines("only-one"), 1);
+    assert_eq!(count_code_lines("\n"), 2);
+
+    assert_eq!(
+        wb_tunnel_endpoint_summary("local_forward", "127.0.0.1", 18080, "10.0.0.2", 3306),
+        "127.0.0.1:18080 → 10.0.0.2:3306"
+    );
+    assert_eq!(
+        wb_tunnel_endpoint_summary("socks5", "::1", 1080, "", 0),
+        "[::1]:1080 → SOCKS5"
+    );
+
+    let tunnels = vec![TunnelRecord {
+        id: "tun-abcdef1234567890".to_string(),
+        shell_id: "split-shell".to_string(),
+        kind: "local_forward".to_string(),
+        listen_host: "127.0.0.1".to_string(),
+        listen_port: 18080,
+        target_host: "10.0.0.2".to_string(),
+        target_port: 3306,
+        status: "active".to_string(),
+        created_at_ms: 1_700_000_000_000,
+        bytes_tx: 512,
+        bytes_rx: 1024,
+        active_connections: 1,
+        total_connections: 3,
+        remark: "db".to_string(),
+        last_error: None,
+    }];
+    let logs = vec![TunnelLogEntry {
+        ts_ms: 1_700_000_001_000,
+        tunnel_id: "tun-abcdef1234567890".to_string(),
+        level: "info".to_string(),
+        message: "accepted client connection".to_string(),
+    }];
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        state.theme = mode;
+        let palette = theme::palette(mode);
+        let ctx = egui::Context::default();
+        let _ = fonts::configure_fonts(&ctx);
+        theme::apply_theme(&ctx, mode);
+
+        for (w, h) in [(240.0_f32, 180.0_f32), (1024.0_f32, 768.0_f32)] {
+            let mut code = "a\nb\n".to_string();
+            let mut result_out = "ok\nline2".to_string();
+            let mut result_err: Option<String> = Some("示例告警".to_string());
+            let mut logs_expanded = true;
+            let mut filter_tid = String::new();
+            let mut active_col = DemoCol::Name;
+            let mut ascending = true;
+
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, h),
+                )),
+                ..Default::default()
+            };
+
+            let out = ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    split_two_panes_resizable(
+                        ui,
+                        &palette,
+                        SplitPaneSpec::new(
+                            egui::Id::new(("test_h_split", w as i32)),
+                            0.45,
+                            220.0,
+                            260.0,
+                        ),
+                        &mut state,
+                        |ui, _state, avail_h| {
+                            let _ = numbered_workbench_code_area_with_lang(
+                                ui,
+                                &palette,
+                                "test_code_trailing_nl",
+                                &mut code,
+                                CodeLang::CStyle,
+                                true,
+                                (avail_h * 0.6).max(64.0),
+                            );
+                            TableBuilder::new(ui)
+                                .id_salt(("test_sort_hdr", w as i32))
+                                .column(Column::initial(80.0).at_least(36.0))
+                                .column(Column::remainder().at_least(36.0))
+                                .header(metrics::TABLE_HEADER_H, |mut header| {
+                                    header.col(|ui| {
+                                        if wb_sortable_header_cell(
+                                            ui,
+                                            &palette,
+                                            "名称",
+                                            DemoCol::Name,
+                                            active_col,
+                                            ascending,
+                                        ) {
+                                            active_col = DemoCol::Name;
+                                            ascending = !ascending;
+                                        }
+                                    });
+                                    header.col(|ui| {
+                                        if wb_sortable_header_cell(
+                                            ui,
+                                            &palette,
+                                            "端口",
+                                            DemoCol::Port,
+                                            active_col,
+                                            ascending,
+                                        ) {
+                                            active_col = DemoCol::Port;
+                                            ascending = !ascending;
+                                        }
+                                    });
+                                })
+                                .body(|_| {});
+                        },
+                        |ui, state, _avail_h| {
+                            split_vertical_panes_resizable(
+                                ui,
+                                &palette,
+                                SplitPaneSpec::new(
+                                    egui::Id::new(("test_v_split", w as i32)),
+                                    0.55,
+                                    120.0,
+                                    140.0,
+                                ),
+                                state,
+                                |ui, state, top_h| {
+                                    render_result_area_with_meta(
+                                        ui,
+                                        state,
+                                        ResultAreaSpec {
+                                            id_salt: "test_result_meta",
+                                            title: "执行输出",
+                                            loading: true,
+                                            task_id: Some("task-1234567890abcdef"),
+                                            max_height: top_h,
+                                        },
+                                        Some(42),
+                                        Some("2 行"),
+                                        &mut result_out,
+                                        &mut result_err,
+                                    );
+                                },
+                                |ui, _state, bottom_h| {
+                                    let _ = wb_tunnel_logs_panel(
+                                        ui,
+                                        &palette,
+                                        TunnelLogsPanelSpec {
+                                            id_salt: "test_tun_logs",
+                                            title: "隧道日志",
+                                            all_filter_label: "全部隧道",
+                                            empty_hint: "暂无日志",
+                                            loading: false,
+                                            max_height: bottom_h,
+                                        },
+                                        &mut logs_expanded,
+                                        &mut filter_tid,
+                                        &tunnels,
+                                        &logs,
+                                    );
+                                },
+                            );
+                        },
+                    );
+                });
+            });
+
+            if w >= 1024.0 {
+                let mut texts = Vec::new();
+                for clipped in &out.shapes {
+                    collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+                }
+                assert!(
+                    texts.iter().any(|(t, _)| t.contains(" 3")),
+                    "gutter must render line 3 for trailing newline in {mode:?}"
+                );
+                assert!(
+                    texts.iter().any(|(t, _)| t == "执行中..."),
+                    "running state must render muted 执行中... in {mode:?}"
+                );
+                assert!(
+                    !texts.iter().any(|(t, _)| t == "执行中"),
+                    "redundant 执行中 badge must be removed in {mode:?}"
+                );
+                assert!(
+                    texts.iter().any(|(t, _)| t == "42 ms"),
+                    "elapsed_ms must render in result area header in {mode:?}"
+                );
+            }
+
+            // Also verify collapsed logs bar & filtered tunnel ID survive without panic
+            logs_expanded = false;
+            filter_tid = "tun-abcdef1234567890".to_string();
+            let _ = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = wb_tunnel_logs_panel(
+                        ui,
+                        &palette,
+                        TunnelLogsPanelSpec {
+                            id_salt: "test_tun_logs_collapsed",
+                            title: "隧道日志",
+                            all_filter_label: "全部隧道",
+                            empty_hint: "暂无日志",
+                            loading: true,
+                            max_height: 160.0,
+                        },
+                        &mut logs_expanded,
+                        &mut filter_tid,
+                        &tunnels,
+                        &logs,
+                    );
+                });
+            });
+        }
+    }
+}
+
+#[test]
+fn post_ex_coff_and_pe_arch_tone_validation_and_process_cpu_mem_parsing() {
+    use crate::ui::components::BadgeTone;
+    use crate::ui::workbench::post_ex::{coff_inspect_tone, pe_inspect_tone};
+    use crate::ui::workbench::task_manager::ProcessRow;
+
+    // 1. COFF header semantic tone & target-arch mismatch suggestions
+    assert_eq!(coff_inspect_tone(&[], "x64"), (BadgeTone::Danger, None));
+    assert_eq!(
+        coff_inspect_tone(&[0x00, 0x00, 0x01], "x64"),
+        (BadgeTone::Danger, None)
+    );
+    assert_eq!(
+        coff_inspect_tone(&[0x4d, 0x5a, 0x90], "x64"),
+        (BadgeTone::Danger, None)
+    );
+    assert_eq!(
+        coff_inspect_tone(&[0x64, 0x86, 0x00, 0x00], "x86"),
+        (BadgeTone::Warning, Some("x64"))
+    );
+    assert_eq!(
+        coff_inspect_tone(&[0x64, 0x86, 0x00, 0x00], "x64"),
+        (BadgeTone::Success, None)
+    );
+    assert_eq!(
+        coff_inspect_tone(&[0x4c, 0x01, 0x00, 0x00], "x64"),
+        (BadgeTone::Warning, Some("x86"))
+    );
+    assert_eq!(
+        coff_inspect_tone(&[0x4c, 0x01, 0x00, 0x00], "x86"),
+        (BadgeTone::Success, None)
+    );
+
+    // 2. PE header semantic tone & target-arch mismatch suggestions
+    let make_pe = |machine: u16| -> Vec<u8> {
+        let mut buf = vec![0u8; 0x46];
+        buf[0] = b'M';
+        buf[1] = b'Z';
+        buf[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        buf[0x40..0x44].copy_from_slice(b"PE\0\0");
+        buf[0x44..0x46].copy_from_slice(&machine.to_le_bytes());
+        buf
+    };
+    let pe_x64 = make_pe(0x8664);
+    let pe_x86 = make_pe(0x014c);
+    let pe_other = make_pe(0xaa64);
+
+    assert_eq!(pe_inspect_tone(&[], "x64"), (BadgeTone::Danger, None));
+    assert_eq!(
+        pe_inspect_tone(b"ELF\x00", "x64"),
+        (BadgeTone::Danger, None)
+    );
+    assert_eq!(
+        pe_inspect_tone(&[b'M', b'Z', 0x90], "x64"),
+        (BadgeTone::Warning, None)
+    );
+    assert_eq!(
+        pe_inspect_tone(&pe_other, "x64"),
+        (BadgeTone::Warning, None)
+    );
+    assert_eq!(pe_inspect_tone(&pe_x64, "x64"), (BadgeTone::Success, None));
+    assert_eq!(
+        pe_inspect_tone(&pe_x64, "x86"),
+        (BadgeTone::Warning, Some("x64"))
+    );
+    assert_eq!(pe_inspect_tone(&pe_x86, "x86"), (BadgeTone::Success, None));
+    assert_eq!(
+        pe_inspect_tone(&pe_x86, "x64"),
+        (BadgeTone::Warning, Some("x86"))
+    );
+
+    // 3. ProcessRow CPU/MEM parsing from structured JSON rows and `ps aux` output
+    let json_val = json!({
+        "processes": [
+            {
+                "pid": 1204,
+                "ppid": 1,
+                "name": "java",
+                "user": "www-data",
+                "cpuPercent": 12.5,
+                "workingSet": 52_428_800,
+                "cmd": "/usr/bin/java -jar app.jar"
+            },
+            {
+                "pid": 2048,
+                "ppid": 1204,
+                "name": "nginx",
+                "user": "root",
+                "cpu": "0.8%",
+                "mem": "1.6%",
+                "cmd": "nginx: worker process"
+            }
+        ]
+    });
+    let json_rows: Vec<ProcessRow> = parse_processes(&json_val);
+    assert_eq!(json_rows.len(), 2);
+    assert_eq!(json_rows[0].pid, "1204");
+    assert_eq!(json_rows[0].cpu, "12.5%");
+    assert_eq!(json_rows[0].mem, "50.0 MB");
+    assert_eq!(json_rows[1].pid, "2048");
+    assert_eq!(json_rows[1].cpu, "0.8%");
+    assert_eq!(json_rows[1].mem, "1.6%");
+
+    let ps_aux_val = json!({
+        "stdout": concat!(
+            "USER       PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND\n",
+            "root         1  0.3  1.2 169224 11840 ?        Ss   09:00   0:04 /sbin/init splash\n",
+            "www-data  4321 15.7  4.5 912340 89412 ?        Sl   09:05   1:22 /usr/sbin/nginx -g daemon off;\n"
+        )
+    });
+    let ps_rows: Vec<ProcessRow> = parse_processes(&ps_aux_val);
+    assert_eq!(ps_rows.len(), 2);
+    assert_eq!(ps_rows[0].pid, "1");
+    assert_eq!(ps_rows[0].user, "root");
+    assert_eq!(ps_rows[0].name, "init");
+    assert_eq!(ps_rows[0].cpu, "0.3%");
+    assert_eq!(ps_rows[0].mem, "1.2%");
+    assert_eq!(ps_rows[1].pid, "4321");
+    assert_eq!(ps_rows[1].user, "www-data");
+    assert_eq!(ps_rows[1].name, "nginx");
+    assert_eq!(ps_rows[1].cpu, "15.7%");
+    assert_eq!(ps_rows[1].mem, "4.5%");
+}
+
+#[test]
+fn network_port_scan_parser_port_sort_and_tunnel_endpoint_summary() {
+    use std::cmp::Ordering;
+
+    use crate::ui::workbench::common::wb_tunnel_endpoint_summary;
+    use crate::ui::workbench::network::{cmp_endpoint_by_port, parse_port_scan_rows};
+
+    // 1. Port scan parser for JSON (`open_ports` & `results`) and text formats
+    let json_open = parse_port_scan_rows(r#"{"host":"10.0.0.8","open_ports":[80,443,3306]}"#);
+    assert_eq!(json_open.len(), 3);
+    assert_eq!(json_open[0].host, "10.0.0.8");
+    assert_eq!(json_open[0].port, 80);
+    assert!(json_open[0].open);
+    assert_eq!(json_open[2].port, 3306);
+
+    let json_results = parse_port_scan_rows(
+        r#"{"target":"192.168.1.5","results":[{"port":22,"open":true,"service":"ssh","banner":"OpenSSH_9.0"},{"port":8080,"status":"closed"}]}"#,
+    );
+    assert_eq!(json_results.len(), 2);
+    assert_eq!(json_results[0].host, "192.168.1.5");
+    assert_eq!(json_results[0].port, 22);
+    assert!(json_results[0].open);
+    assert_eq!(json_results[0].service, "ssh · OpenSSH_9.0");
+    assert_eq!(json_results[1].port, 8080);
+    assert!(!json_results[1].open);
+    assert_eq!(json_results[1].status, "closed");
+
+    let text_rows = parse_port_scan_rows(
+        "127.0.0.1:80 open http\n127.0.0.1:443 closed\n3306/tcp open mysql\n[::1]:8080 open http-proxy\n",
+    );
+    assert_eq!(text_rows.len(), 4);
+    assert_eq!(text_rows[0].host, "127.0.0.1");
+    assert_eq!(text_rows[0].port, 80);
+    assert!(text_rows[0].open);
+    assert_eq!(text_rows[0].service, "http");
+    assert_eq!(text_rows[1].port, 443);
+    assert!(!text_rows[1].open);
+    assert_eq!(text_rows[2].port, 3306);
+    assert!(text_rows[2].open);
+    assert_eq!(text_rows[2].service, "mysql");
+    assert_eq!(text_rows[3].host, "::1");
+    assert_eq!(text_rows[3].port, 8080);
+    assert!(text_rows[3].open);
+
+    // 2. Numeric port sorting (`0.0.0.0:80` < `0.0.0.0:443` < `0.0.0.0:3306` < `0.0.0.0:8080`)
+    assert_eq!(
+        cmp_endpoint_by_port("0.0.0.0:80", "0.0.0.0:443"),
+        Ordering::Less
+    );
+    assert_eq!(
+        cmp_endpoint_by_port("0.0.0.0:443", "0.0.0.0:3306"),
+        Ordering::Less
+    );
+    assert_eq!(
+        cmp_endpoint_by_port("0.0.0.0:3306", "0.0.0.0:8080"),
+        Ordering::Less
+    );
+    assert_eq!(
+        cmp_endpoint_by_port("0.0.0.0:8080", "0.0.0.0:*"),
+        Ordering::Less
+    );
+    let mut endpoints = vec![
+        "0.0.0.0:8080",
+        "0.0.0.0:443",
+        "0.0.0.0:*",
+        "0.0.0.0:3306",
+        "0.0.0.0:80",
+    ];
+    endpoints.sort_by(|a, b| cmp_endpoint_by_port(a, b));
+    assert_eq!(
+        endpoints,
+        vec![
+            "0.0.0.0:80",
+            "0.0.0.0:443",
+            "0.0.0.0:3306",
+            "0.0.0.0:8080",
+            "0.0.0.0:*",
+        ]
+    );
+
+    // 3. Tunnel endpoint summary for local forward, IPv6, and SOCKS5
+    assert_eq!(
+        wb_tunnel_endpoint_summary("local_forward", "127.0.0.1", 18080, "10.0.0.2", 3306),
+        "127.0.0.1:18080 → 10.0.0.2:3306"
+    );
+    assert_eq!(
+        wb_tunnel_endpoint_summary("local_forward", "::1", 1080, "fe80::1", 443),
+        "[::1]:1080 → [fe80::1]:443"
+    );
+    assert_eq!(
+        wb_tunnel_endpoint_summary("socks5", "127.0.0.1", 1080, "", 0),
+        "127.0.0.1:1080 → SOCKS5"
+    );
+    assert_eq!(
+        wb_tunnel_endpoint_summary("SOCKS5", "::1", 9050, "", 0),
+        "[::1]:9050 → SOCKS5"
+    );
+}
+
+#[test]
+fn audit_multi_dim_filter_and_populated_data_renders_dark_light_narrow() {
+    use std::time::Duration;
+
+    use crate::backend::{BasicInfo, CreateTunnelInput, RuntimeKind, ServerMode};
+    use crate::ui::fonts;
+    use crate::ui::theme;
+    use crate::ui::workbench::audit::{filter_audit_multi, AuditStatusFilter};
+    use crate::ui::workbench::{
+        audit, code_runner, database, network, port_forward, post_ex, repeater, runtime_tools,
+        task_manager, tunnels,
+    };
+
+    // 1. Multi-dimensional audit filtering (keyword, actor, action_prefix, status)
+    let entries = vec![
+        AuditEntry {
+            id: 1,
+            ts: "2026-12-24T01:00:00Z".into(),
+            actor: "admin".into(),
+            shell_id: Some("s1".into()),
+            action: "shell.cmd".into(),
+            params_digest: None,
+            result_status: "ok".into(),
+            detail: Some("whoami".into()),
+        },
+        AuditEntry {
+            id: 2,
+            ts: "2026-12-24T01:01:00Z".into(),
+            actor: "op".into(),
+            shell_id: Some("s1".into()),
+            action: "shell.test".into(),
+            params_digest: None,
+            result_status: "error".into(),
+            detail: Some("timeout on 10.0.0.2".into()),
+        },
+        AuditEntry {
+            id: 3,
+            ts: "2026-12-24T01:02:00Z".into(),
+            actor: "admin".into(),
+            shell_id: Some("s1".into()),
+            action: "file.upload".into(),
+            params_digest: None,
+            result_status: "success".into(),
+            detail: Some("/var/www/app.war".into()),
+        },
+        AuditEntry {
+            id: 4,
+            ts: "2026-12-24T01:03:00Z".into(),
+            actor: "op".into(),
+            shell_id: Some("s1".into()),
+            action: "file.delete".into(),
+            params_digest: None,
+            result_status: "failed".into(),
+            detail: Some("permission denied".into()),
+        },
+    ];
+
+    assert_eq!(
+        filter_audit_multi(&entries, "", "", "", AuditStatusFilter::All).len(),
+        4
+    );
+    let ok_ids: Vec<i64> = filter_audit_multi(&entries, "", "", "", AuditStatusFilter::Ok)
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ok_ids, vec![1, 3]);
+    let failed_ids: Vec<i64> = filter_audit_multi(&entries, "", "", "", AuditStatusFilter::Failed)
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(failed_ids, vec![2, 4]);
+
+    let admin_ids: Vec<i64> = filter_audit_multi(&entries, "", "ADMIN", "", AuditStatusFilter::All)
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(admin_ids, vec![1, 3]);
+
+    let shell_ids: Vec<i64> = filter_audit_multi(&entries, "", "", "shell", AuditStatusFilter::All)
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(shell_ids, vec![1, 2]);
+    let file_ids: Vec<i64> = filter_audit_multi(&entries, "", "", "file", AuditStatusFilter::All)
+        .into_iter()
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(file_ids, vec![3, 4]);
+
+    let combined = filter_audit_multi(&entries, "app.war", "admin", "file", AuditStatusFilter::Ok);
+    assert_eq!(combined.len(), 1);
+    assert_eq!(combined[0].id, 3);
+
+    let combined_fail = filter_audit_multi(
+        &entries,
+        "timeout",
+        "op",
+        "shell",
+        AuditStatusFilter::Failed,
+    );
+    assert_eq!(combined_fail.len(), 1);
+    assert_eq!(combined_fail[0].id, 2);
+
+    let actor_mismatch = filter_audit_multi(
+        &entries,
+        "timeout",
+        "admin",
+        "shell",
+        AuditStatusFilter::Failed,
+    );
+    assert!(actor_mismatch.is_empty());
+    let prefix_mismatch =
+        filter_audit_multi(&entries, "whoami", "admin", "file", AuditStatusFilter::Ok);
+    assert!(prefix_mismatch.is_empty());
+
+    // 2. Seed in-memory backend & app state with sample shell, audit rows, DB configs, and tunnels
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let shell_id = "phase4-populated-shell";
+    let mut profile = ShellProfile {
+        id: shell_id.to_string(),
+        url: "http://127.0.0.1:18080/app/shell.jsp".to_string(),
+        runtime: RuntimeKind::Java,
+        server_mode: ServerMode::Mini,
+        payload: "json".to_string(),
+        cryption: "xor".to_string(),
+        remark: "phase4-prod-tomcat".to_string(),
+        ..ShellProfile::default()
+    };
+    profile.auth.password = "pass".to_string();
+    profile.auth.secret_key = "secret-1234".to_string();
+    profile.auth.runtime_key = "rt-key".to_string();
+
+    let saved_shell = backend
+        .save_shell(profile)
+        .wait_blocking()
+        .expect("save sample shell");
+    backend
+        .save_note(shell_id, "Phase 4 populated audit/note record")
+        .wait_blocking()
+        .expect("save sample note");
+
+    let sample_db_cfgs = json!([
+        {
+            "name": "主库 MySQL",
+            "driver": "mysql",
+            "host": "127.0.0.1",
+            "port": 3306,
+            "database": "app_prod",
+            "username": "root",
+            "password": "secret",
+            "charset": "utf8mb4"
+        },
+        {
+            "name": "报表 Postgres",
+            "driver": "postgres",
+            "host": "10.0.0.5",
+            "port": 5432,
+            "database": "analytics",
+            "username": "readonly",
+            "password": "",
+            "charset": "utf8"
+        }
+    ])
+    .to_string();
+    backend
+        .set_setting(format!("db.configs.{shell_id}"), sample_db_cfgs)
+        .wait_blocking()
+        .expect("seed database configs");
+
+    let fwd_tunnel = backend
+        .create_tunnel(CreateTunnelInput {
+            shell_id: Some(shell_id.to_string()),
+            kind: "local_forward".to_string(),
+            listen_host: "127.0.0.1".to_string(),
+            listen_port: 0,
+            target_host: "10.0.0.2".to_string(),
+            target_port: 3306,
+            remark: "mysql-forward".to_string(),
+            ..CreateTunnelInput::default()
+        })
+        .wait_blocking()
+        .expect("seed local_forward tunnel");
+    let socks_tunnel = backend
+        .create_tunnel(CreateTunnelInput {
+            shell_id: Some(shell_id.to_string()),
+            kind: "socks5".to_string(),
+            listen_host: "127.0.0.1".to_string(),
+            listen_port: 0,
+            target_host: String::new(),
+            target_port: 0,
+            remark: "socks5-pivot".to_string(),
+            ..CreateTunnelInput::default()
+        })
+        .wait_blocking()
+        .expect("seed socks5 tunnel");
+
+    let seeded_audits = backend
+        .list_audit_for_shell(shell_id, 50)
+        .wait_blocking()
+        .expect("verify seeded audit entries");
+    assert!(seeded_audits.len() >= 4);
+
+    let plugins = backend.list_plugins().wait_blocking().unwrap_or_default();
+    let mut state = DesktopAppState::new(backend);
+    state.shells.push(saved_shell);
+    state.plugins = plugins;
+    state.mark_shell_online(
+        shell_id,
+        Some(BasicInfo {
+            os: "Linux 6.1".to_string(),
+            user: "www-data".to_string(),
+            arch: "amd64".to_string(),
+            hostname: "app-node-1".to_string(),
+        }),
+        Some(18),
+    );
+
+    type PanelRenderFn = fn(&mut egui::Ui, &str, &mut DesktopAppState);
+    let panels: [(&str, PanelRenderFn); 15] = [
+        ("audit", audit::render),
+        ("database", database::render),
+        ("network", network::render),
+        ("port_forward", port_forward::render),
+        ("tunnels", tunnels::render),
+        ("repeater", repeater::render),
+        ("task_manager", task_manager::render),
+        ("code_runner", code_runner::render),
+        ("runtime_tools.java", runtime_tools::render_java),
+        (
+            "runtime_tools.jvm_process",
+            runtime_tools::render_jvm_process,
+        ),
+        ("runtime_tools.csharp", runtime_tools::render_csharp),
+        ("post_ex.bof", post_ex::render_bof),
+        ("post_ex.reflective_dll", post_ex::render_reflective_dll),
+        ("post_ex.memory_spider", post_ex::render_memory_spider),
+        (
+            "post_ex.memshell_injector",
+            post_ex::render_memshell_injector,
+        ),
+    ];
+
+    // Warmup frame triggers async in-memory loads (audit rows, DB configs, tunnels/logs, history)
+    {
+        let warmup_ctx = egui::Context::default();
+        let _ = fonts::configure_fonts(&warmup_ctx);
+        theme::apply_theme(&warmup_ctx, ThemeMode::Dark);
+        let warmup_raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        for (_, render_fn) in panels {
+            let _ = warmup_ctx.run(warmup_raw.clone(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render_fn(ui, shell_id, &mut state);
+                });
+            });
+        }
+        std::thread::sleep(Duration::from_millis(25));
+        state.poll_backend();
+    }
+
+    // 3. Render all 10 Phase 4 modules at narrow 720x540 & standard 1280x800 in Dark/Light
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        state.theme = mode;
+        let ctx = egui::Context::default();
+        let _ = fonts::configure_fonts(&ctx);
+        theme::apply_theme(&ctx, mode);
+
+        for (w, h) in [(720.0_f32, 540.0_f32), (1280.0_f32, 800.0_f32)] {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, h),
+                )),
+                ..Default::default()
+            };
+            for (name, render_fn) in panels {
+                for _frame in 0..2 {
+                    let out = ctx.run(raw.clone(), |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            render_fn(ui, shell_id, &mut state);
+                        });
+                    });
+                    assert!(
+                        !out.shapes.is_empty(),
+                        "{name} rendered empty output at {w}x{h} in {mode:?}"
+                    );
+                    state.poll_backend();
+                }
+            }
+        }
+    }
+
+    let _ = state.backend.delete_tunnel(fwd_tunnel.id).wait_blocking();
+    let _ = state.backend.delete_tunnel(socks_tunnel.id).wait_blocking();
+}
+
+#[test]
+fn tasks_drawer_empty_state_fills_full_height() {
+    use crate::ui::{fonts, tasks_drawer, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+    assert!(state.tasks.is_empty());
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(900.0, 600.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut last_texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    tasks_drawer::render_window_contents(ui, &mut state);
+                });
+        });
+        last_texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut last_texts);
+        }
+    }
+
+    let (_, hint_rect) = last_texts
+        .iter()
+        .find(|(t, _)| t.contains("暂无异步任务"))
+        .expect("expected empty tasks hint in tasks drawer");
+    assert!(
+        (200.0..=440.0).contains(&hint_rect.center().y),
+        "empty tasks hint should be vertically centered in 900x600 viewport, got y={}",
+        hint_rect.center().y
+    );
+}
+
+#[test]
+fn split_vertical_panes_preserves_min_height_for_short_content() {
+    use crate::ui::workbench::common::{split_vertical_panes_resizable, SplitPaneSpec};
+    use crate::ui::{fonts, theme};
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+    let palette = theme::palette(ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 600.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut dummy = ();
+    let mut bottom_start_y: Option<f32> = None;
+    let mut last_texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    split_vertical_panes_resizable(
+                        ui,
+                        &palette,
+                        SplitPaneSpec::new(egui::Id::new("reg_vsplit_min_h"), 0.5, 240.0, 140.0),
+                        &mut dummy,
+                        |ui, _, _| {
+                            ui.allocate_ui(egui::vec2(200.0, 40.0), |ui| {
+                                ui.label("TOP_SHORT_LABEL");
+                            });
+                        },
+                        |ui, _, _| {
+                            bottom_start_y = Some(ui.cursor().top());
+                            ui.label("BOTTOM_PANE_MARKER");
+                        },
+                    );
+                });
+        });
+        last_texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut last_texts);
+        }
+    }
+
+    let y = bottom_start_y.expect("bottom pane should render");
+    assert!(
+        y >= 240.0,
+        "bottom pane must start at y >= 240.0 even when top content is 40px, got y={y}"
+    );
+    let (_, marker_rect) = last_texts
+        .iter()
+        .find(|(t, _)| t == "BOTTOM_PANE_MARKER")
+        .expect("bottom pane marker label should be painted");
+    assert!(
+        marker_rect.min.y >= 240.0,
+        "bottom pane marker rect should start below y >= 240.0, got {:?}",
+        marker_rect
+    );
+}
+
+#[test]
+fn audit_tasks_detail_header_does_not_overlap_copy_button() {
+    use std::time::Duration;
+
+    use crate::backend::{RuntimeKind, ServerMode};
+    use crate::ui::pages::audit_tasks;
+    use crate::ui::{fonts, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let shell_id = "audit-overlap-shell";
+    let mut profile = ShellProfile {
+        id: shell_id.to_string(),
+        url: "http://127.0.0.1:18080/gateway/very/long/endpoint/shell.jsp".to_string(),
+        runtime: RuntimeKind::Java,
+        server_mode: ServerMode::Mini,
+        payload: "json".to_string(),
+        cryption: "xor".to_string(),
+        remark: "prod-gateway-cluster-node-very-long-descriptive-remark-for-overlap-regression-01"
+            .to_string(),
+        ..ShellProfile::default()
+    };
+    profile.auth.password = "pass".to_string();
+    profile.auth.secret_key = "secret-1234".to_string();
+    profile.auth.runtime_key = "rt-key".to_string();
+
+    let saved_shell = backend
+        .save_shell(profile)
+        .wait_blocking()
+        .expect("save shell for audit");
+    backend
+        .save_note(
+            shell_id,
+            "long-audit-summary-abcdefghijklmnopqrstuvwxyz-0123456789-abcdefghijklmnopqrstuvwxyz",
+        )
+        .wait_blocking()
+        .expect("save note for audit");
+
+    let mut state = DesktopAppState::new(backend);
+    state.shells.push(saved_shell);
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1200.0, 760.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut texts = Vec::new();
+    for _ in 0..40 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    audit_tasks::render(ui, &mut state);
+                });
+        });
+        state.poll_backend();
+        texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        if texts.iter().any(|(t, _)| t == "复制 JSON") {
+            let out2 = ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        audit_tasks::render(ui, &mut state);
+                    });
+            });
+            texts.clear();
+            for clipped in &out2.shapes {
+                collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let (_, copy_rect) = texts
+        .iter()
+        .find(|(t, _)| t == "复制 JSON")
+        .expect("expected 复制 JSON button in audit detail header");
+
+    for (label, rect) in &texts {
+        if label == "复制 JSON" || rect.width() <= 0.0 || rect.height() <= 0.0 {
+            continue;
+        }
+        let y_overlap = rect.min.y.max(copy_rect.min.y) < rect.max.y.min(copy_rect.max.y);
+        if y_overlap {
+            let x_overlap =
+                rect.max.x > copy_rect.min.x + 1.0 && rect.min.x < copy_rect.max.x - 1.0;
+            assert!(
+                !x_overlap,
+                "audit detail header item `{label}` ({rect:?}) overlaps 复制 JSON ({copy_rect:?})"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_manager_header_spans_full_width_after_resize() {
+    use crate::ui::workbench::task_manager;
+    use crate::ui::{fonts, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+    let shell_id = "tm-resize-shell";
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let narrow_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1100.0, 700.0),
+        )),
+        ..Default::default()
+    };
+    for _ in 0..2 {
+        let _ = ctx.run(narrow_raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    task_manager::render(ui, shell_id, &mut state);
+                });
+        });
+    }
+
+    let wide_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1240.0, 700.0),
+        )),
+        ..Default::default()
+    };
+    let mut wide_texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(wide_raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    task_manager::render(ui, shell_id, &mut state);
+                });
+        });
+        wide_texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut wide_texts);
+        }
+    }
+
+    let (_, op_rect) = wide_texts
+        .iter()
+        .find(|(t, r)| t == "操作" && r.min.y < 120.0)
+        .expect("expected 操作 header text in task manager table");
+    assert!(
+        op_rect.min.x > 1100.0,
+        "after resizing 1100->1240, 操作 header should shift right (x > 1100.0), got {:?}",
+        op_rect
+    );
+}
+
+#[test]
+fn home_offline_latency_distinguishes_timeout_from_failure() {
+    use crate::ui::pages::home;
+    use crate::ui::{fonts, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+
+    let p_timeout = ShellProfile {
+        id: "offline-timeout".to_string(),
+        url: "http://10.0.0.11:8080/a.jsp".to_string(),
+        remark: "node-timeout".to_string(),
+        ..ShellProfile::default()
+    };
+    let p_failed = ShellProfile {
+        id: "offline-failed".to_string(),
+        url: "http://10.0.0.12:8080/b.jsp".to_string(),
+        remark: "node-failed".to_string(),
+        ..ShellProfile::default()
+    };
+    state
+        .shells
+        .push(PublicShellProfile::from_profile(&p_timeout));
+    state
+        .shells
+        .push(PublicShellProfile::from_profile(&p_failed));
+    state.mark_shell_offline("offline-timeout", "request timed out");
+    state.mark_shell_offline(
+        "offline-failed",
+        "not found: c2 profile not found: default_aes",
+    );
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1280.0, 760.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    home::render(ui, &mut state);
+                });
+        });
+        texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+    }
+
+    assert!(
+        texts.iter().any(|(t, _)| t == "超时"),
+        "expected 超时 latency label for timed-out offline shell"
+    );
+    assert!(
+        texts.iter().any(|(t, _)| t == "失败"),
+        "expected 失败 latency label for non-timeout offline shell error"
+    );
+}
+
+#[test]
+fn two_target_windows_isolate_split_pane_ids() {
+    use crate::ui::workbench::common::split_two_panes;
+    use crate::ui::{fonts, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1200.0, 700.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut id_s1: Option<egui::Id> = None;
+    let mut id_s2: Option<egui::Id> = None;
+    let mut texts = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    ui.allocate_ui(egui::vec2(1200.0, 320.0), |ui| {
+                        ui.push_id(("wb_viewport", "s1"), |ui| {
+                            id_s1 = Some(ui.make_persistent_id("wb_split_two_panes"));
+                            split_two_panes(
+                                ui,
+                                &mut state,
+                                |ui, _, _| {
+                                    ui.label("S1_LEFT");
+                                },
+                                |ui, _, _| {
+                                    ui.label("S1_RIGHT");
+                                },
+                            );
+                        });
+                    });
+                    ui.allocate_ui(egui::vec2(1200.0, 320.0), |ui| {
+                        ui.push_id(("wb_viewport", "s2"), |ui| {
+                            id_s2 = Some(ui.make_persistent_id("wb_split_two_panes"));
+                            split_two_panes(
+                                ui,
+                                &mut state,
+                                |ui, _, _| {
+                                    ui.label("S2_LEFT");
+                                },
+                                |ui, _, _| {
+                                    ui.label("S2_RIGHT");
+                                },
+                            );
+                        });
+                    });
+                });
+        });
+        texts.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+    }
+
+    assert_ne!(
+        id_s1.expect("s1 split id"),
+        id_s2.expect("s2 split id"),
+        "distinct wb_viewport scopes must yield distinct split_two_panes IDs"
+    );
+    for marker in ["S1_LEFT", "S1_RIGHT", "S2_LEFT", "S2_RIGHT"] {
+        assert!(
+            texts.iter().any(|(t, _)| t == marker),
+            "expected `{marker}` to render cleanly without ID clash"
+        );
+    }
+}
+
+fn collect_text_shapes_with_clip(
+    shape: &egui::epaint::Shape,
+    clip: egui::Rect,
+    out: &mut Vec<(String, egui::Rect, egui::Rect)>,
+) {
+    match shape {
+        egui::epaint::Shape::Text(t) => {
+            out.push((t.galley.text().to_string(), t.visual_bounding_rect(), clip));
+        }
+        egui::epaint::Shape::Vec(items) => {
+            for s in items {
+                collect_text_shapes_with_clip(s, clip, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn audit_tasks_six_rows_render_fully_unclipped() {
+    use std::time::Duration;
+
+    use crate::backend::{RuntimeKind, ServerMode};
+    use crate::ui::pages::audit_tasks;
+    use crate::ui::{fonts, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let shell_id = "audit-six-rows-shell";
+    let mut profile = ShellProfile {
+        id: shell_id.to_string(),
+        url: "http://127.0.0.1:18080/six_rows.jsp".to_string(),
+        runtime: RuntimeKind::Java,
+        server_mode: ServerMode::Mini,
+        payload: "json".to_string(),
+        cryption: "xor".to_string(),
+        remark: "six-rows-regression".to_string(),
+        ..ShellProfile::default()
+    };
+    profile.auth.password = "pass".to_string();
+    profile.auth.secret_key = "secret-1234".to_string();
+    profile.auth.runtime_key = "rt-key".to_string();
+
+    // Seed 6 audit records (IDs 1..=6) with distinct actions (shell.create, shell.update, shell.note).
+    let saved_shell = backend
+        .save_shell(profile.clone())
+        .wait_blocking()
+        .expect("save initial shell (audit id 1)");
+    profile.remark = "six-rows-regression-updated".to_string();
+    let _ = backend
+        .save_shell(profile)
+        .wait_blocking()
+        .expect("update shell (audit id 2)");
+    for idx in 3..=6 {
+        backend
+            .save_note(shell_id, format!("audit-note-{idx}"))
+            .wait_blocking()
+            .unwrap_or_else(|e| panic!("save note {idx} failed: {e}"));
+    }
+
+    let seeded = backend
+        .list_audit(20)
+        .wait_blocking()
+        .expect("list seeded audit entries");
+    assert_eq!(seeded.len(), 6, "expected exactly 6 seeded audit records");
+
+    let mut state = DesktopAppState::new(backend);
+    state.shells.push(saved_shell);
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    let raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1080.0, 720.0),
+        )),
+        ..Default::default()
+    };
+
+    let mut loaded = false;
+    let mut entries_with_clip = Vec::new();
+    for _ in 0..40 {
+        let out = ctx.run(raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    audit_tasks::render(ui, &mut state);
+                });
+        });
+        state.poll_backend();
+        entries_with_clip.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes_with_clip(
+                &clipped.shape,
+                clipped.clip_rect,
+                &mut entries_with_clip,
+            );
+        }
+        if entries_with_clip.iter().any(|(t, _, _)| t == "共 6 条") {
+            // Run 2 settle frames once all 6 records are loaded.
+            for _ in 0..2 {
+                let out_settle = ctx.run(raw.clone(), |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            audit_tasks::render(ui, &mut state);
+                        });
+                });
+                entries_with_clip.clear();
+                for clipped in &out_settle.shapes {
+                    collect_text_shapes_with_clip(
+                        &clipped.shape,
+                        clipped.clip_rect,
+                        &mut entries_with_clip,
+                    );
+                }
+            }
+            loaded = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(loaded, "audit_tasks should load all 6 seeded audit records");
+
+    let detail_header_y = entries_with_clip
+        .iter()
+        .find(|(t, _, _)| t == "复制 JSON")
+        .map(|(_, r, _)| r.min.y)
+        .expect("expected 复制 JSON detail header below audit table");
+
+    let mut row_min_ys = Vec::new();
+    for id_str in ["6", "5", "4", "3", "2", "1"] {
+        let (_, raw_rect, clip_rect) = entries_with_clip
+            .iter()
+            .find(|(t, r, _)| t == id_str && r.min.x < 70.0 && r.min.y < detail_header_y)
+            .unwrap_or_else(|| {
+                panic!("expected audit table row ID `{id_str}` to render above detail pane")
+            });
+        let visible = raw_rect.intersect(*clip_rect);
+        assert!(
+            visible.height() >= 8.0,
+            "audit row ID `{id_str}` should have visible text height >= 8.0, got {} (raw={raw_rect:?}, clip={clip_rect:?})",
+            visible.height()
+        );
+        assert!(
+            raw_rect.max.y <= clip_rect.max.y + 0.5,
+            "audit row ID `{id_str}` must not be clipped at bottom (raw={raw_rect:?}, clip={clip_rect:?})"
+        );
+        row_min_ys.push((id_str, raw_rect.min.y));
+    }
+
+    assert!(
+        row_min_ys[5].1 > row_min_ys[0].1,
+        "expected row ID `1` to render below row ID `6` in descending audit table, got {row_min_ys:?}"
+    );
+}
+
+#[test]
+fn about_page_renders_without_text_overlap() {
+    use crate::ui::pages::about;
+    use crate::ui::{fonts, theme};
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let mut state = DesktopAppState::new(backend);
+        state.theme = mode;
+
+        let ctx = egui::Context::default();
+        let _ = fonts::configure_fonts(&ctx);
+        theme::apply_theme(&ctx, mode);
+
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(580.0, 260.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        about::render(ui, &mut state);
+                    });
+            });
+            texts.clear();
+            for clipped in &out.shapes {
+                collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+            }
+        }
+
+        let (shortcut_idx, (_, shortcut_rect)) = texts
+            .iter()
+            .enumerate()
+            .find(|(_, (t, _))| t == "快捷键 (?)")
+            .unwrap_or_else(|| panic!("expected `快捷键 (?)` in about page ({mode:?})"));
+
+        assert!(
+            shortcut_rect.width() > 0.0 && shortcut_rect.height() > 0.0,
+            "shortcut button rect must be non-empty in {mode:?}: {shortcut_rect:?}"
+        );
+
+        for (idx, (other_text, other_rect)) in texts.iter().enumerate() {
+            if idx == shortcut_idx || other_rect.width() <= 0.0 || other_rect.height() <= 0.0 {
+                continue;
+            }
+            assert!(
+                !shortcut_rect.intersects(*other_rect),
+                "about page ({mode:?}): `快捷键 (?)` ({shortcut_rect:?}) intersects `{other_text}` ({other_rect:?})"
+            );
+        }
+    }
+}
+
+#[test]
+fn tasks_drawer_resize_keeps_action_column_visible_and_hint_centered() {
+    use crate::ui::{fonts, tasks_drawer, theme};
+
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+    assert!(state.tasks.is_empty());
+
+    let ctx = egui::Context::default();
+    let _ = fonts::configure_fonts(&ctx);
+    theme::apply_theme(&ctx, ThemeMode::Dark);
+
+    // Frame 1: render wide (1024x560) so TableBuilder caches wide column widths.
+    let wide_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1024.0, 560.0),
+        )),
+        ..Default::default()
+    };
+    let _ = ctx.run(wide_raw, |ctx| {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                tasks_drawer::render_window_contents(ui, &mut state);
+            });
+    });
+
+    // Frames 2 & 3: resize to 800x480 and ensure columns refit without horizontal overflow.
+    let narrow_raw = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(800.0, 480.0),
+        )),
+        ..Default::default()
+    };
+    let mut texts_with_clip = Vec::new();
+    for _ in 0..2 {
+        let out = ctx.run(narrow_raw.clone(), |ctx| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ctx, |ui| {
+                    tasks_drawer::render_window_contents(ui, &mut state);
+                });
+        });
+        texts_with_clip.clear();
+        for clipped in &out.shapes {
+            collect_text_shapes_with_clip(&clipped.shape, clipped.clip_rect, &mut texts_with_clip);
+        }
+    }
+
+    let (_, op_raw_rect, op_clip_rect) = texts_with_clip
+        .iter()
+        .find(|(t, _, _)| t == "操作")
+        .expect("expected 操作 header text in tasks drawer after resize to 800x480");
+    let op_visible = op_raw_rect.intersect(*op_clip_rect);
+    assert!(
+        op_visible.width() > 0.0 && op_visible.height() > 0.0,
+        "操作 header should remain visible after resize to 800x480 (raw={op_raw_rect:?}, clip={op_clip_rect:?})"
+    );
+    assert!(
+        op_raw_rect.max.x <= 800.0,
+        "操作 header must stay within 800px viewport (not pushed off-screen), got {op_raw_rect:?}"
+    );
+
+    let (_, hint_raw_rect, hint_clip_rect) = texts_with_clip
+        .iter()
+        .find(|(t, _, _)| t.contains("暂无异步任务"))
+        .expect("expected 暂无异步任务 empty hint in tasks drawer");
+    let hint_visible = hint_raw_rect.intersect(*hint_clip_rect);
+    assert!(
+        hint_visible.width() > 0.0 && hint_visible.height() > 0.0,
+        "empty tasks hint should be visible (raw={hint_raw_rect:?}, clip={hint_clip_rect:?})"
+    );
+    assert!(
+        (hint_raw_rect.center().x - 400.0).abs() <= 36.0,
+        "empty tasks hint should be centered in 800px viewport (|center.x - 400| <= 36), got center.x={} (raw={hint_raw_rect:?})",
+        hint_raw_rect.center().x
+    );
+}
+
+#[test]
+fn profiles_flat_chain_editor_renders_dark_and_light_cleanly() {
+    use std::time::Duration;
+
+    use crate::ui::pages::profiles;
+    use crate::ui::{fonts, theme};
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let mut state = DesktopAppState::new(backend);
+        state.theme = mode;
+
+        let ctx = egui::Context::default();
+        let _ = fonts::configure_fonts(&ctx);
+        theme::apply_theme(&ctx, mode);
+
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1080.0, 700.0),
+            )),
+            ..Default::default()
+        };
+
+        let mut loaded = false;
+        let mut shape_count = 0usize;
+        let mut texts = Vec::new();
+        for _ in 0..40 {
+            let out = ctx.run(raw.clone(), |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        profiles::render(ui, &mut state);
+                    });
+            });
+            state.poll_backend();
+            shape_count = out.shapes.len();
+            texts.clear();
+            for clipped in &out.shapes {
+                collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+            }
+            if texts.iter().any(|(t, _)| t.contains("基础配置")) {
+                // Run 2 settle frames in this theme once initial profile data has loaded.
+                for _ in 0..2 {
+                    let out_settle = ctx.run(raw.clone(), |ctx| {
+                        egui::CentralPanel::default()
+                            .frame(egui::Frame::NONE)
+                            .show(ctx, |ui| {
+                                profiles::render(ui, &mut state);
+                            });
+                    });
+                    shape_count = out_settle.shapes.len();
+                    texts.clear();
+                    for clipped in &out_settle.shapes {
+                        collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+                    }
+                }
+                loaded = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        assert!(
+            loaded,
+            "profiles page ({mode:?}) should load initial profile form editor"
+        );
+        assert!(
+            shape_count > 0,
+            "profiles page ({mode:?}) should emit non-empty paint shapes"
+        );
+        for expected in ["请求加密链", "响应加密链", "基础配置", "静态变量"] {
+            assert!(
+                texts.iter().any(|(t, _)| t.contains(expected)),
+                "profiles page ({mode:?}) expected `{expected}` in rendered texts"
+            );
+        }
+    }
+}

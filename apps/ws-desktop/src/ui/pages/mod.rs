@@ -9,15 +9,16 @@ pub mod profiles;
 pub mod settings;
 
 use egui::text::LayoutJob;
-use egui::{
-    Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, Stroke, TextFormat, Ui,
-};
+use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 
 use crate::backend::{TaskState, TaskStatus};
-use crate::ui::components::{copy_to_clipboard, status_badge, BadgeTone};
-pub(super) use crate::ui::components::{hline, vline};
+pub(super) use crate::ui::components::{
+    build_syntax_layout_job, detect_code_lang, hline, paint_table_cell_bg, set_table_hovered_row,
+    sort_header_button, table_hovered_row as get_table_hovered_row, vline, CodeLang,
+};
+use crate::ui::components::{copy_to_clipboard, status_badge, toolbar_strip, BadgeTone};
 use crate::ui::state::{DesktopAppState, PageKind, UiEvent};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, metrics, Palette};
 
 /// Render an authenticated central-workspace global page.
 pub fn render(ui: &mut Ui, page: PageKind, state: &mut DesktopAppState) {
@@ -53,14 +54,7 @@ pub(super) fn copy_with_toast(state: &mut DesktopAppState, text: impl Into<Strin
 
 /// Flat desktop page toolbar strip (`bg_surface`) anchored by a `1px` bottom hairline.
 pub(super) fn compact_toolbar(ui: &mut Ui, palette: &Palette, add_contents: impl FnOnce(&mut Ui)) {
-    Frame::NONE
-        .fill(palette.bg_surface)
-        .inner_margin(Margin::symmetric(8, 5))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add_contents(ui);
-        });
-    hline(ui, palette);
+    toolbar_strip(ui, palette, metrics::TOOLBAR_H, add_contents);
 }
 
 /// Renders left and right controls on one line when wide enough, or cleanly stacked
@@ -86,13 +80,6 @@ pub(super) fn responsive_bar(
     }
 }
 
-/// Borderless flush container avoiding nested card strokes inside IDEA split layouts.
-pub(super) fn thin_panel(ui: &mut Ui, _palette: &Palette, add_contents: impl FnOnce(&mut Ui)) {
-    Frame::NONE
-        .inner_margin(Margin::symmetric(4, 4))
-        .show(ui, add_contents);
-}
-
 /// Flush bottom detail strip anchored by a crisp `1px` top structural hairline.
 pub(super) fn bottom_detail_bar(
     ui: &mut Ui,
@@ -102,26 +89,17 @@ pub(super) fn bottom_detail_bar(
     hline(ui, palette);
     Frame::NONE
         .fill(palette.bg_surface)
-        .inner_margin(Margin::symmetric(10, 7))
+        .inner_margin(Margin::symmetric(10, 5))
         .show(ui, add_contents);
 }
 
-/// Single-line truncated table cell with full-text hover tooltip.
-pub(super) fn truncated_cell(
-    ui: &mut Ui,
-    palette: &Palette,
-    text: &str,
-    monospace: bool,
-    selected: bool,
-) -> egui::Response {
-    let mut rt = RichText::new(text).size(12.5).color(palette.text_primary);
-    if selected {
-        rt = rt.strong();
-    }
+fn truncated_rich_text(palette: &Palette, text: &str, monospace: bool) -> RichText {
+    let rt = RichText::new(text).color(palette.text_primary);
     if monospace {
-        rt = rt.monospace();
+        rt.font(egui::FontId::monospace(metrics::FONT_MD))
+    } else {
+        rt.size(metrics::FONT_MD)
     }
-    ui.add(egui::Label::new(rt).truncate().sense(egui::Sense::click()))
 }
 
 /// Truncated cell label leaving click handling to a full-cell interaction rect underneath.
@@ -130,15 +108,9 @@ pub(super) fn truncated_text(
     palette: &Palette,
     text: &str,
     monospace: bool,
-    selected: bool,
+    _selected: bool,
 ) -> egui::Response {
-    let mut rt = RichText::new(text).size(12.5).color(palette.text_primary);
-    if selected {
-        rt = rt.strong();
-    }
-    if monospace {
-        rt = rt.monospace();
-    }
+    let rt = truncated_rich_text(palette, text, monospace);
     ui.add(egui::Label::new(rt).truncate())
 }
 
@@ -147,7 +119,7 @@ pub(super) fn ctrl_f_pressed(ui: &Ui) -> bool {
     ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
 }
 
-/// Filter input with inline clear `×` button and optional programmatic focus request.
+/// Filter input with fixed right-side `18px` clear slot and optional programmatic focus request.
 pub(super) fn search_input_focusable(
     ui: &mut Ui,
     query: &mut String,
@@ -155,15 +127,15 @@ pub(super) fn search_input_focusable(
     hint: &str,
     request_focus: bool,
 ) -> bool {
+    const CLEAR_SLOT_W: f32 = 18.0;
+    const GAP_W: f32 = 2.0;
+
     let mut changed = false;
     ui.horizontal(|ui| {
-        let input_w = if query.is_empty() {
-            width.max(110.0)
-        } else {
-            (width - 26.0).max(84.0)
-        };
+        ui.spacing_mut().item_spacing.x = GAP_W;
+        let input_w = (width - CLEAR_SLOT_W - GAP_W).max(84.0);
         let resp = ui.add_sized(
-            [input_w, 24.0],
+            [input_w, metrics::CONTROL_H],
             egui::TextEdit::singleline(query).hint_text(hint),
         );
         if request_focus {
@@ -172,9 +144,45 @@ pub(super) fn search_input_focusable(
         if resp.changed() {
             changed = true;
         }
-        if !query.is_empty() && ui.small_button("×").on_hover_text("清除筛选").clicked() {
-            query.clear();
-            changed = true;
+        let (slot_rect, slot_resp) = ui.allocate_exact_size(
+            egui::vec2(CLEAR_SLOT_W, metrics::CONTROL_H),
+            if query.is_empty() {
+                egui::Sense::hover()
+            } else {
+                egui::Sense::click()
+            },
+        );
+        if !query.is_empty() {
+            if ui.is_rect_visible(slot_rect) {
+                let palette = theme::palette(if ui.visuals().dark_mode {
+                    theme::ThemeMode::Dark
+                } else {
+                    theme::ThemeMode::Light
+                });
+                if slot_resp.hovered() {
+                    ui.painter().rect_filled(
+                        slot_rect.shrink(1.0),
+                        CornerRadius::same(metrics::RADIUS_CTRL),
+                        palette.bg_hover,
+                    );
+                }
+                let fg = if slot_resp.hovered() {
+                    palette.text_primary
+                } else {
+                    palette.text_muted
+                };
+                ui.painter().text(
+                    slot_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(metrics::FONT_MD),
+                    fg,
+                );
+            }
+            if slot_resp.on_hover_text("清除筛选").clicked() {
+                query.clear();
+                changed = true;
+            }
         }
     });
     changed
@@ -213,138 +221,12 @@ pub(super) fn desktop_tab_button(
     crate::ui::components::underline_tab(ui, palette, label, active)
 }
 
-/// Container frame for data tables adapted to dark (`bg_base`) and light (`bg_surface`) themes.
+/// Container frame for data tables (`bg_surface`, `1px` border, inset radius).
 pub(super) fn bordered_table_frame(palette: &Palette) -> Frame {
-    let fill = if palette.mode.is_dark() {
-        palette.bg_base
-    } else {
-        palette.bg_surface
-    };
     Frame::NONE
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(3))
-}
-
-pub(super) fn get_table_hovered_row(ui: &Ui, table_id: &str) -> Option<usize> {
-    ui.ctx()
-        .data(|d| d.get_temp::<Option<usize>>(egui::Id::new(("tbl_hover", table_id))))
-        .flatten()
-}
-
-pub(super) fn set_table_hovered_row(ui: &Ui, table_id: &str, row: Option<usize>) {
-    let id = egui::Id::new(("tbl_hover", table_id));
-    let prev = ui.ctx().data(|d| d.get_temp::<Option<usize>>(id)).flatten();
-    if prev != row {
-        ui.ctx().data_mut(|d| d.insert_temp(id, row));
-        ui.ctx().request_repaint();
-    }
-}
-
-/// Paint crisp zebra stripe, full-row hover/selection highlight, left accent indicator,
-/// and subtle horizontal/vertical grid hairlines inside a `TableBuilder` cell.
-pub(super) fn paint_table_cell_bg(
-    ui: &mut Ui,
-    palette: &Palette,
-    row_idx: usize,
-    is_sel: bool,
-    is_hovered: bool,
-    is_first_col: bool,
-    is_last_col: bool,
-) {
-    let rect = ui.max_rect().expand2(egui::vec2(4.0, 0.0));
-    let bg = if is_sel {
-        Some(palette.bg_selected)
-    } else if is_hovered {
-        Some(palette.bg_hover)
-    } else if row_idx % 2 == 1 {
-        Some(palette.table_alt_row)
-    } else {
-        None
-    };
-    if let Some(fill) = bg {
-        ui.painter().rect_filled(rect, 0.0, fill);
-    }
-    if is_sel && is_first_col {
-        let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 2.5, rect.max.y));
-        ui.painter().rect_filled(bar, 0.0, palette.accent);
-    }
-    ui.painter().line_segment(
-        [
-            egui::pos2(rect.left(), rect.bottom()),
-            egui::pos2(rect.right(), rect.bottom()),
-        ],
-        Stroke::new(1.0_f32, palette.divider),
-    );
-    if !is_last_col {
-        ui.painter().line_segment(
-            [
-                egui::pos2(rect.right(), rect.top()),
-                egui::pos2(rect.right(), rect.bottom()),
-            ],
-            Stroke::new(1.0_f32, palette.divider),
-        );
-    }
-}
-
-/// Sortable table header label with `▲` / `▼` direction indicator.
-pub(super) fn sort_header_button<C: PartialEq + Copy>(
-    ui: &mut Ui,
-    palette: &Palette,
-    label: &str,
-    col: C,
-    active_col: C,
-    ascending: bool,
-) -> bool {
-    let text = if col == active_col {
-        let arrow = if ascending { " ▲" } else { " ▼" };
-        format!("{label}{arrow}")
-    } else {
-        label.to_string()
-    };
-    let color = if col == active_col {
-        palette.accent
-    } else {
-        palette.text_primary
-    };
-    ui.add(egui::Button::new(RichText::new(text).size(12.0).strong().color(color)).frame(false))
-        .clicked()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum CodeLang {
-    #[default]
-    Auto,
-    Yaml,
-    Json,
-    CStyle,
-    Plain,
-}
-
-pub(super) fn detect_code_lang(hint: &str) -> CodeLang {
-    let lower = hint.trim().to_ascii_lowercase();
-    if lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".profile") {
-        CodeLang::Yaml
-    } else if lower.ends_with(".json") {
-        CodeLang::Json
-    } else if lower.ends_with(".jsp")
-        || lower.ends_with(".jspx")
-        || lower.ends_with(".java")
-        || lower.ends_with(".php")
-        || lower.ends_with(".cs")
-        || lower.ends_with(".ashx")
-        || lower.ends_with(".aspx")
-        || lower.ends_with(".asp")
-        || lower.ends_with(".js")
-        || lower.ends_with(".mjs")
-        || lower.ends_with(".template")
-    {
-        CodeLang::CStyle
-    } else if lower.ends_with(".txt") {
-        CodeLang::Plain
-    } else {
-        CodeLang::Auto
-    }
+        .fill(palette.bg_surface)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_INSET))
 }
 
 pub(super) struct CodeAreaSpec<'a> {
@@ -357,421 +239,6 @@ pub(super) struct CodeAreaSpec<'a> {
     pub wrap: bool,
 }
 
-struct SyntaxColors {
-    normal: Color32,
-    keyword: Color32,
-    ty: Color32,
-    string: Color32,
-    comment: Color32,
-    tag: Color32,
-    number: Color32,
-    key: Color32,
-}
-
-impl SyntaxColors {
-    fn from_palette(palette: &Palette) -> Self {
-        if palette.mode.is_dark() {
-            Self {
-                normal: palette.code_fg,
-                keyword: Color32::from_rgb(0xcf, 0x8e, 0x6d),
-                ty: Color32::from_rgb(0x6f, 0xaf, 0xbd),
-                string: Color32::from_rgb(0x6a, 0xab, 0x73),
-                comment: Color32::from_rgb(0x7a, 0x7e, 0x85),
-                tag: Color32::from_rgb(0xd5, 0xb7, 0x78),
-                number: Color32::from_rgb(0x2a, 0xac, 0xb8),
-                key: Color32::from_rgb(0x56, 0xa8, 0xf5),
-            }
-        } else {
-            Self {
-                normal: palette.code_fg,
-                keyword: Color32::from_rgb(0x00, 0x33, 0xb3),
-                ty: Color32::from_rgb(0x00, 0x62, 0x7a),
-                string: Color32::from_rgb(0x06, 0x7d, 0x17),
-                comment: Color32::from_rgb(0x6e, 0x76, 0x81),
-                tag: Color32::from_rgb(0x9e, 0x6a, 0x03),
-                number: Color32::from_rgb(0x17, 0x50, 0xeb),
-                key: Color32::from_rgb(0x87, 0x10, 0x94),
-            }
-        }
-    }
-}
-
-fn push_span(job: &mut LayoutJob, text: &str, font: &FontId, color: Color32) {
-    if !text.is_empty() {
-        job.append(text, 0.0, TextFormat::simple(font.clone(), color));
-    }
-}
-
-fn is_cstyle_keyword(w: &str) -> bool {
-    matches!(
-        w,
-        "try"
-            | "catch"
-            | "finally"
-            | "if"
-            | "else"
-            | "return"
-            | "for"
-            | "while"
-            | "do"
-            | "switch"
-            | "case"
-            | "break"
-            | "continue"
-            | "new"
-            | "class"
-            | "public"
-            | "private"
-            | "protected"
-            | "static"
-            | "final"
-            | "void"
-            | "var"
-            | "let"
-            | "const"
-            | "function"
-            | "async"
-            | "await"
-            | "echo"
-            | "eval"
-            | "using"
-            | "namespace"
-            | "import"
-            | "package"
-            | "extends"
-            | "implements"
-            | "throw"
-            | "throws"
-            | "true"
-            | "false"
-            | "null"
-            | "nil"
-            | "this"
-            | "byte"
-            | "int"
-            | "long"
-            | "boolean"
-            | "bool"
-            | "string"
-            | "object"
-            | "foreach"
-            | "in"
-            | "require"
-            | "module"
-            | "exports"
-    )
-}
-
-fn is_cstyle_builtin_type(w: &str) -> bool {
-    matches!(
-        w,
-        "String"
-            | "Object"
-            | "Class"
-            | "Thread"
-            | "Throwable"
-            | "Exception"
-            | "Integer"
-            | "ClassLoader"
-            | "ByteArrayOutputStream"
-            | "InputStream"
-            | "Method"
-            | "System"
-            | "Convert"
-            | "Encoding"
-            | "Assembly"
-            | "HttpContext"
-            | "Buffer"
-            | "require"
-            | "request"
-            | "response"
-            | "application"
-            | "pageContext"
-            | "session"
-            | "out"
-            | "Request"
-            | "Response"
-            | "Server"
-    )
-}
-
-fn highlight_yaml_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with('#') {
-        push_span(job, line, font, c.comment);
-        return;
-    }
-    if let Some(colon_idx) = line.find(':') {
-        let before = &line[..colon_idx];
-        let is_key = !before.trim().is_empty()
-            && !before.trim_start().starts_with('"')
-            && !before.trim_start().starts_with('\'');
-        if is_key {
-            let lead_ws_len = before.len() - before.trim_start().len();
-            if lead_ws_len > 0 {
-                push_span(job, &before[..lead_ws_len], font, c.normal);
-            }
-            let key_part = &before[lead_ws_len..];
-            if let Some(rest_after_dash) = key_part.strip_prefix("- ") {
-                push_span(job, "- ", font, c.tag);
-                push_span(job, rest_after_dash, font, c.key);
-            } else {
-                push_span(job, key_part, font, c.key);
-            }
-            push_span(job, ":", font, c.normal);
-            highlight_yaml_value(job, &line[colon_idx + 1..], font, c);
-            return;
-        }
-    }
-    if let Some(idx) = line.find("- ") {
-        if line[..idx].chars().all(char::is_whitespace) {
-            push_span(job, &line[..idx], font, c.normal);
-            push_span(job, "- ", font, c.tag);
-            highlight_yaml_value(job, &line[idx + 2..], font, c);
-            return;
-        }
-    }
-    highlight_yaml_value(job, line, font, c);
-}
-
-fn highlight_yaml_value(job: &mut LayoutJob, val: &str, font: &FontId, c: &SyntaxColors) {
-    let trimmed = val.trim();
-    if trimmed.is_empty() {
-        push_span(job, val, font, c.normal);
-        return;
-    }
-    if val.contains("@@@CHANNEL") {
-        let mut rest = val;
-        while let Some(pos) = rest.find("@@@CHANNEL") {
-            push_span(job, &rest[..pos], font, c.string);
-            push_span(job, "@@@CHANNEL", font, c.tag);
-            rest = &rest[pos + "@@@CHANNEL".len()..];
-        }
-        push_span(job, rest, font, c.string);
-        return;
-    }
-    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
-        || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
-    {
-        push_span(job, val, font, c.string);
-    } else if matches!(trimmed, "true" | "false" | "null" | "~")
-        || trimmed.chars().all(|ch| ch.is_ascii_digit())
-    {
-        push_span(job, val, font, c.number);
-    } else if val.contains("->") {
-        let mut rest = val;
-        while let Some(pos) = rest.find("->") {
-            push_span(job, &rest[..pos], font, c.ty);
-            push_span(job, "->", font, c.keyword);
-            rest = &rest[pos + 2..];
-        }
-        push_span(job, rest, font, c.ty);
-    } else {
-        push_span(job, val, font, c.string);
-    }
-}
-
-fn highlight_json_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' {
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'"' {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            let after = line[i..].trim_start();
-            let color = if after.starts_with(':') {
-                c.key
-            } else {
-                c.string
-            };
-            push_span(job, &line[start..i], font, color);
-        } else if b.is_ascii_digit()
-            || (b == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
-        {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_digit()
-                    || matches!(bytes[i], b'.' | b'e' | b'E' | b'+' | b'-'))
-            {
-                i += 1;
-            }
-            push_span(job, &line[start..i], font, c.number);
-        } else if line[i..].starts_with("true")
-            || line[i..].starts_with("false")
-            || line[i..].starts_with("null")
-        {
-            let kw = if line[i..].starts_with("false") { 5 } else { 4 };
-            push_span(job, &line[i..i + kw], font, c.keyword);
-            i += kw;
-        } else {
-            let ch = line[i..].chars().next().unwrap_or(' ');
-            let next = i + ch.len_utf8();
-            let color = if matches!(ch, '{' | '}' | '[' | ']') {
-                c.tag
-            } else {
-                c.normal
-            };
-            push_span(job, &line[i..next], font, color);
-            i = next;
-        }
-    }
-}
-
-fn highlight_cstyle_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
-    let bytes = line.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let rest = &line[i..];
-        if rest.starts_with("//") {
-            push_span(job, rest, font, c.comment);
-            return;
-        }
-        if let Some(after_open) = rest.strip_prefix("/*") {
-            if let Some(end) = after_open.find("*/") {
-                let stop = i + 2 + end + 2;
-                push_span(job, &line[i..stop], font, c.comment);
-                i = stop;
-            } else {
-                push_span(job, rest, font, c.comment);
-                return;
-            }
-            continue;
-        }
-        let mut matched_tag = false;
-        for tag in ["<%@", "<%=", "<%", "%>", "<?php", "<?=", "?>"] {
-            if rest.starts_with(tag) {
-                push_span(job, tag, font, c.tag);
-                i += tag.len();
-                matched_tag = true;
-                break;
-            }
-        }
-        if matched_tag {
-            continue;
-        }
-        if let Some(after_open) = rest.strip_prefix("{{") {
-            if let Some(end) = after_open.find("}}") {
-                let stop = i + 2 + end + 2;
-                push_span(job, &line[i..stop], font, c.tag);
-                i = stop;
-                continue;
-            }
-        }
-        let b = bytes[i];
-        if b == b'"' || b == b'\'' {
-            let quote = b;
-            let start = i;
-            i += 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == quote {
-                    i += 1;
-                    break;
-                }
-                i += 1;
-            }
-            push_span(job, &line[start..i], font, c.string);
-        } else if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
-            {
-                i += 1;
-            }
-            let word = &line[start..i];
-            let color = if is_cstyle_keyword(word) {
-                c.keyword
-            } else if is_cstyle_builtin_type(word) {
-                c.ty
-            } else {
-                c.normal
-            };
-            push_span(job, word, font, color);
-        } else if b.is_ascii_digit() {
-            let start = i;
-            i += 1;
-            while i < bytes.len()
-                && (bytes[i].is_ascii_hexdigit() || matches!(bytes[i], b'x' | b'X' | b'.' | b'L'))
-            {
-                i += 1;
-            }
-            push_span(job, &line[start..i], font, c.number);
-        } else {
-            let ch = rest.chars().next().unwrap_or(' ');
-            let next = i + ch.len_utf8();
-            push_span(job, &line[i..next], font, c.normal);
-            i = next;
-        }
-    }
-}
-
-pub(super) fn build_syntax_layout_job(
-    text: &str,
-    lang: CodeLang,
-    font: FontId,
-    palette: &Palette,
-    wrap_width: f32,
-) -> LayoutJob {
-    let resolved = match lang {
-        CodeLang::Auto => {
-            let trimmed = text.trim_start();
-            if trimmed.starts_with('{') || trimmed.starts_with('[') {
-                CodeLang::Json
-            } else if trimmed.starts_with("supportPayload:")
-                || trimmed.starts_with("name:")
-                || trimmed.starts_with("request:")
-            {
-                CodeLang::Yaml
-            } else {
-                CodeLang::CStyle
-            }
-        }
-        other => other,
-    };
-
-    if resolved == CodeLang::Plain {
-        let mut job = LayoutJob::simple(text.to_owned(), font, palette.code_fg, wrap_width);
-        job.wrap.max_width = wrap_width;
-        return job;
-    }
-
-    let colors = SyntaxColors::from_palette(palette);
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = wrap_width;
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (idx, line) in lines.iter().enumerate() {
-        match resolved {
-            CodeLang::Yaml => highlight_yaml_line(&mut job, line, &font, &colors),
-            CodeLang::Json => highlight_json_line(&mut job, line, &font, &colors),
-            CodeLang::CStyle | CodeLang::Auto => {
-                highlight_cstyle_line(&mut job, line, &font, &colors)
-            }
-            CodeLang::Plain => push_span(&mut job, line, &font, colors.normal),
-        }
-        if idx + 1 < lines.len() {
-            push_span(&mut job, "\n", &font, colors.normal);
-        }
-    }
-    job
-}
-
 /// Line-numbered, syntax-highlighted code/YAML viewer & editor adapted to dark/light `Palette`.
 /// Uses a non-wrapping `LayoutJob` (`wrap = false`) or visual-row-synced wrapping (`wrap = true`).
 pub(super) fn numbered_code_area(
@@ -782,7 +249,9 @@ pub(super) fn numbered_code_area(
     right_extra: impl FnOnce(&mut Ui),
 ) -> bool {
     let mut changed = false;
-    let mono_font = egui::TextStyle::Monospace.resolve(ui.style());
+    let mono_size = egui::TextStyle::Monospace.resolve(ui.style()).size;
+    let mono_font = egui::FontId::monospace(mono_size);
+    let char_w = (mono_size * 0.65).max(7.0);
     let viewport_w = ui.available_width();
     let line_count = text.split('\n').count().max(1);
     let max_chars = text
@@ -791,9 +260,9 @@ pub(super) fn numbered_code_area(
         .max()
         .unwrap_or(0);
     let line_digits = line_count.to_string().len().max(2);
-    let gutter_w = (line_digits as f32 * 8.0 + 16.0).max(34.0);
+    let gutter_w = (line_digits as f32 * char_w + 16.0).max(34.0);
     let min_editor_w = (viewport_w - gutter_w - 32.0).max(220.0);
-    let unwrapped_w = (max_chars as f32 * 7.8 + 48.0).max(min_editor_w);
+    let unwrapped_w = (max_chars as f32 * char_w + 48.0).max(min_editor_w);
     let wrap_width = if spec.wrap {
         (min_editor_w - 8.0).max(160.0)
     } else {
@@ -842,149 +311,99 @@ pub(super) fn numbered_code_area(
 
     Frame::NONE
         .fill(palette.code_bg)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
         .show(ui, |ui| {
-            Frame::NONE
-                .fill(palette.bg_elevated)
-                .inner_margin(Margin::symmetric(10, 5))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(spec.title)
-                                .size(12.0)
-                                .strong()
-                                .color(palette.text_primary),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if spec.show_copy && ui.small_button("复制").clicked() {
-                                copy_to_clipboard(ui.ctx(), text);
+            if !spec.title.is_empty() || spec.show_copy {
+                Frame::NONE
+                    .fill(palette.bg_elevated)
+                    .inner_margin(Margin::symmetric(10, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if !spec.title.is_empty() {
+                                ui.label(
+                                    RichText::new(spec.title)
+                                        .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                                        .color(palette.text_primary),
+                                );
                             }
-                            right_extra(ui);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if spec.show_copy && ui.small_button("复制").clicked() {
+                                    copy_to_clipboard(ui.ctx(), text);
+                                }
+                                right_extra(ui);
+                            });
                         });
                     });
-                });
-            hline(ui, palette);
+                hline(ui, palette);
+            }
 
-            let scroll_res = if spec.wrap {
+            let scroll = if spec.wrap {
                 egui::ScrollArea::vertical()
-                    .id_salt(spec.id_salt)
-                    .max_height(spec.max_height)
-                    .auto_shrink([false, false])
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
-                    )
-                    .show(ui, |ui| {
-                        ui.add_space(4.0);
-                        ui.horizontal_top(|ui| {
-                            let start_y = ui.cursor().min.y;
-                            let gutter_alloc = ui.allocate_ui_with_layout(
-                                egui::vec2(gutter_w, 0.0),
-                                Layout::top_down(Align::RIGHT),
-                                |ui| {
-                                    ui.add_space(2.0);
-                                    ui.add(egui::Label::new(gutter_job).selectable(false));
-                                },
-                            );
-                            ui.add_space(8.0);
-                            let sep_x = gutter_alloc.response.rect.right() + 4.0;
-                            let ed_resp = if spec.editable {
-                                let r = ui.add(
-                                    egui::TextEdit::multiline(text)
-                                        .layouter(&mut layouter)
-                                        .text_color(palette.code_fg)
-                                        .code_editor()
-                                        .frame(false)
-                                        .desired_width(wrap_width)
-                                        .desired_rows(12),
-                                );
-                                if r.changed() {
-                                    changed = true;
-                                }
-                                r
-                            } else {
-                                let mut read_buf = text.as_str();
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut read_buf)
-                                        .layouter(&mut layouter)
-                                        .text_color(palette.code_fg)
-                                        .frame(false)
-                                        .desired_width(wrap_width),
-                                )
-                            };
-                            let bottom_y = gutter_alloc
-                                .response
-                                .rect
-                                .bottom()
-                                .max(ed_resp.rect.bottom());
-                            ui.painter().line_segment(
-                                [egui::pos2(sep_x, start_y), egui::pos2(sep_x, bottom_y)],
-                                Stroke::new(1.0_f32, palette.divider),
-                            );
-                        });
-                        ui.add_space(6.0);
-                    })
             } else {
                 egui::ScrollArea::both()
-                    .id_salt(spec.id_salt)
-                    .max_height(spec.max_height)
-                    .auto_shrink([false, false])
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
-                    )
-                    .show(ui, |ui| {
-                        ui.add_space(4.0);
-                        ui.horizontal_top(|ui| {
-                            let start_y = ui.cursor().min.y;
-                            let gutter_alloc = ui.allocate_ui_with_layout(
-                                egui::vec2(gutter_w, 0.0),
-                                Layout::top_down(Align::RIGHT),
-                                |ui| {
-                                    ui.add_space(2.0);
-                                    ui.add(egui::Label::new(gutter_job).selectable(false));
-                                },
-                            );
-                            ui.add_space(8.0);
-                            let sep_x = gutter_alloc.response.rect.right() + 4.0;
-                            let ed_resp = if spec.editable {
-                                let r = ui.add(
-                                    egui::TextEdit::multiline(text)
-                                        .layouter(&mut layouter)
-                                        .text_color(palette.code_fg)
-                                        .code_editor()
-                                        .frame(false)
-                                        .desired_width(unwrapped_w)
-                                        .desired_rows(12),
-                                );
-                                if r.changed() {
-                                    changed = true;
-                                }
-                                r
-                            } else {
-                                let mut read_buf = text.as_str();
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut read_buf)
-                                        .layouter(&mut layouter)
-                                        .text_color(palette.code_fg)
-                                        .frame(false)
-                                        .desired_width(unwrapped_w),
-                                )
-                            };
-                            ui.add_space(24.0);
-                            let bottom_y = gutter_alloc
-                                .response
-                                .rect
-                                .bottom()
-                                .max(ed_resp.rect.bottom());
-                            ui.painter().line_segment(
-                                [egui::pos2(sep_x, start_y), egui::pos2(sep_x, bottom_y)],
-                                Stroke::new(1.0_f32, palette.divider),
-                            );
-                        });
-                        ui.add_space(6.0);
-                    })
             };
-            let _ = scroll_res;
+            let editor_w = if spec.wrap { wrap_width } else { unwrapped_w };
+            scroll
+                .id_salt(spec.id_salt)
+                .max_height(spec.max_height)
+                .auto_shrink([false, false])
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    ui.horizontal_top(|ui| {
+                        let start_y = ui.cursor().min.y;
+                        let gutter_alloc = ui.allocate_ui_with_layout(
+                            egui::vec2(gutter_w, 0.0),
+                            Layout::top_down(Align::RIGHT),
+                            |ui| {
+                                ui.add_space(2.0);
+                                ui.add(egui::Label::new(gutter_job).selectable(false));
+                            },
+                        );
+                        ui.add_space(8.0);
+                        let sep_x = gutter_alloc.response.rect.right() + 4.0;
+                        let ed_resp = if spec.editable {
+                            let r = ui.add(
+                                egui::TextEdit::multiline(text)
+                                    .layouter(&mut layouter)
+                                    .text_color(palette.code_fg)
+                                    .code_editor()
+                                    .font(egui::TextStyle::Monospace)
+                                    .frame(false)
+                                    .desired_width(editor_w)
+                                    .desired_rows(12),
+                            );
+                            if r.changed() {
+                                changed = true;
+                            }
+                            r
+                        } else {
+                            let mut read_buf = text.as_str();
+                            ui.add(
+                                egui::TextEdit::multiline(&mut read_buf)
+                                    .layouter(&mut layouter)
+                                    .text_color(palette.code_fg)
+                                    .font(egui::TextStyle::Monospace)
+                                    .frame(false)
+                                    .desired_width(editor_w),
+                            )
+                        };
+                        if !spec.wrap {
+                            ui.add_space(24.0);
+                        }
+                        let bottom_y = gutter_alloc
+                            .response
+                            .rect
+                            .bottom()
+                            .max(ed_resp.rect.bottom());
+                        ui.painter().line_segment(
+                            [egui::pos2(sep_x, start_y), egui::pos2(sep_x, bottom_y)],
+                            Stroke::new(metrics::STROKE_UI, palette.divider),
+                        );
+                    });
+                    ui.add_space(6.0);
+                });
         });
 
     changed
@@ -1337,7 +756,7 @@ mod tests {
         assert_eq!(detect_code_lang("default.yaml"), CodeLang::Yaml);
         assert_eq!(detect_code_lang("schema.json"), CodeLang::Json);
 
-        let font = FontId::new(12.5, egui::FontFamily::Monospace);
+        let font = egui::FontId::new(metrics::FONT_SM, egui::FontFamily::Monospace);
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let pal = crate::ui::theme::palette(mode);
             let j1 = build_syntax_layout_job(

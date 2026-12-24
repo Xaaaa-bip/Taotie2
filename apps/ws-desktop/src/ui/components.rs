@@ -1,12 +1,12 @@
 //! Reusable desktop UI widgets (high-contrast badges, buttons, table headers, code blocks, banners).
 
 use egui::{
-    epaint::PathShape, pos2, vec2, Align, Color32, CornerRadius, Frame, Layout, Margin, Pos2, Rect,
-    RichText, Stroke, Ui, Vec2,
+    epaint::PathShape, pos2, text::LayoutJob, vec2, Align, Align2, Color32, CornerRadius, FontId,
+    Frame, Id, Layout, Margin, Order, Pos2, Rect, RichText, Stroke, TextFormat, Ui, Vec2,
 };
 
 use crate::ui::state::{TargetConnState, WorkbenchTab};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{self, metrics, Palette};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BadgeTone {
@@ -19,81 +19,70 @@ pub enum BadgeTone {
 
 impl BadgeTone {
     pub fn colors(self, palette: &Palette) -> (Color32, Color32) {
-        if palette.mode.is_dark() {
-            match self {
-                BadgeTone::Neutral => (
-                    Color32::from_rgb(0x31, 0x34, 0x3b),
-                    Color32::from_rgb(0xc6, 0xcb, 0xd4),
-                ),
-                BadgeTone::Info => (
-                    Color32::from_rgba_unmultiplied(0x35, 0x74, 0xf0, 56),
-                    Color32::from_rgb(0x88, 0xb5, 0xff),
-                ),
-                BadgeTone::Success => (
-                    Color32::from_rgba_unmultiplied(0x57, 0x96, 0x5c, 56),
-                    Color32::from_rgb(0x7d, 0xd1, 0x83),
-                ),
-                BadgeTone::Warning => (
-                    Color32::from_rgba_unmultiplied(0xc9, 0x93, 0x2e, 56),
-                    Color32::from_rgb(0xea, 0xba, 0x58),
-                ),
-                BadgeTone::Danger => (
-                    Color32::from_rgba_unmultiplied(0xd6, 0x5d, 0x56, 56),
-                    Color32::from_rgb(0xf2, 0x89, 0x82),
-                ),
-            }
-        } else {
-            match self {
-                BadgeTone::Neutral => (palette.badge_neutral_bg, palette.text_muted),
-                BadgeTone::Info => (palette.accent_soft, Color32::from_rgb(0x1e, 0x56, 0xc5)),
-                BadgeTone::Success => (palette.success_soft, Color32::from_rgb(0x1b, 0x5e, 0x20)),
-                BadgeTone::Warning => (palette.warning_soft, Color32::from_rgb(0x92, 0x40, 0x0e)),
-                BadgeTone::Danger => (palette.danger_soft, Color32::from_rgb(0xb9, 0x1c, 0x1c)),
-            }
+        match self {
+            BadgeTone::Neutral => (palette.badge_neutral_bg, palette.text_muted),
+            BadgeTone::Info => (palette.accent_soft, palette.accent_text),
+            BadgeTone::Success => (palette.success_soft, palette.success),
+            BadgeTone::Warning => (palette.warning_soft, palette.warning),
+            BadgeTone::Danger => (palette.danger_soft, palette.danger),
         }
     }
 }
 
 pub fn status_badge(ui: &mut Ui, palette: &Palette, text: &str, tone: BadgeTone) {
     let (bg, fg) = tone.colors(palette);
-    Frame::NONE
-        .fill(bg)
-        .stroke(Stroke::new(1.0_f32, fg.linear_multiply(0.42)))
-        .corner_radius(CornerRadius::same(3))
-        .inner_margin(Margin::symmetric(5, 1))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).size(11.0).strong().color(fg));
-        });
+    let font = theme::semibold_font_for(ui, metrics::FONT_XS);
+    let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, fg));
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(galley.size().x + 10.0, 18.0), egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let rounding = CornerRadius::same(metrics::RADIUS_INSET);
+        ui.painter().rect_filled(rect, rounding, bg);
+        ui.painter().rect_stroke(
+            rect,
+            rounding,
+            Stroke::new(metrics::STROKE_UI, fg.linear_multiply(0.42)),
+            egui::StrokeKind::Inside,
+        );
+        let text_pos = pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
+        );
+        ui.painter().galley(text_pos, galley, fg);
+    }
 }
 
 pub fn target_status_dot(ui: &mut Ui, palette: &Palette, state: &TargetConnState, radius: f32) {
-    let color = match state {
-        TargetConnState::Online { .. } => palette.success,
-        TargetConnState::Testing => palette.warning,
-        TargetConnState::Offline { .. } => palette.danger,
-        TargetConnState::Unknown => palette.text_muted,
-    };
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(radius * 2.2), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), radius, color);
-}
-
-pub fn card_frame(palette: &Palette) -> Frame {
-    Frame::NONE
-        .fill(palette.bg_surface)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(8))
-}
-
-pub fn card(ui: &mut Ui, palette: &Palette, add_contents: impl FnOnce(&mut Ui)) {
-    card_frame(palette).show(ui, add_contents);
+    match state {
+        TargetConnState::Online { .. } => {
+            ui.painter()
+                .circle_filled(rect.center(), radius, palette.success);
+        }
+        TargetConnState::Testing => {
+            ui.painter()
+                .circle_filled(rect.center(), radius, palette.warning);
+        }
+        TargetConnState::Offline { .. } => {
+            ui.painter()
+                .circle_filled(rect.center(), radius, palette.danger);
+        }
+        TargetConnState::Unknown => {
+            let ring_r = (radius - metrics::STROKE_ICON * 0.35).max(1.0);
+            ui.painter().circle_stroke(
+                rect.center(),
+                ring_r,
+                Stroke::new(metrics::STROKE_ICON, palette.text_muted),
+            );
+        }
+    }
 }
 
 pub fn framed_container(palette: &Palette) -> Frame {
     Frame::NONE
         .fill(palette.bg_surface)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
         .inner_margin(Margin::same(8))
 }
 
@@ -101,8 +90,8 @@ pub fn framed_container(palette: &Palette) -> Frame {
 pub fn terminal_frame(palette: &Palette) -> Frame {
     Frame::NONE
         .fill(palette.terminal_bg)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
         .inner_margin(Margin::same(6))
 }
 
@@ -110,37 +99,148 @@ pub fn terminal_frame(palette: &Palette) -> Frame {
 pub fn code_frame(palette: &Palette) -> Frame {
     Frame::NONE
         .fill(palette.code_bg)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
         .inner_margin(Margin::same(6))
-}
-
-pub fn elevated_frame(palette: &Palette) -> Frame {
-    Frame::NONE
-        .fill(palette.bg_elevated)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::same(8))
 }
 
 /// Paint consistent `bg_elevated` fill and `1px` bottom border for a `TableBuilder` header row.
 pub fn paint_table_header_bg(ui: &mut Ui, palette: &Palette) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, palette.bg_elevated);
+    let bottom_y = rect.bottom() - 0.5;
+    let right_x = rect.right() - 0.5;
     ui.painter().line_segment(
         [
-            egui::pos2(rect.left(), rect.bottom()),
-            egui::pos2(rect.right(), rect.bottom()),
+            egui::pos2(rect.left(), bottom_y),
+            egui::pos2(rect.right(), bottom_y),
         ],
-        Stroke::new(1.0_f32, palette.border_strong),
+        Stroke::new(metrics::STROKE_UI, palette.border_strong),
     );
     ui.painter().line_segment(
         [
-            egui::pos2(rect.right(), rect.top() + 3.0),
-            egui::pos2(rect.right(), rect.bottom() - 3.0),
+            egui::pos2(right_x, rect.top() + 3.0),
+            egui::pos2(right_x, rect.bottom() - 3.0),
         ],
-        Stroke::new(1.0_f32, palette.divider),
+        Stroke::new(metrics::STROKE_UI, palette.divider),
     );
+}
+
+/// Read the previously hovered row index for a table keyed by `table_id`.
+pub fn table_hovered_row(ui: &Ui, table_id: &str) -> Option<usize> {
+    ui.ctx()
+        .data(|d| d.get_temp::<Option<usize>>(Id::new(("tbl_hover", table_id))))
+        .flatten()
+}
+
+/// Persist the hovered row index for a table keyed by `table_id` and repaint on transitions.
+pub fn set_table_hovered_row(ui: &Ui, table_id: &str, row: Option<usize>) {
+    let id = Id::new(("tbl_hover", table_id));
+    let prev = ui.ctx().data(|d| d.get_temp::<Option<usize>>(id)).flatten();
+    if prev != row {
+        ui.ctx().data_mut(|d| d.insert_temp(id, row));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// Paint crisp zebra stripe, full-row hover/selection highlight, left accent indicator,
+/// and subtle horizontal/vertical grid hairlines inside a `TableBuilder` cell.
+pub fn paint_table_cell_bg(
+    ui: &mut Ui,
+    palette: &Palette,
+    row_idx: usize,
+    is_sel: bool,
+    is_hovered: bool,
+    is_first_col: bool,
+    is_last_col: bool,
+) {
+    let rect = ui.max_rect().expand2(vec2(4.0, 0.0));
+    let bg = if is_sel {
+        Some(palette.bg_selected)
+    } else if is_hovered {
+        Some(palette.bg_hover)
+    } else if row_idx % 2 == 1 {
+        Some(palette.table_alt_row)
+    } else {
+        None
+    };
+    if let Some(fill) = bg {
+        ui.painter().rect_filled(rect, 0.0, fill);
+    }
+    if is_sel && is_first_col {
+        let bar = Rect::from_min_max(rect.min, pos2(rect.min.x + 2.5, rect.max.y));
+        ui.painter().rect_filled(bar, 0.0, palette.accent);
+    }
+    let bottom_y = rect.bottom() - 0.5;
+    ui.painter().line_segment(
+        [pos2(rect.left(), bottom_y), pos2(rect.right(), bottom_y)],
+        Stroke::new(metrics::STROKE_UI, palette.divider),
+    );
+    if !is_last_col {
+        let right_x = rect.right() - 0.5;
+        ui.painter().line_segment(
+            [pos2(right_x, rect.top()), pos2(right_x, rect.bottom())],
+            Stroke::new(metrics::STROKE_UI, palette.divider),
+        );
+    }
+}
+
+/// Sortable table header button with a painted vector triangle indicator.
+pub fn sort_header_button<C: PartialEq + Copy>(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    col: C,
+    active_col: C,
+    ascending: bool,
+) -> bool {
+    let active = col == active_col;
+    let font = theme::semibold_font_for(ui, metrics::FONT_SM);
+    let fg = if active {
+        palette.accent_text
+    } else {
+        palette.text_primary
+    };
+    let galley = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font, fg));
+    let text_size = galley.size();
+    let tri_slot = if active { 11.0 } else { 0.0 };
+    let pad_x = 3.0;
+    let desired = vec2(text_size.x + tri_slot + pad_x * 2.0, metrics::CONTROL_H);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if resp.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
+        }
+        let text_pos = pos2(rect.left() + pad_x, rect.center().y - text_size.y * 0.5);
+        ui.painter().galley(text_pos, galley, fg);
+        if active {
+            let cx = rect.left() + pad_x + text_size.x + 6.0;
+            let cy = rect.center().y;
+            let pts = if ascending {
+                vec![
+                    pos2(cx, cy - 2.5),
+                    pos2(cx + 3.5, cy + 2.0),
+                    pos2(cx - 3.5, cy + 2.0),
+                ]
+            } else {
+                vec![
+                    pos2(cx - 3.5, cy - 2.0),
+                    pos2(cx + 3.5, cy - 2.0),
+                    pos2(cx, cy + 2.5),
+                ]
+            };
+            ui.painter().add(PathShape::convex_polygon(
+                pts,
+                palette.accent_text,
+                Stroke::NONE,
+            ));
+        }
+    }
+    resp.clicked()
 }
 
 /// Paint consistent zebra / hover / selected row fill with `2px` left accent bar and `1px` bottom hairline.
@@ -171,7 +271,7 @@ pub fn paint_table_row_bg(
             pos2(rect.left(), rect.bottom()),
             pos2(rect.right(), rect.bottom()),
         ],
-        Stroke::new(1.0_f32, palette.divider),
+        Stroke::new(metrics::STROKE_UI, palette.divider),
     );
 }
 
@@ -179,7 +279,7 @@ pub fn paint_table_row_bg(
 pub fn table_header_frame(palette: &Palette) -> Frame {
     Frame::NONE
         .fill(palette.bg_elevated)
-        .stroke(Stroke::new(1.0_f32, palette.border))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
         .inner_margin(Margin::symmetric(8, 4))
 }
 
@@ -187,70 +287,64 @@ pub fn section_header(ui: &mut Ui, palette: &Palette, title: &str, subtitle: Opt
     ui.vertical(|ui| {
         ui.label(
             RichText::new(title)
-                .size(14.0)
-                .strong()
+                .font(theme::semibold_font_for(ui, metrics::FONT_LG))
                 .color(palette.text_primary),
         );
         if let Some(sub) = subtitle {
             if !sub.is_empty() {
-                ui.label(RichText::new(sub).size(11.5).color(palette.text_muted));
+                ui.label(
+                    RichText::new(sub)
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                );
             }
         }
     });
 }
 
-pub fn empty_state(ui: &mut Ui, palette: &Palette, title: &str, description: &str) {
+/// Compact flat section heading with a subtle `1px` bottom structural divider (no card wrapper).
+pub fn flat_section_header(ui: &mut Ui, palette: &Palette, title: &str) {
     ui.vertical(|ui| {
-        ui.add_space(10.0);
+        ui.spacing_mut().item_spacing.y = 3.0;
         ui.label(
             RichText::new(title)
-                .size(13.0)
-                .strong()
+                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
                 .color(palette.text_primary),
         );
-        if !description.is_empty() {
-            ui.label(
-                RichText::new(description)
-                    .size(12.0)
-                    .color(palette.text_muted),
-            );
-        }
-        ui.add_space(4.0);
+        hline(ui, palette);
     });
 }
 
-pub fn empty_state_with_action(
+/// Flat edge-to-edge `bg_surface` toolbar strip with exact minimum height and `1px` bottom divider.
+pub fn toolbar_strip(
     ui: &mut Ui,
     palette: &Palette,
-    title: &str,
-    description: &str,
-    action_label: &str,
-) -> bool {
-    let mut clicked = false;
-    ui.vertical(|ui| {
-        ui.add_space(10.0);
-        ui.label(
-            RichText::new(title)
-                .size(13.0)
-                .strong()
-                .color(palette.text_primary),
-        );
-        if !description.is_empty() {
-            ui.label(
-                RichText::new(description)
-                    .size(12.0)
-                    .color(palette.text_muted),
-            );
-        }
-        ui.add_space(4.0);
-        if secondary_button(ui, palette, action_label).clicked() {
-            clicked = true;
-        }
-    });
-    clicked
+    height: f32,
+    add_contents: impl FnOnce(&mut Ui),
+) {
+    let h = height.max(metrics::CONTROL_H);
+    let pad_y = ((h - metrics::CONTROL_H) * 0.5).round().clamp(1.0, 6.0) as i8;
+    let inner_min_h = (h - f32::from(pad_y) * 2.0).max(metrics::CONTROL_H);
+    let resp = Frame::NONE
+        .fill(palette.bg_surface)
+        .inner_margin(Margin::symmetric(8, pad_y))
+        .show(ui, |ui| {
+            let avail_w = ui.available_width();
+            if avail_w.is_finite() && avail_w > 0.0 {
+                ui.set_min_width(avail_w);
+            }
+            ui.set_min_height(inner_min_h);
+            ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+            add_contents(ui);
+        });
+    let r = resp.response.rect;
+    ui.painter().line_segment(
+        [pos2(r.left(), r.bottom()), pos2(r.right(), r.bottom())],
+        Stroke::new(metrics::STROKE_UI, palette.divider),
+    );
 }
 
-/// Vertically and horizontally centered empty-state panel with optional icon badge and action button.
+/// Vertically and horizontally centered flat empty-state panel with optional restrained icon and action button.
 pub fn centered_empty_state(
     ui: &mut Ui,
     palette: &Palette,
@@ -261,35 +355,24 @@ pub fn centered_empty_state(
 ) -> bool {
     let mut clicked = false;
     let avail_h = ui.available_height();
-    let content_h = if action_label.is_some() { 104.0 } else { 70.0 };
+    let content_h = if action_label.is_some() { 88.0 } else { 58.0 };
     let top_pad = ((avail_h - content_h) * 0.38).clamp(8.0, 140.0);
     ui.vertical_centered(|ui| {
         ui.add_space(top_pad);
         if let Some(kind) = icon {
-            let icon_box = Vec2::splat(34.0);
-            let (rect, _) = ui.allocate_exact_size(icon_box, egui::Sense::hover());
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), palette.bg_elevated);
-            ui.painter().rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                Stroke::new(1.0_f32, palette.border),
-                egui::StrokeKind::Middle,
-            );
-            paint_icon_in_rect(ui.painter(), rect.shrink(7.0), kind, palette.text_muted);
-            ui.add_space(6.0);
+            paint_icon(ui, kind, 18.0, palette.text_muted);
+            ui.add_space(4.0);
         }
         ui.label(
             RichText::new(title)
-                .size(13.5)
-                .strong()
+                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
                 .color(palette.text_primary),
         );
         if !description.is_empty() {
             ui.add_space(2.0);
             ui.label(
                 RichText::new(description)
-                    .size(12.0)
+                    .size(metrics::FONT_SM)
                     .color(palette.text_muted),
             );
         }
@@ -305,46 +388,46 @@ pub fn centered_empty_state(
 
 /// Crisp desktop underline tab button (used in drawers, modals, and multi-tab panels).
 pub fn underline_tab(ui: &mut Ui, palette: &Palette, text: &str, active: bool) -> egui::Response {
-    let text_color = if active {
-        palette.text_primary
-    } else {
-        palette.text_muted
-    };
-    let mut rt = RichText::new(text).size(12.5).color(text_color);
-    if active {
-        rt = rt.strong();
-    }
-    let btn = egui::Button::new(rt)
-        .fill(Color32::TRANSPARENT)
-        .stroke(Stroke::NONE)
-        .min_size(Vec2::new(0.0, 26.0));
-    let resp = ui.add(btn);
-    if resp.hovered() && !active {
-        ui.painter()
-            .rect_filled(resp.rect, CornerRadius::same(3), palette.bg_hover);
-        let text_pos = resp.rect.center();
-        let galley = ui.fonts(|f| {
-            f.layout_no_wrap(
-                text.to_string(),
-                egui::FontId::proportional(12.5),
-                palette.text_primary,
-            )
-        });
-        let draw_pos = pos2(
-            text_pos.x - galley.size().x * 0.5,
-            text_pos.y - galley.size().y * 0.5,
+    let bold_font = theme::semibold_font_for(ui, metrics::FONT_MD);
+    let regular_font = FontId::proportional(metrics::FONT_MD);
+    let reserved_w = ui.fonts(|f| {
+        f.layout_no_wrap(text.to_string(), bold_font.clone(), palette.text_primary)
+            .size()
+            .x
+    });
+    let pad_x = 10.0;
+    let desired = vec2(reserved_w + pad_x * 2.0, metrics::TAB_H_SUB);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        if !active && resp.hovered() {
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
+        }
+        let (font, fg) = if active {
+            (bold_font, palette.text_primary)
+        } else if resp.hovered() {
+            (regular_font, palette.text_primary)
+        } else {
+            (regular_font, palette.text_muted)
+        };
+        let galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, fg));
+        let text_pos = pos2(
+            rect.center().x - galley.size().x * 0.5,
+            rect.center().y - galley.size().y * 0.5,
         );
-        ui.painter().galley(draw_pos, galley, palette.text_primary);
-    }
-    if active {
-        let r = resp.rect;
-        ui.painter().line_segment(
-            [
-                pos2(r.left() + 3.0, r.bottom()),
-                pos2(r.right() - 3.0, r.bottom()),
-            ],
-            Stroke::new(2.0_f32, palette.accent),
-        );
+        ui.painter().galley(text_pos, galley, fg);
+        if active {
+            ui.painter().line_segment(
+                [
+                    pos2(rect.left() + 4.0, rect.bottom() - 1.0),
+                    pos2(rect.right() - 4.0, rect.bottom() - 1.0),
+                ],
+                Stroke::new(2.0_f32, palette.accent),
+            );
+        }
     }
     resp
 }
@@ -358,21 +441,32 @@ pub fn sidebar_nav_item(
     active: bool,
 ) -> egui::Response {
     let width = ui.available_width().max(80.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), egui::Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(width, metrics::TAB_H_SUB), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         if active {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(3), palette.bg_selected);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_selected,
+            );
             let bar = Rect::from_min_max(rect.left_top(), pos2(rect.left() + 2.5, rect.bottom()));
             ui.painter().rect_filled(bar, 0.0, palette.accent);
         } else if resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(3), palette.bg_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
         }
 
         let fg = palette.text_primary;
-        let font = egui::FontId::proportional(12.5);
-        let title_galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font.clone(), fg));
+        let font = if active {
+            theme::semibold_font_for(ui, metrics::FONT_MD)
+        } else {
+            FontId::proportional(metrics::FONT_MD)
+        };
+        let title_galley = ui.fonts(|f| f.layout_no_wrap(text.to_string(), font, fg));
         let text_y = rect.center().y - title_galley.size().y * 0.5;
         ui.painter()
             .galley(pos2(rect.left() + 10.0, text_y), title_galley, fg);
@@ -384,7 +478,11 @@ pub fn sidebar_nav_item(
                 palette.text_muted
             };
             let count_galley = ui.fonts(|f| {
-                f.layout_no_wrap(format!("{n}"), egui::FontId::proportional(11.5), count_fg)
+                f.layout_no_wrap(
+                    format!("{n}"),
+                    FontId::monospace(metrics::FONT_XS),
+                    count_fg,
+                )
             });
             let cx = rect.right() - 8.0 - count_galley.size().x;
             let cy = rect.center().y - count_galley.size().y * 0.5;
@@ -403,9 +501,9 @@ pub fn icon_text_button(
     active: bool,
 ) -> egui::Response {
     let enabled = ui.is_enabled();
-    let font = egui::FontId::proportional(12.5);
+    let font = FontId::proportional(metrics::FONT_MD);
     let fg = if !enabled {
-        palette.text_disabled
+        palette.disabled_fg_for_faded_ui()
     } else {
         palette.text_primary
     };
@@ -419,32 +517,38 @@ pub fn icon_text_button(
     let gap = if galley.is_some() { 5.0_f32 } else { 0.0_f32 };
     let text_w = galley.as_ref().map(|g| g.size().x).unwrap_or(0.0);
     let w = pad_x * 2.0 + icon_sz + gap + text_w;
-    let h = 24.0_f32;
+    let h = metrics::CONTROL_H;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, h), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         if active && enabled {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(3), palette.bg_selected);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_selected,
+            );
             ui.painter().rect_stroke(
                 rect,
-                CornerRadius::same(3),
-                Stroke::new(1.0_f32, palette.accent),
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                Stroke::new(metrics::STROKE_UI, palette.accent),
                 egui::StrokeKind::Middle,
             );
         } else if enabled && resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(3), palette.bg_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
             ui.painter().rect_stroke(
                 rect,
-                CornerRadius::same(3),
-                Stroke::new(1.0_f32, palette.border),
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                Stroke::new(metrics::STROKE_UI, palette.border),
                 egui::StrokeKind::Middle,
             );
         }
         let icon_color = if !enabled {
-            palette.text_disabled
+            palette.disabled_fg_for_faded_ui()
         } else if active {
-            palette.accent_hover
+            palette.accent_text
         } else {
             palette.text_muted
         };
@@ -464,23 +568,58 @@ pub fn icon_text_button(
     resp
 }
 
+fn hover_shade(color: Color32, is_dark: bool) -> Color32 {
+    if is_dark {
+        Color32::from_rgba_unmultiplied(
+            color.r().saturating_add(16),
+            color.g().saturating_add(14),
+            color.b().saturating_add(14),
+            color.a(),
+        )
+    } else {
+        Color32::from_rgba_unmultiplied(
+            color.r().saturating_sub(18),
+            color.g().saturating_sub(14),
+            color.b().saturating_sub(14),
+            color.a(),
+        )
+    }
+}
+
 pub fn primary_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Response {
     let enabled = ui.is_enabled();
-    let (fill, stroke_col, fg) = if enabled {
-        (palette.accent, palette.accent, palette.text_on_accent)
+    let fg = if enabled {
+        palette.text_on_accent
     } else {
-        (
-            palette.bg_elevated,
-            palette.border,
-            palette.disabled_fg_for_faded_ui(),
-        )
+        palette.disabled_fg_for_faded_ui()
     };
-    let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(fg))
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, stroke_col))
-        .corner_radius(CornerRadius::same(3))
-        .min_size(Vec2::new(0.0, 24.0));
-    ui.add(btn)
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        if enabled {
+            w.inactive.weak_bg_fill = palette.accent;
+            w.inactive.bg_fill = palette.accent;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent);
+            w.hovered.weak_bg_fill = palette.accent_hover;
+            w.hovered.bg_fill = palette.accent_hover;
+            w.hovered.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent_hover);
+            w.active.weak_bg_fill = palette.accent_hover;
+            w.active.bg_fill = palette.accent_hover;
+            w.active.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent_hover);
+        } else {
+            w.inactive.weak_bg_fill = palette.bg_elevated;
+            w.inactive.bg_fill = palette.bg_elevated;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border);
+        }
+        let btn = egui::Button::new(
+            RichText::new(text)
+                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                .color(fg),
+        )
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .min_size(Vec2::new(0.0, metrics::CONTROL_H));
+        ui.add(btn)
+    })
+    .inner
 }
 
 pub fn secondary_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Response {
@@ -490,65 +629,268 @@ pub fn secondary_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Res
     } else {
         palette.disabled_fg_for_faded_ui()
     };
-    let btn = egui::Button::new(RichText::new(text).size(12.5).color(fg))
-        .fill(palette.bg_elevated)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(3))
-        .min_size(Vec2::new(0.0, 24.0));
-    ui.add(btn)
+    let (rest_fill, rest_stroke) = if !palette.mode.is_dark() && enabled {
+        (palette.bg_surface, palette.border_strong)
+    } else {
+        (palette.bg_elevated, palette.border)
+    };
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.inactive.weak_bg_fill = rest_fill;
+        w.inactive.bg_fill = rest_fill;
+        w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, rest_stroke);
+        w.hovered.weak_bg_fill = palette.bg_hover;
+        w.hovered.bg_fill = palette.bg_hover;
+        w.hovered.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border_strong);
+        w.active.weak_bg_fill = palette.bg_selected;
+        w.active.bg_fill = palette.bg_selected;
+        w.active.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent);
+        let btn = egui::Button::new(RichText::new(text).size(metrics::FONT_MD).color(fg))
+            .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+            .min_size(Vec2::new(0.0, metrics::CONTROL_H));
+        ui.add(btn)
+    })
+    .inner
 }
 
 pub fn ghost_button(ui: &mut Ui, palette: &Palette, text: &str, active: bool) -> egui::Response {
     let enabled = ui.is_enabled();
-    let fill = if active && enabled {
-        palette.bg_selected
-    } else {
-        Color32::TRANSPARENT
-    };
-    let stroke = if active && enabled {
-        Stroke::new(1.0_f32, palette.accent)
-    } else {
-        Stroke::NONE
-    };
     let fg = if enabled {
         palette.text_primary
     } else {
         palette.disabled_fg_for_faded_ui()
     };
-    let btn = egui::Button::new(RichText::new(text).size(12.5).color(fg))
-        .fill(fill)
-        .stroke(stroke)
-        .corner_radius(CornerRadius::same(3))
-        .min_size(Vec2::new(0.0, 24.0));
-    ui.add(btn)
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        if active && enabled {
+            w.inactive.weak_bg_fill = palette.bg_selected;
+            w.inactive.bg_fill = palette.bg_selected;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent);
+        } else {
+            w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            w.inactive.bg_fill = Color32::TRANSPARENT;
+            w.inactive.bg_stroke = Stroke::NONE;
+        }
+        w.hovered.weak_bg_fill = palette.bg_hover;
+        w.hovered.bg_fill = palette.bg_hover;
+        w.hovered.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border);
+        w.active.weak_bg_fill = palette.bg_selected;
+        w.active.bg_fill = palette.bg_selected;
+        w.active.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.accent);
+        let btn = egui::Button::new(RichText::new(text).size(metrics::FONT_MD).color(fg))
+            .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+            .min_size(Vec2::new(0.0, metrics::CONTROL_H));
+        ui.add(btn)
+    })
+    .inner
 }
 
+/// L2 destructive action button: transparent at rest with `1px` soft danger stroke & danger text;
+/// fills `danger_soft` on hover.
 pub fn danger_button(ui: &mut Ui, palette: &Palette, text: &str) -> egui::Response {
     let enabled = ui.is_enabled();
-    let (fill, stroke_col, fg) = if enabled {
-        let (_, bright_danger) = BadgeTone::Danger.colors(palette);
-        (palette.danger_soft, bright_danger, bright_danger)
+    let fg = if enabled {
+        palette.danger
     } else {
-        (
-            palette.bg_elevated,
-            palette.border,
-            palette.disabled_fg_for_faded_ui(),
-        )
+        palette.disabled_fg_for_faded_ui()
     };
-    let btn = egui::Button::new(RichText::new(text).size(12.5).strong().color(fg))
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, stroke_col))
-        .corner_radius(CornerRadius::same(3))
-        .min_size(Vec2::new(0.0, 24.0));
-    ui.add(btn)
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        if enabled {
+            let soft_stroke = Stroke::new(metrics::STROKE_UI, palette.danger.linear_multiply(0.65));
+            let strong_stroke = Stroke::new(metrics::STROKE_UI, palette.danger);
+            w.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            w.inactive.bg_fill = Color32::TRANSPARENT;
+            w.inactive.bg_stroke = soft_stroke;
+            w.hovered.weak_bg_fill = palette.danger_soft;
+            w.hovered.bg_fill = palette.danger_soft;
+            w.hovered.bg_stroke = strong_stroke;
+            w.active.weak_bg_fill = palette.danger_soft;
+            w.active.bg_fill = palette.danger_soft;
+            w.active.bg_stroke = strong_stroke;
+        } else {
+            w.inactive.weak_bg_fill = palette.bg_elevated;
+            w.inactive.bg_fill = palette.bg_elevated;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border);
+        }
+        let btn = egui::Button::new(
+            RichText::new(text)
+                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                .color(fg),
+        )
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .min_size(Vec2::new(0.0, metrics::CONTROL_H));
+        ui.add(btn)
+    })
+    .inner
 }
 
-pub fn toolbar_frame(palette: &Palette) -> Frame {
-    Frame::NONE
-        .fill(palette.bg_surface)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(8, 5))
+/// L3 final-confirmation destructive button (solid `palette.danger` fill + white text).
+/// Strictly reserved for `confirm_dialog_window` and inline kill/uninstall confirmation bars.
+pub fn danger_primary_button(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
+    let enabled = ui.is_enabled();
+    let fg = if enabled {
+        palette.text_on_accent
+    } else {
+        palette.disabled_fg_for_faded_ui()
+    };
+    let hover_bg = hover_shade(palette.danger, palette.mode.is_dark());
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        if enabled {
+            w.inactive.weak_bg_fill = palette.danger;
+            w.inactive.bg_fill = palette.danger;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.danger);
+            w.hovered.weak_bg_fill = hover_bg;
+            w.hovered.bg_fill = hover_bg;
+            w.hovered.bg_stroke = Stroke::new(metrics::STROKE_UI, hover_bg);
+            w.active.weak_bg_fill = hover_bg;
+            w.active.bg_fill = hover_bg;
+            w.active.bg_stroke = Stroke::new(metrics::STROKE_UI, hover_bg);
+        } else {
+            w.inactive.weak_bg_fill = palette.bg_elevated;
+            w.inactive.bg_fill = palette.bg_elevated;
+            w.inactive.bg_stroke = Stroke::new(metrics::STROKE_UI, palette.border);
+        }
+        let btn = egui::Button::new(
+            RichText::new(label)
+                .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                .color(fg),
+        )
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .min_size(Vec2::new(0.0, metrics::CONTROL_H));
+        ui.add(btn)
+    })
+    .inner
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmTone {
+    Primary,
+    Danger,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmDialogOutcome {
+    Open,
+    Confirmed,
+    Cancelled,
+}
+
+pub struct ConfirmDialogSpec<'a> {
+    pub id: Id,
+    pub title: &'a str,
+    pub confirm_label: &'a str,
+    pub cancel_label: &'a str,
+    pub tone: ConfirmTone,
+    pub busy: bool,
+    pub busy_label: Option<&'a str>,
+    pub error: Option<&'a str>,
+}
+
+/// Modal confirmation dialog in `Order::Middle` with backdrop + per-frame `move_to_top`.
+/// - Never elevates to `Order::Foreground`, preserving `ComboBox`/popup Z-order.
+/// - `ConfirmTone::Danger` disables bare `Enter` confirm and renders `danger_primary_button`.
+/// - `busy == true` disables `Esc` cancel and disables action buttons with an inline spinner.
+pub fn confirm_dialog_window(
+    ctx: &egui::Context,
+    palette: &Palette,
+    spec: &ConfirmDialogSpec<'_>,
+    add_body: impl FnOnce(&mut Ui),
+) -> ConfirmDialogOutcome {
+    let screen = ctx.screen_rect();
+    let shade = Color32::from_black_alpha(if palette.mode.is_dark() { 108 } else { 56 });
+    egui::Area::new(spec.id.with("backdrop"))
+        .order(Order::Middle)
+        .fixed_pos(screen.min)
+        .interactable(true)
+        .show(ctx, |ui| {
+            ui.allocate_rect(screen, egui::Sense::click());
+            ui.painter().rect_filled(screen, 0.0, shade);
+        });
+
+    let win_w = (screen.width() - 24.0).clamp(280.0, 430.0);
+    let mut keep_open = true;
+    let mut confirm = false;
+    let mut cancel = false;
+
+    let mut win = egui::Window::new(spec.title)
+        .id(spec.id)
+        .order(Order::Middle)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(win_w)
+        .min_width(win_w)
+        .max_width(win_w)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO);
+    if !spec.busy {
+        win = win.open(&mut keep_open);
+    }
+
+    let win_resp = win.show(ctx, |ui| {
+        if let Some(err) = spec.error {
+            let _ = error_banner(ui, palette, err);
+            ui.add_space(6.0);
+        }
+        add_body(ui);
+        ui.add_space(10.0);
+        hline(ui, palette);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if spec.busy {
+                ui.spinner();
+                ui.label(
+                    RichText::new(spec.busy_label.unwrap_or("处理中..."))
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                );
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let confirm_resp = ui
+                    .add_enabled_ui(!spec.busy, |ui| match spec.tone {
+                        ConfirmTone::Danger => {
+                            danger_primary_button(ui, palette, spec.confirm_label)
+                        }
+                        ConfirmTone::Primary => primary_button(ui, palette, spec.confirm_label),
+                    })
+                    .inner;
+                if confirm_resp.clicked() {
+                    confirm = true;
+                }
+                let cancel_resp = ui
+                    .add_enabled_ui(!spec.busy, |ui| {
+                        secondary_button(ui, palette, spec.cancel_label)
+                    })
+                    .inner;
+                if cancel_resp.clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    });
+
+    if let Some(inner) = win_resp {
+        ctx.move_to_top(inner.response.layer_id);
+    }
+
+    if !spec.busy {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            cancel = true;
+        } else if spec.tone != ConfirmTone::Danger
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            confirm = true;
+        }
+    }
+
+    if confirm {
+        ConfirmDialogOutcome::Confirmed
+    } else if cancel || !keep_open {
+        ConfirmDialogOutcome::Cancelled
+    } else {
+        ConfirmDialogOutcome::Open
+    }
 }
 
 pub use crate::ui::state::truncate_middle;
@@ -581,8 +923,8 @@ pub fn code_block_highlighted(
     let target_h = max_height.max(80.0);
     Frame::NONE
         .fill(palette.code_bg)
-        .stroke(Stroke::new(1.0_f32, palette.border))
-        .corner_radius(CornerRadius::same(4))
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
         .inner_margin(Margin::same(0))
         .show(ui, |ui| {
             Frame::NONE
@@ -593,8 +935,7 @@ pub fn code_block_highlighted(
                         if let Some(t) = title {
                             ui.label(
                                 RichText::new(t)
-                                    .size(11.5)
-                                    .strong()
+                                    .font(theme::semibold_font_for(ui, metrics::FONT_SM))
                                     .color(palette.text_primary),
                             );
                         }
@@ -630,7 +971,7 @@ pub fn code_block_highlighted(
                                     buf,
                                     &lang_owned,
                                     effective_w,
-                                    12.5,
+                                    metrics::FONT_SM,
                                 );
                                 ui.fonts(|f| f.layout_job(job))
                             };
@@ -646,303 +987,494 @@ pub fn code_block_highlighted(
         });
 }
 
-/// Build a lightweight syntax-colored `LayoutJob` for Java/C#/PHP/ASP/YAML/JSON/SQL snippets.
+/// Maximum byte length eligible for token-level syntax highlighting before falling back to plain monospace.
+pub const SYNTAX_HIGHLIGHT_MAX_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodeLang {
+    #[default]
+    Auto,
+    Yaml,
+    Json,
+    CStyle,
+    Plain,
+}
+
+pub fn detect_code_lang(hint: &str) -> CodeLang {
+    let lower = hint.trim().to_ascii_lowercase();
+    if lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".profile") {
+        CodeLang::Yaml
+    } else if lower.ends_with(".json") {
+        CodeLang::Json
+    } else if lower.ends_with(".jsp")
+        || lower.ends_with(".jspx")
+        || lower.ends_with(".java")
+        || lower.ends_with(".php")
+        || lower.ends_with(".cs")
+        || lower.ends_with(".ashx")
+        || lower.ends_with(".aspx")
+        || lower.ends_with(".asp")
+        || lower.ends_with(".js")
+        || lower.ends_with(".mjs")
+        || lower.ends_with(".template")
+        || lower.ends_with(".tpl")
+    {
+        CodeLang::CStyle
+    } else if lower.ends_with(".txt") {
+        CodeLang::Plain
+    } else {
+        CodeLang::Auto
+    }
+}
+
+struct SyntaxColors {
+    normal: Color32,
+    keyword: Color32,
+    ty: Color32,
+    string: Color32,
+    comment: Color32,
+    tag: Color32,
+    number: Color32,
+    key: Color32,
+}
+
+impl SyntaxColors {
+    fn from_palette(palette: &Palette) -> Self {
+        if palette.mode.is_dark() {
+            Self {
+                normal: palette.code_fg,
+                keyword: Color32::from_rgb(0xcf, 0x8e, 0x6d),
+                ty: Color32::from_rgb(0x6f, 0xaf, 0xbd),
+                string: Color32::from_rgb(0x6a, 0xab, 0x73),
+                comment: Color32::from_rgb(0x7a, 0x7e, 0x85),
+                tag: Color32::from_rgb(0xd5, 0xb7, 0x78),
+                number: Color32::from_rgb(0x2a, 0xac, 0xb8),
+                key: Color32::from_rgb(0x56, 0xa8, 0xf5),
+            }
+        } else {
+            Self {
+                normal: palette.code_fg,
+                keyword: Color32::from_rgb(0x00, 0x33, 0xb3),
+                ty: Color32::from_rgb(0x00, 0x62, 0x7a),
+                string: Color32::from_rgb(0x06, 0x7d, 0x17),
+                comment: Color32::from_rgb(0x6e, 0x76, 0x81),
+                tag: Color32::from_rgb(0x9e, 0x6a, 0x03),
+                number: Color32::from_rgb(0x17, 0x50, 0xeb),
+                key: Color32::from_rgb(0x87, 0x10, 0x94),
+            }
+        }
+    }
+}
+
+fn push_span(job: &mut LayoutJob, text: &str, font: &FontId, color: Color32) {
+    if !text.is_empty() {
+        job.append(text, 0.0, TextFormat::simple(font.clone(), color));
+    }
+}
+
+fn is_cstyle_keyword(w: &str) -> bool {
+    matches!(
+        w,
+        "try"
+            | "catch"
+            | "finally"
+            | "if"
+            | "else"
+            | "return"
+            | "for"
+            | "while"
+            | "do"
+            | "switch"
+            | "case"
+            | "break"
+            | "continue"
+            | "new"
+            | "class"
+            | "public"
+            | "private"
+            | "protected"
+            | "static"
+            | "final"
+            | "void"
+            | "var"
+            | "let"
+            | "const"
+            | "function"
+            | "async"
+            | "await"
+            | "echo"
+            | "eval"
+            | "using"
+            | "namespace"
+            | "import"
+            | "package"
+            | "extends"
+            | "implements"
+            | "throw"
+            | "throws"
+            | "true"
+            | "false"
+            | "null"
+            | "nil"
+            | "this"
+            | "byte"
+            | "int"
+            | "long"
+            | "boolean"
+            | "bool"
+            | "string"
+            | "object"
+            | "foreach"
+            | "in"
+            | "require"
+            | "module"
+            | "exports"
+    )
+}
+
+fn is_cstyle_builtin_type(w: &str) -> bool {
+    matches!(
+        w,
+        "String"
+            | "Object"
+            | "Class"
+            | "Thread"
+            | "Throwable"
+            | "Exception"
+            | "Integer"
+            | "ClassLoader"
+            | "ByteArrayOutputStream"
+            | "InputStream"
+            | "Method"
+            | "System"
+            | "Convert"
+            | "Encoding"
+            | "Assembly"
+            | "HttpContext"
+            | "Buffer"
+            | "require"
+            | "request"
+            | "response"
+            | "application"
+            | "pageContext"
+            | "session"
+            | "out"
+            | "Request"
+            | "Response"
+            | "Server"
+    )
+}
+
+fn highlight_yaml_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('#') {
+        push_span(job, line, font, c.comment);
+        return;
+    }
+    if let Some(colon_idx) = line.find(':') {
+        let before = &line[..colon_idx];
+        let is_key = !before.trim().is_empty()
+            && !before.trim_start().starts_with('"')
+            && !before.trim_start().starts_with('\'');
+        if is_key {
+            let lead_ws_len = before.len() - before.trim_start().len();
+            if lead_ws_len > 0 {
+                push_span(job, &before[..lead_ws_len], font, c.normal);
+            }
+            let key_part = &before[lead_ws_len..];
+            if let Some(rest_after_dash) = key_part.strip_prefix("- ") {
+                push_span(job, "- ", font, c.tag);
+                push_span(job, rest_after_dash, font, c.key);
+            } else {
+                push_span(job, key_part, font, c.key);
+            }
+            push_span(job, ":", font, c.normal);
+            highlight_yaml_value(job, &line[colon_idx + 1..], font, c);
+            return;
+        }
+    }
+    if let Some(idx) = line.find("- ") {
+        if line[..idx].chars().all(char::is_whitespace) {
+            push_span(job, &line[..idx], font, c.normal);
+            push_span(job, "- ", font, c.tag);
+            highlight_yaml_value(job, &line[idx + 2..], font, c);
+            return;
+        }
+    }
+    highlight_yaml_value(job, line, font, c);
+}
+
+fn highlight_yaml_value(job: &mut LayoutJob, val: &str, font: &FontId, c: &SyntaxColors) {
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        push_span(job, val, font, c.normal);
+        return;
+    }
+    if val.contains("@@@CHANNEL") {
+        let mut rest = val;
+        while let Some(pos) = rest.find("@@@CHANNEL") {
+            push_span(job, &rest[..pos], font, c.string);
+            push_span(job, "@@@CHANNEL", font, c.tag);
+            rest = &rest[pos + "@@@CHANNEL".len()..];
+        }
+        push_span(job, rest, font, c.string);
+        return;
+    }
+    if (trimmed.starts_with('"') && trimmed.ends_with('"'))
+        || (trimmed.starts_with('\'') && trimmed.ends_with('\''))
+    {
+        push_span(job, val, font, c.string);
+    } else if matches!(trimmed, "true" | "false" | "null" | "~")
+        || trimmed.chars().all(|ch| ch.is_ascii_digit())
+    {
+        push_span(job, val, font, c.number);
+    } else if val.contains("->") {
+        let mut rest = val;
+        while let Some(pos) = rest.find("->") {
+            push_span(job, &rest[..pos], font, c.ty);
+            push_span(job, "->", font, c.keyword);
+            rest = &rest[pos + 2..];
+        }
+        push_span(job, rest, font, c.ty);
+    } else {
+        push_span(job, val, font, c.string);
+    }
+}
+
+fn highlight_json_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            let after = line[i..].trim_start();
+            let color = if after.starts_with(':') {
+                c.key
+            } else {
+                c.string
+            };
+            push_span(job, &line[start..i], font, color);
+        } else if b.is_ascii_digit()
+            || (b == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
+        {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_digit()
+                    || matches!(bytes[i], b'.' | b'e' | b'E' | b'+' | b'-'))
+            {
+                i += 1;
+            }
+            push_span(job, &line[start..i], font, c.number);
+        } else if line[i..].starts_with("true")
+            || line[i..].starts_with("false")
+            || line[i..].starts_with("null")
+        {
+            let kw = if line[i..].starts_with("false") { 5 } else { 4 };
+            push_span(job, &line[i..i + kw], font, c.keyword);
+            i += kw;
+        } else {
+            let ch = line[i..].chars().next().unwrap_or(' ');
+            let next = i + ch.len_utf8();
+            let color = if matches!(ch, '{' | '}' | '[' | ']') {
+                c.tag
+            } else {
+                c.normal
+            };
+            push_span(job, &line[i..next], font, color);
+            i = next;
+        }
+    }
+}
+
+fn highlight_cstyle_line(job: &mut LayoutJob, line: &str, font: &FontId, c: &SyntaxColors) {
+    let bytes = line.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let rest = &line[i..];
+        if rest.starts_with("//") {
+            push_span(job, rest, font, c.comment);
+            return;
+        }
+        if let Some(after_open) = rest.strip_prefix("/*") {
+            if let Some(end) = after_open.find("*/") {
+                let stop = i + 2 + end + 2;
+                push_span(job, &line[i..stop], font, c.comment);
+                i = stop;
+            } else {
+                push_span(job, rest, font, c.comment);
+                return;
+            }
+            continue;
+        }
+        let mut matched_tag = false;
+        for tag in ["<%@", "<%=", "<%", "%>", "<?php", "<?=", "?>"] {
+            if rest.starts_with(tag) {
+                push_span(job, tag, font, c.tag);
+                i += tag.len();
+                matched_tag = true;
+                break;
+            }
+        }
+        if matched_tag {
+            continue;
+        }
+        if let Some(after_open) = rest.strip_prefix("{{") {
+            if let Some(end) = after_open.find("}}") {
+                let stop = i + 2 + end + 2;
+                push_span(job, &line[i..stop], font, c.tag);
+                i = stop;
+                continue;
+            }
+        }
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            push_span(job, &line[start..i], font, c.string);
+        } else if b.is_ascii_alphabetic() || b == b'_' || b == b'$' {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'$')
+            {
+                i += 1;
+            }
+            let word = &line[start..i];
+            let color = if is_cstyle_keyword(word) {
+                c.keyword
+            } else if is_cstyle_builtin_type(word) {
+                c.ty
+            } else {
+                c.normal
+            };
+            push_span(job, word, font, color);
+        } else if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_hexdigit() || matches!(bytes[i], b'x' | b'X' | b'.' | b'L'))
+            {
+                i += 1;
+            }
+            push_span(job, &line[start..i], font, c.number);
+        } else {
+            let ch = rest.chars().next().unwrap_or(' ');
+            let next = i + ch.len_utf8();
+            push_span(job, &line[i..next], font, c.normal);
+            i = next;
+        }
+    }
+}
+
+/// Build a JetBrains-palette syntax-highlighted `LayoutJob`.
+/// Automatically falls back to plain monospace when `text.len() > SYNTAX_HIGHLIGHT_MAX_BYTES` (64KB).
+pub fn build_syntax_layout_job(
+    text: &str,
+    lang: CodeLang,
+    font: FontId,
+    palette: &Palette,
+    wrap_width: f32,
+) -> LayoutJob {
+    if text.len() > SYNTAX_HIGHLIGHT_MAX_BYTES {
+        let mut job = LayoutJob::simple(text.to_owned(), font, palette.code_fg, wrap_width);
+        job.wrap.max_width = wrap_width;
+        return job;
+    }
+
+    let resolved = match lang {
+        CodeLang::Auto => {
+            let trimmed = text.trim_start();
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                CodeLang::Json
+            } else if trimmed.starts_with("supportPayload:")
+                || trimmed.starts_with("name:")
+                || trimmed.starts_with("request:")
+            {
+                CodeLang::Yaml
+            } else {
+                CodeLang::CStyle
+            }
+        }
+        other => other,
+    };
+
+    if resolved == CodeLang::Plain {
+        let mut job = LayoutJob::simple(text.to_owned(), font, palette.code_fg, wrap_width);
+        job.wrap.max_width = wrap_width;
+        return job;
+    }
+
+    let colors = SyntaxColors::from_palette(palette);
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width;
+    let lines: Vec<&str> = text.split('\n').collect();
+    for (idx, line) in lines.iter().enumerate() {
+        match resolved {
+            CodeLang::Yaml => highlight_yaml_line(&mut job, line, &font, &colors),
+            CodeLang::Json => highlight_json_line(&mut job, line, &font, &colors),
+            CodeLang::CStyle | CodeLang::Auto => {
+                highlight_cstyle_line(&mut job, line, &font, &colors)
+            }
+            CodeLang::Plain => push_span(&mut job, line, &font, colors.normal),
+        }
+        if idx + 1 < lines.len() {
+            push_span(&mut job, "\n", &font, colors.normal);
+        }
+    }
+    job
+}
+
+/// Thin compatibility wrapper delegating to `build_syntax_layout_job`.
 pub fn highlight_code_layout_job(
     palette: &Palette,
     text: &str,
     lang: &str,
     wrap_width: f32,
     font_size: f32,
-) -> egui::text::LayoutJob {
-    let mut job = egui::text::LayoutJob::default();
-    job.wrap.max_width = wrap_width;
-
-    let font_id = egui::FontId::monospace(font_size);
-    let make_fmt = |color: Color32| egui::TextFormat {
-        font_id: font_id.clone(),
-        color,
-        ..Default::default()
+) -> LayoutJob {
+    let code_lang = match lang.trim().to_ascii_lowercase().as_str() {
+        "plain" | "text" | "txt" | "log" => CodeLang::Plain,
+        "yaml" | "yml" | "profile" => CodeLang::Yaml,
+        "json" => CodeLang::Json,
+        "java" | "jsp" | "jspx" | "php" | "cs" | "csharp" | "c#" | "ashx" | "aspx" | "asp"
+        | "js" | "mjs" | "ts" | "c" | "cpp" | "cstyle" | "template" | "tpl" | "sql" => {
+            CodeLang::CStyle
+        }
+        "" | "auto" => CodeLang::Auto,
+        other => detect_code_lang(other),
     };
-
-    let normal_col = palette.code_fg;
-    let (comment_col, string_col, kw_col, key_col, num_col, dir_col) = if palette.mode.is_dark() {
-        (
-            Color32::from_rgb(0x7c, 0x87, 0x94),
-            Color32::from_rgb(0xce, 0x91, 0x78),
-            Color32::from_rgb(0x56, 0x9c, 0xd6),
-            Color32::from_rgb(0x79, 0xc0, 0xff),
-            Color32::from_rgb(0xb5, 0xce, 0xa8),
-            Color32::from_rgb(0xdc, 0xdc, 0xaa),
-        )
-    } else {
-        (
-            Color32::from_rgb(0x5c, 0x6f, 0x5c),
-            Color32::from_rgb(0xa3, 0x15, 0x15),
-            Color32::from_rgb(0x00, 0x33, 0xb3),
-            Color32::from_rgb(0x04, 0x51, 0xa5),
-            Color32::from_rgb(0x09, 0x86, 0x58),
-            Color32::from_rgb(0x79, 0x5e, 0x26),
-        )
-    };
-
-    let plain_mode = matches!(lang, "plain" | "text" | "log" | "");
-    if plain_mode {
-        job.append(text, 0.0, make_fmt(normal_col));
-        return job;
-    }
-
-    let is_yaml = matches!(lang, "yaml" | "yml");
-    let is_json = lang == "json";
-    let hash_comments = is_yaml || matches!(lang, "sh" | "bash" | "py" | "python" | "auto");
-
-    for raw_line in text.split_inclusive('\n') {
-        let (line, newline) = if let Some(stripped) = raw_line.strip_suffix('\n') {
-            (stripped, "\n")
-        } else {
-            (raw_line, "")
-        };
-
-        let trimmed = line.trim_start();
-        if (hash_comments && trimmed.starts_with('#'))
-            || trimmed.starts_with("//")
-            || trimmed.starts_with("--")
-        {
-            job.append(line, 0.0, make_fmt(comment_col));
-            if !newline.is_empty() {
-                job.append(newline, 0.0, make_fmt(normal_col));
-            }
-            continue;
-        }
-
-        let mut cursor = 0usize;
-        if is_yaml {
-            if let Some(colon_pos) = line.find(':') {
-                let prefix = &line[..colon_pos];
-                let after = &line[colon_pos..];
-                let prefix_trim = prefix.trim_start();
-                let key_part = prefix_trim.strip_prefix("- ").unwrap_or(prefix_trim);
-                if !key_part.is_empty()
-                    && !key_part.contains(' ')
-                    && !key_part.starts_with('"')
-                    && !key_part.starts_with('\'')
-                    && (after == ":" || after.starts_with(": "))
-                {
-                    let key_start = prefix.len() - key_part.len();
-                    if key_start > 0 {
-                        job.append(&line[..key_start], 0.0, make_fmt(normal_col));
-                    }
-                    job.append(key_part, 0.0, make_fmt(key_col));
-                    job.append(":", 0.0, make_fmt(normal_col));
-                    cursor = colon_pos + 1;
-                }
-            }
-        }
-
-        let rest = &line[cursor..];
-        let mut idx = 0usize;
-        let bytes = rest.as_bytes();
-        while idx < rest.len() {
-            let b = bytes[idx];
-            if b == b'/' && idx + 1 < rest.len() && bytes[idx + 1] == b'/' {
-                job.append(&rest[idx..], 0.0, make_fmt(comment_col));
-                break;
-            }
-            if hash_comments && b == b'#' && (idx == 0 || bytes[idx - 1].is_ascii_whitespace()) {
-                job.append(&rest[idx..], 0.0, make_fmt(comment_col));
-                break;
-            }
-            if b == b'"' || b == b'\'' {
-                let quote = b;
-                let start = idx;
-                idx += 1;
-                let mut escaped = false;
-                while idx < rest.len() {
-                    let ch = rest[idx..].chars().next().unwrap_or('\0');
-                    let clen = ch.len_utf8();
-                    idx += clen;
-                    if escaped {
-                        escaped = false;
-                    } else if ch == '\\' {
-                        escaped = true;
-                    } else if ch as u32 == quote as u32 {
-                        break;
-                    }
-                }
-                let tok = &rest[start..idx];
-                let col = if is_json && rest[idx..].trim_start().starts_with(':') {
-                    key_col
-                } else {
-                    string_col
-                };
-                job.append(tok, 0.0, make_fmt(col));
-                continue;
-            }
-            if b == b'<'
-                && (rest[idx..].starts_with("<%")
-                    || rest[idx..].starts_with("<?php")
-                    || rest[idx..].starts_with("<?="))
-            {
-                let len = if rest[idx..].starts_with("<?php") {
-                    5
-                } else if rest[idx..].starts_with("<?=") {
-                    3
-                } else {
-                    2
-                };
-                job.append(&rest[idx..idx + len], 0.0, make_fmt(dir_col));
-                idx += len;
-                continue;
-            }
-            if (b == b'%' || b == b'?') && idx + 1 < rest.len() && bytes[idx + 1] == b'>' {
-                job.append(&rest[idx..idx + 2], 0.0, make_fmt(dir_col));
-                idx += 2;
-                continue;
-            }
-            if b == b'@' && idx + 1 < rest.len() && bytes[idx + 1].is_ascii_alphabetic() {
-                let start = idx;
-                idx += 1;
-                while idx < rest.len() && (bytes[idx].is_ascii_alphanumeric() || bytes[idx] == b'_')
-                {
-                    idx += 1;
-                }
-                job.append(&rest[start..idx], 0.0, make_fmt(dir_col));
-                continue;
-            }
-            if b.is_ascii_alphabetic() || b == b'_' {
-                let start = idx;
-                while idx < rest.len() && (bytes[idx].is_ascii_alphanumeric() || bytes[idx] == b'_')
-                {
-                    idx += 1;
-                }
-                let word = &rest[start..idx];
-                let col = if is_code_keyword(word) {
-                    kw_col
-                } else {
-                    normal_col
-                };
-                job.append(word, 0.0, make_fmt(col));
-                continue;
-            }
-            if b.is_ascii_digit() {
-                let start = idx;
-                while idx < rest.len()
-                    && (bytes[idx].is_ascii_hexdigit()
-                        || bytes[idx] == b'x'
-                        || bytes[idx] == b'X'
-                        || bytes[idx] == b'.')
-                {
-                    idx += 1;
-                }
-                job.append(&rest[start..idx], 0.0, make_fmt(num_col));
-                continue;
-            }
-
-            let start = idx;
-            let ch = rest[idx..].chars().next().unwrap_or(' ');
-            idx += ch.len_utf8();
-            while idx < rest.len() {
-                let nb = bytes[idx];
-                if nb == b'"'
-                    || nb == b'\''
-                    || nb == b'/'
-                    || nb == b'<'
-                    || nb == b'%'
-                    || nb == b'?'
-                    || nb == b'@'
-                    || nb == b'#'
-                    || nb.is_ascii_alphanumeric()
-                    || nb == b'_'
-                {
-                    break;
-                }
-                let nch = rest[idx..].chars().next().unwrap_or(' ');
-                idx += nch.len_utf8();
-            }
-            job.append(&rest[start..idx], 0.0, make_fmt(normal_col));
-        }
-
-        if !newline.is_empty() {
-            job.append(newline, 0.0, make_fmt(normal_col));
-        }
-    }
-
-    job
-}
-
-fn is_code_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "public"
-            | "private"
-            | "protected"
-            | "internal"
-            | "static"
-            | "final"
-            | "class"
-            | "interface"
-            | "struct"
-            | "void"
-            | "return"
-            | "if"
-            | "else"
-            | "for"
-            | "while"
-            | "switch"
-            | "case"
-            | "break"
-            | "continue"
-            | "try"
-            | "catch"
-            | "finally"
-            | "throw"
-            | "throws"
-            | "new"
-            | "import"
-            | "package"
-            | "using"
-            | "namespace"
-            | "function"
-            | "var"
-            | "let"
-            | "const"
-            | "async"
-            | "await"
-            | "require"
-            | "include"
-            | "echo"
-            | "eval"
-            | "true"
-            | "false"
-            | "null"
-            | "nil"
-            | "None"
-            | "True"
-            | "False"
-            | "String"
-            | "byte"
-            | "int"
-            | "long"
-            | "bool"
-            | "boolean"
-            | "SELECT"
-            | "FROM"
-            | "WHERE"
-            | "INSERT"
-            | "INTO"
-            | "VALUES"
-            | "UPDATE"
-            | "SET"
-            | "DELETE"
-            | "JOIN"
-            | "ORDER"
-            | "BY"
-            | "LIMIT"
-            | "select"
-            | "from"
-            | "where"
-            | "insert"
-            | "update"
-            | "delete"
+    build_syntax_layout_job(
+        text,
+        code_lang,
+        FontId::monospace(font_size),
+        palette,
+        wrap_width,
     )
 }
 
@@ -950,42 +1482,98 @@ pub fn key_value_row(ui: &mut Ui, palette: &Palette, key: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!("{key}:"))
-                .size(12.5)
+                .size(metrics::FONT_SM)
                 .color(palette.text_muted),
         );
         ui.label(
             RichText::new(value)
-                .size(12.5)
+                .size(metrics::FONT_SM)
                 .monospace()
                 .color(palette.text_primary),
         );
     });
 }
 
-/// Compact 28px error banner; returns `true` if dismissed.
+/// Compact semantic error banner with left `3px` danger bar, wrapped text, copy button, and icon close.
+/// Returns `true` if dismissed.
 pub fn error_banner(ui: &mut Ui, palette: &Palette, message: &str) -> bool {
     let mut dismissed = false;
-    let (_, fg_danger) = BadgeTone::Danger.colors(palette);
-    Frame::NONE
-        .fill(palette.danger_soft)
-        .stroke(Stroke::new(1.0_f32, fg_danger))
-        .corner_radius(CornerRadius::same(3))
-        .inner_margin(Margin::symmetric(8, 4))
+    let avail_w = ui.available_width().max(120.0);
+    let frame_resp = Frame::NONE
+        .fill(palette.bg_surface)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border_strong))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .inner_margin(Margin {
+            left: 11,
+            right: 6,
+            top: 5,
+            bottom: 5,
+        })
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("[错误]").size(12.0).strong().color(fg_danger));
-                ui.label(
-                    RichText::new(message)
-                        .size(12.5)
-                        .color(palette.text_primary),
+            let inner_w = (avail_w - 17.0).max(80.0);
+            ui.set_max_width(inner_w);
+            ui.set_min_width(inner_w);
+            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                if icon_button(ui, palette, IconKind::Close, 12.0, "关闭").clicked() {
+                    dismissed = true;
+                }
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("复制")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        )
+                        .frame(false)
+                        .min_size(vec2(0.0, metrics::CONTROL_H)),
+                    )
+                    .on_hover_text("复制错误信息")
+                    .clicked()
+                {
+                    copy_to_clipboard(ui.ctx(), message);
+                }
+                let msg_w = ui.available_width().max(40.0);
+                ui.allocate_ui_with_layout(
+                    vec2(msg_w, metrics::CONTROL_H),
+                    Layout::left_to_right(Align::Min),
+                    |ui| {
+                        ui.set_max_width(msg_w);
+                        ui.vertical(|ui| {
+                            ui.add_space(5.0);
+                            paint_icon(ui, IconKind::Alert, 13.0, palette.danger);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_max_width((msg_w - 20.0).max(24.0));
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(message)
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_primary),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    },
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("关闭").clicked() {
-                        dismissed = true;
-                    }
-                });
             });
         });
+
+    let r = frame_resp.response.rect;
+    let bar = Rect::from_min_max(
+        pos2(r.left() + 0.5, r.top() + 0.5),
+        pos2(r.left() + 3.5, r.bottom() - 0.5),
+    );
+    ui.painter().rect_filled(
+        bar,
+        CornerRadius {
+            nw: metrics::RADIUS_CTRL,
+            sw: metrics::RADIUS_CTRL,
+            ne: 0,
+            se: 0,
+        },
+        palette.danger,
+    );
     dismissed
 }
 
@@ -1069,6 +1657,10 @@ pub enum IconKind {
     Settings,
     Close,
     Check,
+    Target,
+    Cpu,
+    Layers,
+    Alert,
 }
 
 impl IconKind {
@@ -1110,6 +1702,10 @@ impl IconKind {
         IconKind::Settings,
         IconKind::Close,
         IconKind::Check,
+        IconKind::Target,
+        IconKind::Cpu,
+        IconKind::Layers,
+        IconKind::Alert,
     ];
 }
 
@@ -1126,13 +1722,12 @@ pub fn tab_icon(tab: WorkbenchTab) -> IconKind {
         WorkbenchTab::PortForward => IconKind::Forward,
         WorkbenchTab::TaskManager => IconKind::Process,
         WorkbenchTab::CodeRunner => IconKind::Code,
-        WorkbenchTab::JavaTools
-        | WorkbenchTab::JvmChildProcess
-        | WorkbenchTab::CSharpTools
-        | WorkbenchTab::BofLoader
-        | WorkbenchTab::ReflectiveDll
-        | WorkbenchTab::MemshellInjector
-        | WorkbenchTab::MemorySpider => IconKind::Shield,
+        WorkbenchTab::JavaTools | WorkbenchTab::CSharpTools => IconKind::Layers,
+        WorkbenchTab::JvmChildProcess | WorkbenchTab::BofLoader | WorkbenchTab::ReflectiveDll => {
+            IconKind::Cpu
+        }
+        WorkbenchTab::MemshellInjector => IconKind::Shield,
+        WorkbenchTab::MemorySpider => IconKind::Target,
         WorkbenchTab::Audit => IconKind::Audit,
         WorkbenchTab::Note => IconKind::Note,
     }
@@ -1147,7 +1742,7 @@ pub fn hline(ui: &mut Ui, palette: &Palette) {
             pos2(rect.left(), rect.center().y),
             pos2(rect.right(), rect.center().y),
         ],
-        Stroke::new(1.0_f32, palette.divider),
+        Stroke::new(metrics::STROKE_UI, palette.divider),
     );
 }
 
@@ -1160,7 +1755,7 @@ pub fn vline(ui: &mut Ui, palette: &Palette) {
             pos2(rect.center().x, rect.top()),
             pos2(rect.center().x, rect.bottom()),
         ],
-        Stroke::new(1.0_f32, palette.divider),
+        Stroke::new(metrics::STROKE_UI, palette.divider),
     );
 }
 
@@ -1188,16 +1783,19 @@ pub fn icon_button(
     size: f32,
     tip: &str,
 ) -> egui::Response {
-    let btn_size = Vec2::splat((size + 10.0).max(24.0));
+    let btn_size = Vec2::splat((size + 10.0).max(metrics::CONTROL_H));
     let (rect, resp) = ui.allocate_exact_size(btn_size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let enabled = ui.is_enabled();
         if enabled && resp.hovered() {
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(4), palette.bg_hover);
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(metrics::RADIUS_CTRL),
+                palette.bg_hover,
+            );
         }
         let fg = if !enabled {
-            palette.text_disabled
+            palette.disabled_fg_for_faded_ui()
         } else if resp.hovered() {
             palette.text_primary
         } else {
@@ -1209,10 +1807,10 @@ pub fn icon_button(
     resp.on_hover_text(tip)
 }
 
-/// Paint any `IconKind` vector glyph inside `rect` with `1.25px–1.6px` stroke precision.
+/// Paint any `IconKind` vector glyph inside `rect` with `1.25px–1.65px` stroke precision.
 pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Color32) {
-    let b = rect.shrink(rect.width() * 0.12);
-    let sw = (rect.width() / 14.0 * 1.25).clamp(1.15, 1.75);
+    let b = rect.shrink(rect.width() * 0.08);
+    let sw = (rect.width() / 14.0 * metrics::STROKE_ICON).clamp(metrics::STROKE_ICON, 1.65);
     let st = Stroke::new(sw, color);
     let p =
         |fx: f32, fy: f32| -> Pos2 { pos2(b.left() + b.width() * fx, b.top() + b.height() * fy) };
@@ -1221,9 +1819,11 @@ pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, c
 
     match kind {
         IconKind::Info => {
-            painter.circle_stroke(c, r * 0.92, st);
-            painter.circle_filled(p(0.5, 0.30), (sw * 0.68).max(1.0), color);
-            painter.line_segment([p(0.5, 0.46), p(0.5, 0.74)], st);
+            painter.circle_stroke(c, r * 0.90, st);
+            painter.circle_filled(p(0.50, 0.29), (sw * 0.65).max(0.95), color);
+            painter.line_segment([p(0.43, 0.46), p(0.50, 0.46)], st);
+            painter.line_segment([p(0.50, 0.46), p(0.50, 0.74)], st);
+            painter.line_segment([p(0.41, 0.74), p(0.59, 0.74)], st);
         }
         IconKind::Terminal => {
             painter.rect_stroke(
@@ -1387,15 +1987,20 @@ pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, c
             painter.line_segment([p(0.32, 0.70), p(0.56, 0.70)], st);
         }
         IconKind::Note => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(0.16, 0.14), p(0.84, 0.86)),
-                CornerRadius::same(2),
+            let pts = vec![
+                p(0.16, 0.14),
+                p(0.84, 0.14),
+                p(0.84, 0.60),
+                p(0.58, 0.86),
+                p(0.16, 0.86),
+            ];
+            painter.add(PathShape::closed_line(pts, st));
+            painter.add(PathShape::line(
+                vec![p(0.58, 0.86), p(0.58, 0.60), p(0.84, 0.60)],
                 st,
-                egui::StrokeKind::Middle,
-            );
-            painter.line_segment([p(0.32, 0.36), p(0.68, 0.36)], st);
-            painter.line_segment([p(0.32, 0.56), p(0.68, 0.56)], st);
-            painter.line_segment([p(0.32, 0.72), p(0.52, 0.72)], st);
+            ));
+            painter.line_segment([p(0.30, 0.34), p(0.70, 0.34)], st);
+            painter.line_segment([p(0.30, 0.50), p(0.52, 0.50)], st);
         }
         IconKind::Refresh => {
             let pts: Vec<Pos2> = (0..=16)
@@ -1441,11 +2046,10 @@ pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, c
             painter.add(PathShape::closed_line(pts, st));
         }
         IconKind::Stop => {
-            painter.rect_stroke(
-                Rect::from_min_max(p(0.22, 0.22), p(0.78, 0.78)),
-                CornerRadius::same(1),
-                st,
-                egui::StrokeKind::Middle,
+            painter.rect_filled(
+                Rect::from_min_max(p(0.24, 0.24), p(0.76, 0.76)),
+                CornerRadius::same(metrics::RADIUS_INSET),
+                color,
             );
         }
         IconKind::Copy => {
@@ -1573,11 +2177,13 @@ pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, c
             painter.add(PathShape::closed_line(pts, st));
         }
         IconKind::Settings => {
-            painter.circle_stroke(c, r * 0.34, st);
-            painter.circle_stroke(c, r * 0.72, st);
-            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
-                let p0 = pos2(c.x + dx * r * 0.72, c.y + dy * r * 0.72);
-                let p1 = pos2(c.x + dx * r * 0.95, c.y + dy * r * 0.95);
+            painter.circle_stroke(c, r * 0.28, st);
+            painter.circle_stroke(c, r * 0.62, st);
+            for i in 0..8 {
+                let ang = (i as f32 / 8.0) * std::f32::consts::TAU;
+                let (cs, sn) = (ang.cos(), ang.sin());
+                let p0 = pos2(c.x + cs * r * 0.62, c.y + sn * r * 0.62);
+                let p1 = pos2(c.x + cs * r * 0.90, c.y + sn * r * 0.90);
                 painter.line_segment([p0, p1], st);
             }
         }
@@ -1590,6 +2196,54 @@ pub fn paint_icon_in_rect(painter: &egui::Painter, rect: Rect, kind: IconKind, c
                 vec![p(0.18, 0.54), p(0.42, 0.78), p(0.84, 0.26)],
                 st,
             ));
+        }
+        IconKind::Target => {
+            painter.circle_stroke(c, r * 0.80, st);
+            painter.circle_stroke(c, r * 0.40, st);
+            painter.circle_filled(c, (sw * 0.65).max(0.95), color);
+            for (dx, dy) in [(0.0, -1.0), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
+                let p0 = pos2(c.x + dx * r * 0.78, c.y + dy * r * 0.78);
+                let p1 = pos2(c.x + dx * r * 0.98, c.y + dy * r * 0.98);
+                painter.line_segment([p0, p1], st);
+            }
+        }
+        IconKind::Cpu => {
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.26, 0.26), p(0.74, 0.74)),
+                CornerRadius::same(1),
+                st,
+                egui::StrokeKind::Middle,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.42, 0.42), p(0.58, 0.58)),
+                CornerRadius::ZERO,
+                st,
+                egui::StrokeKind::Middle,
+            );
+            for t in [0.38, 0.62] {
+                painter.line_segment([p(t, 0.10), p(t, 0.26)], st);
+                painter.line_segment([p(t, 0.74), p(t, 0.90)], st);
+                painter.line_segment([p(0.10, t), p(0.26, t)], st);
+                painter.line_segment([p(0.74, t), p(0.90, t)], st);
+            }
+        }
+        IconKind::Layers => {
+            let top = vec![p(0.50, 0.14), p(0.88, 0.34), p(0.50, 0.54), p(0.12, 0.34)];
+            painter.add(PathShape::closed_line(top, st));
+            painter.add(PathShape::line(
+                vec![p(0.14, 0.54), p(0.50, 0.72), p(0.86, 0.54)],
+                st,
+            ));
+            painter.add(PathShape::line(
+                vec![p(0.14, 0.72), p(0.50, 0.90), p(0.86, 0.72)],
+                st,
+            ));
+        }
+        IconKind::Alert => {
+            let tri = vec![p(0.50, 0.12), p(0.90, 0.84), p(0.10, 0.84)];
+            painter.add(PathShape::closed_line(tri, st));
+            painter.line_segment([p(0.50, 0.38), p(0.50, 0.59)], st);
+            painter.circle_filled(p(0.50, 0.71), (sw * 0.62).max(0.95), color);
         }
     }
 }
@@ -1662,5 +2316,134 @@ mod tests {
                 }
             });
         });
+    }
+
+    #[test]
+    fn confirm_dialog_and_long_error_banner_render_dark_and_light() {
+        let long_msg = format!(
+            "连接远程目标失败，返回详细异常栈：{}",
+            "ERR_UPSTREAM_TIMEOUT_SEGMENT_".repeat(12)
+        );
+        assert!(long_msg.chars().count() >= 300);
+
+        let viewport_w = 480.0_f32;
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(viewport_w, 360.0));
+
+        for mode in [theme::ThemeMode::Dark, theme::ThemeMode::Light] {
+            let ctx = egui::Context::default();
+            let _ = crate::ui::fonts::configure_fonts(&ctx);
+            theme::apply_theme(&ctx, mode);
+            let pal = theme::palette(mode);
+
+            assert_eq!(
+                BadgeTone::Info.colors(&pal),
+                (pal.accent_soft, pal.accent_text)
+            );
+
+            let huge = "String a = \"x\";\n".repeat(4500);
+            assert!(huge.len() > SYNTAX_HIGHLIGHT_MAX_BYTES);
+            let huge_job = build_syntax_layout_job(
+                &huge,
+                CodeLang::CStyle,
+                FontId::monospace(metrics::FONT_SM),
+                &pal,
+                f32::INFINITY,
+            );
+            assert_eq!(huge_job.sections.len(), 1);
+            assert_eq!(detect_code_lang("shell.tpl"), CodeLang::CStyle);
+
+            // 1) Long error banner + Danger confirm dialog with bare Enter pressed (must NOT confirm).
+            let mut banner_rect = Rect::NOTHING;
+            let mut outcome = ConfirmDialogOutcome::Open;
+            let enter_input = egui::RawInput {
+                screen_rect: Some(viewport),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(enter_input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    banner_rect = ui
+                        .scope(|ui| {
+                            let _ = error_banner(ui, &pal, &long_msg);
+                        })
+                        .response
+                        .rect;
+                });
+                let spec = ConfirmDialogSpec {
+                    id: Id::new(("test_confirm_danger", mode.as_str())),
+                    title: "确认删除目标",
+                    confirm_label: "确认删除",
+                    cancel_label: "取消",
+                    tone: ConfirmTone::Danger,
+                    busy: false,
+                    busy_label: Some("删除中..."),
+                    error: Some(&long_msg),
+                };
+                outcome = confirm_dialog_window(ctx, &pal, &spec, |ui| {
+                    ui.label("确定要移除该目标吗？");
+                });
+            });
+            assert!(
+                banner_rect.left() >= 0.0 && banner_rect.right() <= viewport_w,
+                "long error_banner overflowed viewport ({}..={} vs 0..={}) in {:?}",
+                banner_rect.left(),
+                banner_rect.right(),
+                viewport_w,
+                mode
+            );
+            assert!(
+                banner_rect.height() > 36.0,
+                "long error_banner did not wrap across multiple lines (h={}) in {:?}",
+                banner_rect.height(),
+                mode
+            );
+            assert_eq!(
+                outcome,
+                ConfirmDialogOutcome::Open,
+                "Danger confirm_dialog_window must ignore bare Enter in {:?}",
+                mode
+            );
+
+            // 2) Busy confirm dialog must ignore Escape.
+            let mut busy_outcome = ConfirmDialogOutcome::Open;
+            let esc_input = egui::RawInput {
+                screen_rect: Some(viewport),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(esc_input, |ctx| {
+                let spec = ConfirmDialogSpec {
+                    id: Id::new(("test_confirm_busy", mode.as_str())),
+                    title: "确认删除目标",
+                    confirm_label: "确认删除",
+                    cancel_label: "取消",
+                    tone: ConfirmTone::Danger,
+                    busy: true,
+                    busy_label: Some("删除中..."),
+                    error: None,
+                };
+                busy_outcome = confirm_dialog_window(ctx, &pal, &spec, |ui| {
+                    ui.label("正在删除目标...");
+                });
+            });
+            assert_eq!(
+                busy_outcome,
+                ConfirmDialogOutcome::Open,
+                "busy confirm_dialog_window must ignore Escape in {:?}",
+                mode
+            );
+        }
     }
 }

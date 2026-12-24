@@ -1,7 +1,7 @@
 //! Shared desktop application state, tab/navigation models, and cross-module UI events.
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::backend::{
@@ -13,6 +13,10 @@ use crate::ui::theme::{palette, Palette, ThemeMode};
 
 const MAX_LOG_LINES: usize = 500;
 const MAX_TOASTS: usize = 5;
+
+pub const LOG_PANEL_DEFAULT_HEIGHT: f32 = 156.0;
+pub const LOG_PANEL_MIN_HEIGHT: f32 = 110.0;
+pub const LOG_PANEL_MAX_HEIGHT: f32 = 380.0;
 
 /// Five primary functional domains for Window 2 (`ws-next` original two-tier navigation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -334,7 +338,7 @@ impl WorkbenchTab {
             WorkbenchTab::FileManager => "文件管理",
             WorkbenchTab::TaskManager => "进程管理",
             WorkbenchTab::Database => "数据库",
-            WorkbenchTab::Network => "网络状态",
+            WorkbenchTab::Network => "网络诊断",
             WorkbenchTab::Tunnels => "隧道代理",
             WorkbenchTab::PortForward => "端口转发",
             WorkbenchTab::Repeater => "HTTP 重放",
@@ -541,9 +545,9 @@ impl ToolWindowKind {
             ToolWindowKind::Profiles => [1040.0, 700.0],
             ToolWindowKind::Mcp => [1040.0, 700.0],
             ToolWindowKind::AuditTasks => [1080.0, 720.0],
-            ToolWindowKind::Tasks => [840.0, 540.0],
-            ToolWindowKind::Settings => [820.0, 660.0],
-            ToolWindowKind::About => [580.0, 310.0],
+            ToolWindowKind::Tasks => [800.0, 480.0],
+            ToolWindowKind::Settings => [880.0, 560.0],
+            ToolWindowKind::About => [580.0, 256.0],
         }
     }
 
@@ -555,7 +559,7 @@ impl ToolWindowKind {
             ToolWindowKind::AuditTasks => [840.0, 540.0],
             ToolWindowKind::Tasks => [680.0, 440.0],
             ToolWindowKind::Settings => [700.0, 520.0],
-            ToolWindowKind::About => [540.0, 290.0],
+            ToolWindowKind::About => [520.0, 236.0],
         }
     }
 
@@ -666,6 +670,16 @@ pub enum ZipModalMode {
     Extract,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct BatchTestProgress {
+    pub total: usize,
+    pub completed: usize,
+    pub online: usize,
+    pub offline: usize,
+    pub cancelled: bool,
+    pub remaining_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastLevel {
     Info,
@@ -674,13 +688,35 @@ pub enum ToastLevel {
     Error,
 }
 
+impl ToastLevel {
+    pub fn default_duration_secs(self) -> f64 {
+        match self {
+            ToastLevel::Info | ToastLevel::Success => 3.0,
+            ToastLevel::Warning => 5.0,
+            ToastLevel::Error => 8.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ToastItem {
     pub id: u64,
     pub level: ToastLevel,
     pub message: String,
     pub expires_at_secs: f64,
+    pub duration_secs: f64,
+    pub repeat_count: u32,
     pub owner: ModalOwner,
+}
+
+impl ToastItem {
+    pub fn toast_remaining_secs(&self, now: f64) -> f64 {
+        (self.expires_at_secs - now).max(0.0)
+    }
+
+    pub fn refresh_expiry(&mut self, now: f64) {
+        self.expires_at_secs = now + self.duration_secs;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -727,12 +763,24 @@ pub enum UiEvent {
     CloseTab(String),
     CloseTargetWindow(String),
     CloseToolWindow(ToolWindowKind),
+    FocusTargetWindow(String),
+    CloseAllTargetWindows,
+    CloseAllToolWindows,
     FocusMainWindow,
     OpenCreateShellModal,
+    OpenCreateShellModalPrefilled {
+        pass: String,
+        key: String,
+        c2_profile: String,
+        filename: String,
+    },
     OpenEditShellModal(String),
+    OpenCloneShellModal(String),
     TestShell(String),
     OpenTestShellModal(String),
     BatchTestAllShells,
+    BatchTestShells(Vec<String>),
+    CancelBatchTests,
     ConfirmDeleteShell(String),
     CloseShellSession(String),
     OpenTasksDrawer {
@@ -748,6 +796,7 @@ pub enum UiEvent {
     ToggleTargetNav,
     FocusSearch,
     ExportShellsJson,
+    ExportSelectedShellsJson(Vec<String>),
     ImportShellsJson,
     SetTheme(ThemeMode),
     RefreshShells,
@@ -829,6 +878,8 @@ pub struct DesktopAppState {
     pub shells: Vec<PublicShellProfile>,
     pub shell_states: BTreeMap<String, TargetConnState>,
     pub selected_shell_id: Option<String>,
+    pub selected_shell_ids: BTreeSet<String>,
+    pub batch_test_progress: Option<BatchTestProgress>,
     /// Collapsible left category/status filter rail visibility in Window 1 (`Ctrl+B`).
     pub sidebar_open: bool,
     /// Collapsible left IDEA navigation rail state in Window 2 (`172px` vs `44px`, `Ctrl+B`).
@@ -863,6 +914,10 @@ pub struct DesktopAppState {
     pub logs: VecDeque<UiLogLine>,
     pub log_panel_open: bool,
     pub log_level_filter: Option<LogLevel>,
+    pub log_panel_height: f32,
+    pub log_search: String,
+    pub log_auto_scroll: bool,
+    pub unread_error_logs: usize,
     pub last_op_duration_ms: Option<u64>,
     pub last_op_label: Option<String>,
 
@@ -902,7 +957,9 @@ impl DesktopAppState {
             shells: Vec::new(),
             shell_states: BTreeMap::new(),
             selected_shell_id: None,
-            sidebar_open: true,
+            selected_shell_ids: BTreeSet::new(),
+            batch_test_progress: None,
+            sidebar_open: false,
             target_nav_collapsed: false,
             global_search: String::new(),
             focus_search_requested: false,
@@ -925,6 +982,10 @@ impl DesktopAppState {
             logs: VecDeque::new(),
             log_panel_open: false,
             log_level_filter: None,
+            log_panel_height: LOG_PANEL_DEFAULT_HEIGHT,
+            log_search: String::new(),
+            log_auto_scroll: true,
+            unread_error_logs: 0,
             last_op_duration_ms: None,
             last_op_label: None,
             toasts: Vec::new(),
@@ -968,12 +1029,69 @@ impl DesktopAppState {
         self.open_target_windows.len()
     }
 
+    pub fn open_window_total(&self) -> usize {
+        self.open_target_windows.len() + self.open_tool_windows.len()
+    }
+
+    pub fn ordered_open_target_ids(&self) -> Vec<String> {
+        let mut entries: Vec<(usize, &str)> = self
+            .open_target_windows
+            .iter()
+            .map(|(id, win)| (win.cascade_index, id.as_str()))
+            .collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+        entries.into_iter().map(|(_, id)| id.to_string()).collect()
+    }
+
     pub fn is_target_window_open(&self, shell_id: &str) -> bool {
         self.open_target_windows.contains_key(shell_id)
     }
 
     pub fn is_tool_window_open(&self, kind: ToolWindowKind) -> bool {
         self.open_tool_windows.contains_key(&kind)
+    }
+
+    pub fn select_single_shell(&mut self, id: Option<String>) {
+        self.selected_shell_ids.clear();
+        if let Some(ref sid) = id {
+            self.selected_shell_ids.insert(sid.clone());
+        }
+        self.selected_shell_id = id;
+    }
+
+    pub fn prune_selected_shells(&mut self) {
+        let valid: HashSet<&str> = self.shells.iter().map(|s| s.id.as_str()).collect();
+        self.selected_shell_ids
+            .retain(|id| valid.contains(id.as_str()));
+        if let Some(ref sel) = self.selected_shell_id {
+            if !valid.contains(sel.as_str()) {
+                self.selected_shell_id = self
+                    .selected_shell_ids
+                    .iter()
+                    .next()
+                    .cloned()
+                    .or_else(|| self.shells.first().map(|s| s.id.clone()));
+            }
+        }
+    }
+
+    pub fn clamp_log_panel_height(height: f32) -> f32 {
+        height.clamp(LOG_PANEL_MIN_HEIGHT, LOG_PANEL_MAX_HEIGHT)
+    }
+
+    pub fn set_log_panel_height(&mut self, height: f32) {
+        self.log_panel_height = Self::clamp_log_panel_height(height);
+    }
+
+    pub fn set_log_panel_open(&mut self, open: bool) {
+        self.log_panel_open = open;
+        if open {
+            self.unread_error_logs = 0;
+        }
+    }
+
+    pub fn toggle_log_panel(&mut self) {
+        self.set_log_panel_open(!self.log_panel_open);
     }
 
     pub fn target_window_title(&self, shell_id: &str) -> String {
@@ -1112,6 +1230,11 @@ impl DesktopAppState {
         }
     }
 
+    pub fn close_all_tool_windows(&mut self) {
+        self.open_tool_windows.clear();
+        self.tasks_drawer_open = false;
+    }
+
     pub fn open_workbench(&mut self, shell_id: &str, tab: Option<WorkbenchTab>) {
         self.selected_shell_id = Some(shell_id.to_string());
         let resolved_tab = if let Some(wb_tab) = tab {
@@ -1152,6 +1275,10 @@ impl DesktopAppState {
         self.open_target_windows.remove(shell_id);
     }
 
+    pub fn close_all_target_windows(&mut self) {
+        self.open_target_windows.clear();
+    }
+
     pub fn close_tab(&mut self, tab_id: &str) {
         if let Some(shell_id) = tab_id.strip_prefix("workbench:") {
             self.close_target_window(shell_id);
@@ -1182,24 +1309,55 @@ impl DesktopAppState {
     }
 
     pub fn toast(&mut self, level: ToastLevel, message: impl Into<String>) {
+        let owner = self.current_viewport_owner.clone();
+        self.toast_for_owner(owner, level, message);
+    }
+
+    pub fn toast_for_owner(
+        &mut self,
+        owner: ModalOwner,
+        level: ToastLevel,
+        message: impl Into<String>,
+    ) {
         let msg = message.into();
-        let ttl = match level {
-            ToastLevel::Error => 6.0,
-            ToastLevel::Warning => 4.5,
-            ToastLevel::Info | ToastLevel::Success => 3.2,
-        };
+        let now = now_secs();
+        let duration_secs = level.default_duration_secs();
+
+        self.toasts.retain(|t| t.expires_at_secs > now);
+
+        if let Some(existing) = self
+            .toasts
+            .iter_mut()
+            .find(|t| t.owner == owner && t.level == level && t.message == msg)
+        {
+            existing.repeat_count = existing.repeat_count.saturating_add(1);
+            existing.duration_secs = duration_secs;
+            existing.refresh_expiry(now);
+            return;
+        }
+
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(ToastItem {
             id,
             level,
             message: msg,
-            expires_at_secs: now_secs() + ttl,
-            owner: self.current_viewport_owner.clone(),
+            expires_at_secs: now + duration_secs,
+            duration_secs,
+            repeat_count: 1,
+            owner,
         });
-        if self.toasts.len() > MAX_TOASTS {
-            let drop_n = self.toasts.len() - MAX_TOASTS;
-            self.toasts.drain(0..drop_n);
+
+        while self.toasts.len() > MAX_TOASTS {
+            if let Some(idx) = self
+                .toasts
+                .iter()
+                .position(|t| t.level != ToastLevel::Error)
+            {
+                self.toasts.remove(idx);
+            } else {
+                self.toasts.remove(0);
+            }
         }
     }
 
@@ -1220,6 +1378,9 @@ impl DesktopAppState {
     }
 
     pub fn push_log(&mut self, level: LogLevel, message: impl Into<String>) {
+        if level == LogLevel::Error && !self.log_panel_open {
+            self.unread_error_logs = self.unread_error_logs.saturating_add(1);
+        }
         self.logs.push_back(UiLogLine {
             ts_ms: now_ms(),
             level,
@@ -1264,6 +1425,9 @@ impl DesktopAppState {
     pub fn poll_backend(&mut self) {
         let now = now_secs();
         self.toasts.retain(|t| t.expires_at_secs > now);
+        if self.log_panel_open && self.unread_error_logs > 0 {
+            self.unread_error_logs = 0;
+        }
 
         if let Some(Ok(Some(mode_str))) = PendingResult::poll_slot(&mut self.pending_theme_load) {
             self.theme = ThemeMode::from_str_lossy(&mode_str);
@@ -1273,6 +1437,7 @@ impl DesktopAppState {
             match res {
                 Ok(list) => {
                     self.shells = list;
+                    self.prune_selected_shells();
                     if self.selected_shell_id.is_none() {
                         self.selected_shell_id = self.shells.first().map(|s| s.id.clone());
                     }
@@ -1343,9 +1508,13 @@ impl DesktopAppState {
                 message,
                 ts_ms,
             } => {
+                let parsed_level = LogLevel::from_str_lossy(&level);
+                if parsed_level == LogLevel::Error && !self.log_panel_open {
+                    self.unread_error_logs = self.unread_error_logs.saturating_add(1);
+                }
                 self.logs.push_back(UiLogLine {
                     ts_ms,
-                    level: LogLevel::from_str_lossy(&level),
+                    level: parsed_level,
                     message,
                 });
                 while self.logs.len() > MAX_LOG_LINES {
@@ -1374,6 +1543,9 @@ impl DesktopAppState {
             if let Some(win) = self.open_target_windows.get_mut(&id) {
                 win.title = title;
             }
+        }
+        if self.tabs.len() <= 1 {
+            return;
         }
         let map: HashMap<&str, &PublicShellProfile> =
             self.shells.iter().map(|s| (s.id.as_str(), s)).collect();
@@ -1599,5 +1771,186 @@ mod tests {
         assert!(out.contains("..."));
         assert!(out.starts_with(r"C:\Users"));
         assert!(out.ends_with("data.db"));
+    }
+
+    #[test]
+    fn toast_deduplicates_and_preserves_errors_over_info() {
+        let backend = BackendHandle::new_in_memory().expect("in-memory");
+        let mut state = DesktopAppState::new(backend);
+
+        assert!((ToastLevel::Info.default_duration_secs() - 3.0).abs() < 1e-6);
+        assert!((ToastLevel::Success.default_duration_secs() - 3.0).abs() < 1e-6);
+        assert!((ToastLevel::Warning.default_duration_secs() - 5.0).abs() < 1e-6);
+        assert!((ToastLevel::Error.default_duration_secs() - 8.0).abs() < 1e-6);
+
+        state.toast_info("重复提示");
+        state.toast_info("重复提示");
+        state.toast_info("重复提示");
+        assert_eq!(state.toasts.len(), 1);
+        assert_eq!(state.toasts[0].repeat_count, 3);
+        assert!((state.toasts[0].duration_secs - 3.0).abs() < 1e-6);
+        assert!(state.toasts[0].toast_remaining_secs(now_secs()) > 0.0);
+
+        // Same message on a different owner or level does not merge.
+        state.current_viewport_owner = ModalOwner::Target("s1".into());
+        state.toast_info("重复提示");
+        state.current_viewport_owner = ModalOwner::Main;
+        state.toast_warning("重复提示");
+        assert_eq!(state.toasts.len(), 3);
+        assert!((state.toasts[2].duration_secs - 5.0).abs() < 1e-6);
+
+        // Adding 6+ Info toasts must never evict an active Error toast.
+        state.toasts.clear();
+        state.toast_error("关键连接错误");
+        assert!((state.toasts[0].duration_secs - 8.0).abs() < 1e-6);
+        for i in 0..7 {
+            state.toast_info(format!("普通通知 #{i}"));
+        }
+        assert_eq!(state.toasts.len(), MAX_TOASTS);
+        assert!(state
+            .toasts
+            .iter()
+            .any(|t| t.level == ToastLevel::Error && t.message == "关键连接错误"));
+
+        // When all 5 slots hold Error toasts, Info does not evict any Error,
+        // while a 6th distinct Error evicts the oldest Error.
+        state.toasts.clear();
+        for i in 0..MAX_TOASTS {
+            state.toast_error(format!("错误 #{i}"));
+        }
+        state.toast_info("低优先级提示");
+        assert_eq!(state.toasts.len(), MAX_TOASTS);
+        assert!(state.toasts.iter().all(|t| t.level == ToastLevel::Error));
+
+        state.toast_error("错误 #5");
+        assert_eq!(state.toasts.len(), MAX_TOASTS);
+        assert!(!state.toasts.iter().any(|t| t.message == "错误 #0"));
+        assert!(state.toasts.iter().any(|t| t.message == "错误 #5"));
+
+        // Explicit owner routing overrides current_viewport_owner and dedups per owner.
+        state.toasts.clear();
+        state.current_viewport_owner = ModalOwner::Main;
+        state.toast_for_owner(
+            ModalOwner::Target("s-async".into()),
+            ToastLevel::Error,
+            "连接测试失败: timeout",
+        );
+        state.toast_for_owner(
+            ModalOwner::Target("s-async".into()),
+            ToastLevel::Error,
+            "连接测试失败: timeout",
+        );
+        assert_eq!(state.toasts.len(), 1);
+        assert_eq!(state.toasts[0].owner, ModalOwner::Target("s-async".into()));
+        assert_eq!(state.toasts[0].repeat_count, 2);
+    }
+
+    #[test]
+    fn unread_error_log_counter_and_ordered_open_targets() {
+        use crate::backend::{
+            ChunkConfig, ProxyConfig, RuntimeKind, ServerMode, ShellAuth, ShellProfile,
+            TextEncoding, Timeouts,
+        };
+
+        let backend = BackendHandle::new_in_memory().expect("in-memory");
+        let mut state = DesktopAppState::new(backend);
+
+        assert!(!state.sidebar_open);
+        assert!((state.log_panel_height - 156.0).abs() < 1e-6);
+        assert!(state.log_auto_scroll);
+        assert_eq!(state.unread_error_logs, 0);
+        assert_eq!(ToolWindowKind::About.default_size(), [580.0, 256.0]);
+        assert!((DesktopAppState::clamp_log_panel_height(40.0) - 110.0).abs() < 1e-6);
+        assert!((DesktopAppState::clamp_log_panel_height(600.0) - 380.0).abs() < 1e-6);
+        state.set_log_panel_height(240.0);
+        assert!((state.log_panel_height - 240.0).abs() < 1e-6);
+
+        // Collapsed log panel counts Error logs only.
+        state.push_log(LogLevel::Info, "启动完成");
+        state.push_log(LogLevel::Warn, "连接较慢");
+        assert_eq!(state.unread_error_logs, 0);
+        state.push_log(LogLevel::Error, "首次失败");
+        state.push_log(LogLevel::Error, "二次失败");
+        assert_eq!(state.unread_error_logs, 2);
+
+        // Opening clears unread errors; new errors while open do not increment.
+        state.set_log_panel_open(true);
+        assert!(state.log_panel_open);
+        assert_eq!(state.unread_error_logs, 0);
+        state.push_log(LogLevel::Error, "展开态错误");
+        assert_eq!(state.unread_error_logs, 0);
+
+        // Toggling closed resumes counting unread errors.
+        state.toggle_log_panel();
+        assert!(!state.log_panel_open);
+        state.push_log(LogLevel::Error, "再次折叠后错误");
+        assert_eq!(state.unread_error_logs, 1);
+
+        // Deterministic opening order preserved regardless of lexicographical ID order.
+        state.open_workbench("s-z", None);
+        state.open_workbench("s-a", None);
+        state.open_workbench("s-m", None);
+        assert_eq!(state.ordered_open_target_ids(), vec!["s-z", "s-a", "s-m"]);
+        // Re-focusing an existing target preserves its slot order.
+        state.open_workbench("s-a", Some(WorkbenchTab::CmdExec));
+        assert_eq!(state.ordered_open_target_ids(), vec!["s-z", "s-a", "s-m"]);
+
+        state.open_tool(ToolWindowKind::Tasks);
+        state.open_tool(ToolWindowKind::Settings);
+        assert!(state.tasks_drawer_open);
+        assert_eq!(state.open_window_total(), 5);
+
+        state.close_all_target_windows();
+        assert!(state.ordered_open_target_ids().is_empty());
+        assert_eq!(state.open_window_total(), 2);
+
+        state.close_all_tool_windows();
+        assert_eq!(state.open_window_total(), 0);
+        assert!(!state.tasks_drawer_open);
+
+        // Single-shell selection sync & pruning against current shells list.
+        let make_shell = |id: &str| {
+            let p = ShellProfile {
+                id: id.into(),
+                url: format!("http://127.0.0.1/{id}.jsp"),
+                runtime: RuntimeKind::Java,
+                server_mode: ServerMode::Mini,
+                payload: "wsnext".into(),
+                cryption: "xor".into(),
+                encoding: TextEncoding::Auto,
+                auth: ShellAuth::default(),
+                headers: Vec::new(),
+                req_left: String::new(),
+                req_right: String::new(),
+                c2_profile: String::new(),
+                proxy: ProxyConfig::default(),
+                timeouts: Timeouts::default(),
+                chunk: ChunkConfig::default(),
+                err_retry_num: 0,
+                remark: String::new(),
+                note: String::new(),
+                env: BTreeMap::new(),
+                extras: serde_json::Value::Null,
+            };
+            PublicShellProfile::from_profile(&p)
+        };
+
+        state.shells = vec![make_shell("s1"), make_shell("s2")];
+        state.select_single_shell(Some("s1".into()));
+        assert_eq!(state.selected_shell_id.as_deref(), Some("s1"));
+        assert_eq!(state.selected_shell_ids.len(), 1);
+        assert!(state.selected_shell_ids.contains("s1"));
+
+        state.selected_shell_ids.insert("s2".into());
+        state.selected_shell_ids.insert("ghost".into());
+        state.shells = vec![make_shell("s2")];
+        state.prune_selected_shells();
+        assert_eq!(state.selected_shell_ids.len(), 1);
+        assert!(state.selected_shell_ids.contains("s2"));
+        assert_eq!(state.selected_shell_id.as_deref(), Some("s2"));
+
+        state.select_single_shell(None);
+        assert!(state.selected_shell_id.is_none());
+        assert!(state.selected_shell_ids.is_empty());
     }
 }
