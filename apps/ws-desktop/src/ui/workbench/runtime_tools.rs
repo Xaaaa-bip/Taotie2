@@ -41,6 +41,7 @@ const JAVA_MODULES: &[&str] = &[
     "socks5",
     "zip",
     "interactive_shell",
+    "avscan",
 ];
 
 fn java_method_presets(module: &str) -> &'static [&'static str] {
@@ -452,6 +453,44 @@ pub fn render_java(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                     "coderunner".into(),
                     build_module_params("classloader", json!({})),
                     "coderunner.classloader".into(),
+                ));
+            }
+            if ui
+                .add_enabled_ui(!loading_now, |ui| {
+                    ghost_button(
+                        ui,
+                        &palette,
+                        "杀软识别",
+                        last_meta_now.as_deref() == Some("avscan.scan"),
+                    )
+                    .on_hover_text("识别目标常见杀软/EDR 进程 (avscan.scan)")
+                })
+                .inner
+                .clicked()
+            {
+                run_raw_module = Some((
+                    "avscan".into(),
+                    build_module_params("scan", json!({})),
+                    "avscan.scan".into(),
+                ));
+            }
+            if ui
+                .add_enabled_ui(!loading_now, |ui| {
+                    ghost_button(
+                        ui,
+                        &palette,
+                        "屏幕截图",
+                        last_meta_now.as_deref() == Some("screen.capture"),
+                    )
+                    .on_hover_text("截取目标桌面并返回 PNG Base64 (screen.capture)")
+                })
+                .inner
+                .clicked()
+            {
+                run_raw_module = Some((
+                    "screen".into(),
+                    build_module_params("capture", json!({})),
+                    "screen.capture".into(),
                 ));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

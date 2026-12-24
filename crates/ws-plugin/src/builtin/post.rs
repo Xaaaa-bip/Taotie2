@@ -235,3 +235,32 @@ impl Plugin for ReflectiveDllPlugin {
         invoke_module_method(ctx, "reflective_dll".into(), "run".into(), args).await
     }
 }
+
+// ---------------------------------------------------------------------------
+// Endpoint security / AV recognition
+// ---------------------------------------------------------------------------
+
+pub struct AvScanPlugin;
+
+#[async_trait]
+impl Plugin for AvScanPlugin {
+    fn meta(&self) -> PluginMeta {
+        meta(
+            "post.av_scan",
+            "AV/EDR recognition",
+            "post_ex",
+            "Detect running AV/EDR products on the target (in-JVM process signature scan)",
+            AccessMode::ReadOnly,
+            schema_object(json!({}), &[]),
+        )
+    }
+
+    async fn execute(
+        &self,
+        ctx: &PluginCtx,
+        _params: Value,
+        _task: &TaskHandle,
+    ) -> Result<PluginOutput> {
+        invoke_module_method(ctx, "avscan".into(), "scan".into(), json!({})).await
+    }
+}

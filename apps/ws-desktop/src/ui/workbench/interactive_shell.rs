@@ -171,10 +171,7 @@ impl TerminalSessionBuffer {
         }
         // Strip up to two duplicate prompts at the tail (older runtimes may echo them).
         for _ in 0..2 {
-            let trimmed_len = self
-                .clean_text
-                .trim_end_matches(|c| c == ' ' || c == '\t' || c == '\r')
-                .len();
+            let trimmed_len = self.clean_text.trim_end_matches([' ', '\t', '\r']).len();
             if trimmed_len >= p.len() && self.clean_text[..trimmed_len].ends_with(p) {
                 let cut = trimmed_len - p.len();
                 self.clean_text.truncate(cut);
@@ -1666,7 +1663,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
                 let cwd_trim = st.cwd.trim();
                 let cwd_norm = cwd_trim
-                    .trim_end_matches(['\x5c', '/'])
+                    .trim_end_matches([' ', '\t', '\r'])
                     .to_ascii_lowercase();
                 let prompt_trim = st.prompt.trim_start();
                 let prompt_norm = prompt_trim.to_ascii_lowercase();
@@ -1858,7 +1855,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         }
     }
     if let Some(raw_cmd) = do_send_cmd {
-        let cmd = raw_cmd.trim_end_matches(['\r', '\n']).to_string();
+        let cmd = raw_cmd.trim_end_matches([' ', '\t', '\r']).to_string();
         if cmd.trim().is_empty() {
             if let Some(tid) = st.active_terminal_id.clone() {
                 st.input_started_at = Some(Instant::now());

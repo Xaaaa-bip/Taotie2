@@ -30,10 +30,16 @@ public class MemorySpider {
     public Object scan(Map args) {
         long started = System.currentTimeMillis();
         String mode = str(args.get("mode"), "fast");
+        String scope = str(args.get("scope"), "");
         String keywordsRaw = str(args.get("keywords"), "");
         if (keywordsRaw.length() == 0) {
             keywordsRaw = str(args.get("pattern"), "");
         }
+        boolean heapDumpScan = "heap".equalsIgnoreCase(scope)
+                || "heap".equalsIgnoreCase(mode)
+                || "fullheap".equalsIgnoreCase(mode)
+                || "heapdump".equalsIgnoreCase(mode)
+                || Boolean.parseBoolean(String.valueOf(args.get("heapDump")));
         List<Object> categories = new ArrayList<Object>();
         List<Object> strings = new ArrayList<Object>();
         String error = "";
@@ -52,8 +58,11 @@ public class MemorySpider {
             if (keywords.length > 0) {
                 scanSystemProperties(keywords, strings);
             }
-            if ("full".equalsIgnoreCase(mode)) {
+            if ("full".equalsIgnoreCase(mode) || heapDumpScan) {
                 extractHeapStats(categories);
+            }
+            if (heapDumpScan) {
+                extractHeapDumpSecrets(categories, keywordsRaw, args);
             }
         } catch (Throwable t) {
             error = t.getClass().getSimpleName() + ": " + t.getMessage();
@@ -66,7 +75,9 @@ public class MemorySpider {
         out.put("totalFound", Integer.valueOf(countItems(categories) + strings.size()));
         out.put("error", error);
         out.put("scanDurationMs", Long.valueOf(System.currentTimeMillis() - started));
-        out.put("note", "JVM in-process scan; heap dump parsing is not supported in the pure JVM runtime");
+        out.put("note", heapDumpScan
+                ? "JVM in-process scan + heap dump (hprof) string scan"
+                : "JVM in-process scan; set scope=heap (or mode=heap) for full heap dump scan");
         return out;
     }
 
@@ -388,6 +399,140 @@ public class MemorySpider {
         } catch (Throwable ignore) {
         }
         addCategory(categories, "UserPassSearcher", items);
+    }
+
+    private static boolean boolArg(Map args, String key, boolean def) {
+        Object v = args == null ? null : args.get(key);
+        if (v == null) {
+            return def;
+        }
+        return Boolean.parseBoolean(String.valueOf(v));
+    }
+
+    private static int intArg(Map args, String key, int def) {
+        Object v = args == null ? null : args.get(key);
+        if (v == null) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(String.valueOf(v).trim());
+        } catch (Throwable ignore) {
+            return def;
+        }
+    }
+
+    private static boolean dumpHeapFile(java.io.File out, boolean live) throws Exception {
+        javax.management.MBeanServer server = java.lang.management.ManagementFactory.getPlatformMBeanServer();
+        javax.management.ObjectName name = new javax.management.ObjectName("com.sun.management:type=HotSpotDiagnostic");
+        server.invoke(name, "dumpHeap", new Object[] {out.getAbsolutePath(), Boolean.valueOf(live)},
+                new String[] {"java.lang.String", "boolean"});
+        return out.isFile() && out.length() > 0;
+    }
+
+    private static void extractHeapDumpSecrets(List<Object> categories, String keywordsRaw, Map args) {
+        List<Object> items = new ArrayList<Object>();
+        java.io.File tmp = null;
+        try {
+            boolean live = boolArg(args, "live", false);
+            int maxMb = intArg(args, "maxMb", 512);
+            if (maxMb <= 0) {
+                maxMb = 512;
+            }
+            tmp = java.io.File.createTempFile("wsnext_heap_", ".hprof");
+            final java.io.File dump = tmp;
+            // HotSpotDiagnosticMXBean.dumpHeap requires the file not to exist yet.
+            if (!dump.delete()) {
+                // best effort; dumpHeap may still overwrite on some JDKs
+            }
+            dumpHeapFile(dump, live);
+            if (!dump.isFile()) {
+                items.add(makeItem("heapDump", "dumpHeap did not produce a file"));
+                addCategory(categories, "HeapDumpSecrets", items);
+                return;
+            }
+            long size = dump.length();
+            long maxBytes = (long) maxMb * 1024L * 1024L;
+            long scanBytes = Math.min(size, maxBytes);
+            String userPattern = keywordsRaw == null ? "" : keywordsRaw.trim();
+            String regex = userPattern.length() > 0
+                    ? userPattern
+                    : "(?i)(password|passwd|pwd|secret|token|access[_-]?key|secret[_-]?key|jdbc:|redis://|mongodb://|BEGIN [A-Z ]*PRIVATE KEY|authorization:|api[_-]?key)";
+            java.util.regex.Pattern pat;
+            try {
+                pat = java.util.regex.Pattern.compile(regex);
+            } catch (Throwable bad) {
+                pat = java.util.regex.Pattern.compile("(?i)(password|passwd|pwd|secret|token|accesskey|secretkey|jdbc:|private key)");
+            }
+            java.util.Set<String> seen = new java.util.LinkedHashSet<String>();
+            java.io.FileInputStream fis = new java.io.FileInputStream(dump);
+            try {
+                byte[] buf = new byte[65536];
+                java.io.ByteArrayOutputStream run = new java.io.ByteArrayOutputStream(512);
+                long remaining = scanBytes;
+                long scanned = 0;
+                boolean truncatedChars = false;
+                while (remaining > 0 && items.size() < 300) {
+                    int want = (int) Math.min(buf.length, remaining);
+                    int n = fis.read(buf, 0, want);
+                    if (n <= 0) {
+                        break;
+                    }
+                    remaining -= n;
+                    scanned += n;
+                    for (int i = 0; i < n && items.size() < 300; i++) {
+                        int b = buf[i] & 0xff;
+                        boolean printable = b >= 32 && b <= 126;
+                        if (printable) {
+                            if (run.size() < 600) {
+                                run.write(b);
+                            } else {
+                                truncatedChars = true;
+                            }
+                        } else {
+                            if (run.size() >= 6) {
+                                String s = new String(run.toByteArray(), "ISO-8859-1").trim();
+                                if (seen.add(s) && pat.matcher(s).find()) {
+                                    if (s.length() > 400) {
+                                        s = s.substring(0, 400) + "...";
+                                    }
+                                    items.add(makeItem("heap#" + items.size(), s));
+                                }
+                            }
+                            run.reset();
+                            truncatedChars = false;
+                        }
+                    }
+                }
+                if (run.size() >= 6 && items.size() < 300) {
+                    String s = new String(run.toByteArray(), "ISO-8859-1").trim();
+                    if (seen.add(s) && pat.matcher(s).find()) {
+                        if (s.length() > 400) {
+                            s = s.substring(0, 400) + "...";
+                        }
+                        items.add(makeItem("heap#" + items.size(), s));
+                    }
+                }
+                if (items.isEmpty()) {
+                    items.add(makeItem("heapDump", "scanned " + scanned + " / " + size + " bytes, no matches"));
+                }
+                addCategory(categories, "HeapDumpSecrets", items);
+            } finally {
+                try {
+                    fis.close();
+                } catch (Throwable ignore) {
+                }
+            }
+        } catch (Throwable t) {
+            items.add(makeItem("heapDumpError", t.getClass().getSimpleName() + ": " + t.getMessage()));
+            addCategory(categories, "HeapDumpSecrets", items);
+        } finally {
+            if (tmp != null) {
+                try {
+                    tmp.delete();
+                } catch (Throwable ignore) {
+                }
+            }
+        }
     }
 
     private static void extractHeapStats(List<Object> categories) {

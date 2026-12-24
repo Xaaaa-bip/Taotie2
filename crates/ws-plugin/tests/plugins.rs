@@ -90,7 +90,7 @@ fn fake_session() -> Arc<ShellSession> {
 fn registry_lists_builtin_metas() {
     let reg = PluginRegistry::with_builtins();
     let metas = reg.list();
-    assert_eq!(metas.len(), 27);
+    assert_eq!(metas.len(), 28);
     assert!(metas
         .iter()
         .any(|m| m.id == "diag.echo" && m.access_mode == AccessMode::ReadOnly));
@@ -103,7 +103,7 @@ fn registry_lists_builtin_metas() {
         .iter()
         .filter(|m| m.mcp_tools.iter().any(|t| t.name == m.id))
         .collect();
-    assert_eq!(by_tool.len(), 27);
+    assert_eq!(by_tool.len(), 28);
 }
 
 #[test]
@@ -132,11 +132,30 @@ fn language_and_network_plugin_metas_and_schemas() {
             "info",
             "cmdexec",
             "filemanager",
+            "fileman",
             "database",
             "coderunner",
             "jvm_process",
             "tcp_proxy",
-            "memoryspider"
+            "taskmanager",
+            "taskmanager_linux",
+            "taskmanager_win_x64",
+            "taskmanager_win_x86",
+            "process_list",
+            "memoryspider",
+            "bof",
+            "bof_x64",
+            "bof_x86",
+            "reflective_dll",
+            "reflective_dll_x64",
+            "reflective_dll_x86",
+            "memshell",
+            "screen",
+            "portscan",
+            "socks5",
+            "zip",
+            "interactive_shell",
+            "avscan"
         ])
     );
     assert_eq!(java_mod.schema["properties"]["args"]["type"], "object");

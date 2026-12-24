@@ -1266,7 +1266,15 @@ pub fn render_memory_spider(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppS
                     .size(metrics::FONT_SM)
                     .color(palette.text_muted),
             );
-            for s in ["all", "credentials", "database", "browser", "env", "custom"] {
+            for s in [
+                "all",
+                "credentials",
+                "database",
+                "browser",
+                "env",
+                "custom",
+                "heap",
+            ] {
                 if ghost_button(ui, &palette, s, st.scope == s).clicked() {
                     st.scope = s.to_string();
                 }
@@ -1330,9 +1338,15 @@ pub fn render_memory_spider(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppS
                             .selected_text(&st.scope)
                             .width(input_w)
                             .show_ui(ui, |ui| {
-                                for s in
-                                    ["all", "credentials", "database", "browser", "env", "custom"]
-                                {
+                                for s in [
+                                    "all",
+                                    "credentials",
+                                    "database",
+                                    "browser",
+                                    "env",
+                                    "custom",
+                                    "heap",
+                                ] {
                                     ui.selectable_value(&mut st.scope, s.to_string(), s);
                                 }
                             });

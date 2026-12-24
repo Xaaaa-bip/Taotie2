@@ -50,6 +50,7 @@ const KNOWN_MODULES: &[&str] = &[
     "socks5",
     "zip",
     "interactive_shell",
+    "avscan",
 ];
 
 struct CodeRunnerState {

@@ -187,6 +187,13 @@ const MODULES: &[RuntimeModule] = &[
             "../../../../assets/runtime/java/classes/wsnext/modules/Socks5Module.class"
         ),
     },
+    RuntimeModule {
+        name: "avscan",
+        class: "wsnext.modules.AvScanModule",
+        bytes: include_bytes!(
+            "../../../../assets/runtime/java/classes/wsnext/modules/AvScanModule.class"
+        ),
+    },
 ];
 
 /// Look up a bundled runtime module by protocol name.
@@ -210,6 +217,7 @@ pub fn canonical_module_name(name: &str) -> &str {
         "screenshot" => "screen",
         "port_scan" | "port_scanner" => "portscan",
         "socks" | "socks_proxy" => "socks5",
+        "av_scan" | "shell_avscan" | "shellavscan" | "av_scanner" => "avscan",
         other => other,
     }
 }
@@ -263,6 +271,13 @@ pub fn normalize_module_call<'a>(module: &'a str, method: &'a str) -> (&'a str, 
                 _ => method,
             }),
         ),
+        "avscan" | "av_scan" | "shell_avscan" | "shellavscan" | "av_scanner" => (
+            "avscan",
+            Some(match method.to_ascii_lowercase().as_str() {
+                "" | "handle" | "run" | "scan" | "avscan" => "scan",
+                _ => method,
+            }),
+        ),
         "memshell" | "memshell_inject" | "filter_shell" => (
             "memshell",
             Some(match method.to_ascii_lowercase().as_str() {
@@ -279,6 +294,11 @@ pub fn normalize_module_call<'a>(module: &'a str, method: &'a str) -> (&'a str, 
             | "taskmanager_linux"
             | "taskmanager_win_x64"
             | "taskmanager_win_x86"
+            | "avscan"
+            | "av_scan"
+            | "shell_avscan"
+            | "shellavscan"
+            | "av_scanner"
             | "bof"
             | "bof_x64"
             | "bof_x86"

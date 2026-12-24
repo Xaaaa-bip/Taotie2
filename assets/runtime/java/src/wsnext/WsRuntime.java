@@ -62,6 +62,7 @@ public class WsRuntime {
         MODULE_CLASSES.put("screen", "wsnext.modules.ScreenModule");
         MODULE_CLASSES.put("portscan", "wsnext.modules.PortScanModule");
         MODULE_CLASSES.put("socks5", "wsnext.modules.Socks5Module");
+        MODULE_CLASSES.put("avscan", "wsnext.modules.AvScanModule");
     }
 
     /** Entry point: request JSON bytes -> response JSON bytes. */
