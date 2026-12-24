@@ -397,11 +397,36 @@ impl ShellProfile {
         if !self.headers.is_empty() {
             return self.headers.clone();
         }
-        vec![(
-            "User-Agent".to_string(),
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.6668.71 Safari/537.36".to_string(),
-        )]
+        default_browser_headers()
     }
+}
+
+/// Realistic Chrome-style default request headers for shell connections.
+/// Cookie is intentionally not included here: it is merged/appended last by the
+/// transport layer after `Accept-Language`.
+pub fn default_browser_headers() -> Vec<(String, String)> {
+    vec![
+        (
+            "sec-ch-ua".to_string(),
+            "\"Chromium\";v=\"132\", \"Not A(Brand\";v=\"24\", \"Google Chrome\";v=\"132\""
+                .to_string(),
+        ),
+        ("sec-ch-ua-mobile".to_string(), "?0".to_string()),
+        (
+            "User-Agent".to_string(),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.6834.84 Safari/537.36".to_string(),
+        ),
+        ("sec-ch-ua-platform".to_string(), "\"Windows\"".to_string()),
+        ("Accept".to_string(), "*/*".to_string()),
+        (
+            "Accept-Encoding".to_string(),
+            "gzip, deflate".to_string(),
+        ),
+        (
+            "Accept-Language".to_string(),
+            "zh-CN,zh;q=0.9,en;q=0.8".to_string(),
+        ),
+    ]
 }
 
 #[cfg(test)]

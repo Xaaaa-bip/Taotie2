@@ -2861,11 +2861,13 @@ impl DesktopApp {
                                         {
                                             modal.headers_text.clear();
                                         }
-                                        if ghost_button(ui, palette, "默认 UA", false)
-                                            .on_hover_text("插入标准浏览器 User-Agent 请求头")
+                                        if ghost_button(ui, palette, "默认请求头", false)
+                                            .on_hover_text(
+                                                "插入完整 Chrome 默认请求头（顺序按真实浏览器排列；Cookie 始终由传输层排在最后）",
+                                            )
                                             .clicked()
                                         {
-                                            apply_default_ua_header(&mut modal.headers_text);
+                                            apply_default_browser_headers(&mut modal.headers_text);
                                         }
                                     },
                                 );
@@ -3715,7 +3717,7 @@ impl ShellFormModal {
             proxy_password: String::new(),
             proxy_error: None,
             has_proxy_creds: false,
-            headers_text: String::new(),
+            headers_text: default_browser_headers_text(),
             connect_ms: 10_000,
             read_ms: 60_000,
             err_retry_num: 5,
@@ -3736,12 +3738,15 @@ impl ShellFormModal {
     }
 
     fn from_existing(p: &PublicShellProfile) -> Self {
-        let headers_text = p
-            .headers
-            .iter()
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let headers_text = if p.headers.is_empty() {
+            default_browser_headers_text()
+        } else {
+            p.headers
+                .iter()
+                .map(|(k, v)| format!("{k}: {v}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let env_text = p
             .env
             .iter()
@@ -3976,25 +3981,42 @@ fn first_missing_colon_header_line(headers_text: &str) -> Option<usize> {
         .map(|(idx, _)| idx + 1)
 }
 
-fn apply_default_ua_header(headers_text: &mut String) {
-    const DEFAULT_UA: &str = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
-    let mut replaced = false;
-    let mut out_lines: Vec<String> = headers_text
-        .lines()
-        .map(|line| {
-            if let Some((k, _)) = line.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("user-agent") {
-                    replaced = true;
-                    return DEFAULT_UA.to_string();
-                }
-            }
-            line.to_string()
-        })
+fn default_browser_headers_text() -> String {
+    ws_core::model::default_browser_headers()
+        .into_iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn apply_default_browser_headers(headers_text: &mut String) {
+    let defaults = ws_core::model::default_browser_headers();
+    let default_keys: Vec<String> = defaults
+        .iter()
+        .map(|(k, _)| k.to_ascii_lowercase())
         .collect();
-    if !replaced {
-        out_lines.push(DEFAULT_UA.to_string());
-    }
-    *headers_text = out_lines.join("\n");
+    let mut custom: Vec<String> = headers_text
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            match trimmed.split_once(':') {
+                Some((k, _)) => !default_keys
+                    .iter()
+                    .any(|d| k.trim().eq_ignore_ascii_case(d)),
+                None => true,
+            }
+        })
+        .map(str::to_string)
+        .collect();
+    let mut out: Vec<String> = defaults
+        .into_iter()
+        .map(|(k, v)| format!("{k}: {v}"))
+        .collect();
+    out.append(&mut custom);
+    *headers_text = out.join("\n");
 }
 
 fn secret_visibility_button(ui: &mut egui::Ui, palette: &Palette, visible: &mut bool) {

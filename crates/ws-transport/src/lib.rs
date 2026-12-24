@@ -144,17 +144,17 @@ pub fn resolve_rand_path(url: &str) -> String {
     format!("{}{}{}", &base[..base.len() - 1], seg, query)
 }
 
-/// Browser-like standard header order (head segment: before custom headers).
-const HEADER_ORDER_HEAD: &[&str] = &[
-    "cache-control",
-    "pragma",
-    "sec-ch-ua",
+/// Chrome HTTP/1.1 request header order (before fetch/custom headers).
+const HEADER_ORDER_BEFORE_CUSTOM: &[&str] = &["cache-control", "pragma", "sec-ch-ua"];
+
+/// Chrome HTTP/1.1 request header order (after custom headers, before tail).
+const HEADER_ORDER_AFTER_CUSTOM: &[&str] = &[
+    "content-type",
     "sec-ch-ua-mobile",
+    "user-agent",
     "sec-ch-ua-platform",
     "upgrade-insecure-requests",
-    "user-agent",
     "accept",
-    "content-type",
     "origin",
     "sec-fetch-site",
     "sec-fetch-mode",
@@ -163,7 +163,7 @@ const HEADER_ORDER_HEAD: &[&str] = &[
     "referer",
 ];
 
-/// Browser-like standard header order (tail segment: after custom headers, Cookie last).
+/// Chrome tail order: Accept-Encoding, Accept-Language, then Cookie last.
 const HEADER_ORDER_TAIL: &[&str] = &["accept-encoding", "accept-language", "cookie"];
 
 fn merge_cookie_values(existing: &str, incoming: &str) -> String {
@@ -267,15 +267,23 @@ fn ordered_request_headers(
         ));
     }
 
-    let mut head_buckets: Vec<Vec<(String, String)>> = vec![Vec::new(); HEADER_ORDER_HEAD.len()];
+    let mut before_buckets: Vec<Vec<(String, String)>> =
+        vec![Vec::new(); HEADER_ORDER_BEFORE_CUSTOM.len()];
+    let mut after_buckets: Vec<Vec<(String, String)>> =
+        vec![Vec::new(); HEADER_ORDER_AFTER_CUSTOM.len()];
     let mut tail_buckets: Vec<Vec<(String, String)>> = vec![Vec::new(); HEADER_ORDER_TAIL.len()];
     let mut custom: Vec<(String, String)> = Vec::new();
     for (k, v) in merged {
-        if let Some(pos) = HEADER_ORDER_HEAD
+        if let Some(pos) = HEADER_ORDER_BEFORE_CUSTOM
             .iter()
             .position(|h| k.eq_ignore_ascii_case(h))
         {
-            head_buckets[pos].push((k, v));
+            before_buckets[pos].push((k, v));
+        } else if let Some(pos) = HEADER_ORDER_AFTER_CUSTOM
+            .iter()
+            .position(|h| k.eq_ignore_ascii_case(h))
+        {
+            after_buckets[pos].push((k, v));
         } else if let Some(pos) = HEADER_ORDER_TAIL
             .iter()
             .position(|h| k.eq_ignore_ascii_case(h))
@@ -285,8 +293,9 @@ fn ordered_request_headers(
             custom.push((k, v));
         }
     }
-    out.extend(head_buckets.into_iter().flatten());
+    out.extend(before_buckets.into_iter().flatten());
     out.extend(custom);
+    out.extend(after_buckets.into_iter().flatten());
     out.extend(tail_buckets.into_iter().flatten());
     out
 }
@@ -431,6 +440,23 @@ impl RequestChannel for PlainHttpChannel {
             if dec.read_to_end(&mut out).is_ok() {
                 body = out;
             }
+        } else if content_encoding.contains("deflate") && !body.is_empty() {
+            use std::io::Read;
+            let mut out = Vec::new();
+            if flate2::read::ZlibDecoder::new(&body[..])
+                .read_to_end(&mut out)
+                .is_ok()
+            {
+                body = out;
+            } else {
+                let mut raw_out = Vec::new();
+                if flate2::read::DeflateDecoder::new(&body[..])
+                    .read_to_end(&mut raw_out)
+                    .is_ok()
+                {
+                    body = raw_out;
+                }
+            }
         }
         Ok(RawResponse {
             status,
@@ -523,7 +549,12 @@ mod tests {
         let (url, handle) = spawn_one_shot("200 OK", b"pong").await;
         let cfg = HttpClientConfig {
             default_headers: vec![
+                ("sec-ch-ua".to_string(), "Chromium".to_string()),
+                ("sec-ch-ua-mobile".to_string(), "?0".to_string()),
+                ("sec-ch-ua-platform".to_string(), "Windows".to_string()),
                 ("User-Agent".to_string(), "DefaultUA/1.0".to_string()),
+                ("Accept-Language".to_string(), "zh-CN,zh;q=0.9".to_string()),
+                ("Accept-Encoding".to_string(), "gzip, deflate".to_string()),
                 ("Cookie".to_string(), "a=1".to_string()),
             ],
             ..Default::default()
@@ -536,7 +567,7 @@ mod tests {
                 ("X-Custom".to_string(), "v".to_string()),
                 ("Content-Type".to_string(), "application/json".to_string()),
                 ("User-Agent".to_string(), "ProfileUA/2.0".to_string()),
-                ("Accept".to_string(), "text/html".to_string()),
+                ("Accept".to_string(), "*/*".to_string()),
                 ("Cookie".to_string(), "b=2".to_string()),
             ],
             body: b"ping".to_vec(),
@@ -556,10 +587,15 @@ mod tests {
                 "Host",
                 "Connection",
                 "Content-Length",
-                "User-Agent",
-                "Accept",
-                "Content-Type",
+                "Sec-Ch-Ua",
                 "X-Custom",
+                "Content-Type",
+                "Sec-Ch-Ua-Mobile",
+                "User-Agent",
+                "Sec-Ch-Ua-Platform",
+                "Accept",
+                "Accept-Encoding",
+                "Accept-Language",
                 "Cookie"
             ],
             "raw headers:\n{headers}"

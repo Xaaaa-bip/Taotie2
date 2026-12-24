@@ -18,7 +18,7 @@ def main() -> None:
     for c in chunks:
         arr += '        "' + c + '",\n'
     arr += "    };"
-    for name in ("BofModule.java", "ReflectiveDllModule.java"):
+    for name in ("BofModule.java", "ReflectiveDllModule.java", "TaskManagerModule.java"):
         p = MOD_DIR / name
         s = p.read_text(encoding="utf-8")
         s2 = re.sub(

@@ -1493,7 +1493,8 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
     let term_bg = palette.terminal_bg;
     let term_fg = palette.terminal_fg;
 
-    // 3. Full-bleed terminal canvas with scrollback + pinned bottom prompt row
+    // 3. Full-bleed terminal canvas: scrollback with an inline terminal prompt
+    //    (prompt follows output like a real terminal; no separate bottom input bar).
     egui::CentralPanel::default()
         .frame(
             Frame::NONE
@@ -1514,15 +1515,14 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
             let term_out_id = egui::Id::new(("term_out_edit", shell_id, active_buf_key.as_str()));
             let term_font_size = st.prefs.font_size.round().clamp(10.0, 24.0);
             let prompt_row_h = (term_font_size * 1.45 + 6.0).max(metrics::CONTROL_H);
-            let prompt_section_h = prompt_row_h + 10.0;
-            let body_h = (ui.available_height() - prompt_section_h).max(48.0);
+            let viewport_h = ui.available_height().max(48.0);
             let mut clicked_blank_canvas = false;
 
             egui::ScrollArea::both()
                 .id_salt(("term_out_scroll", shell_id, active_buf_key.as_str()))
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                .max_height(body_h)
-                .min_scrolled_height(body_h)
+                .max_height(viewport_h)
+                .min_scrolled_height(viewport_h)
                 .auto_shrink([false, false])
                 .stick_to_bottom(st.auto_scroll)
                 .show(ui, |ui| {
@@ -1588,26 +1588,8 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                         );
                     }
 
-                    // Click empty canvas area below output (without active selection) focuses input.
-                    let consumed_h = (ui.cursor().top() - content_top).max(0.0);
-                    let rem_h = (body_h - consumed_h).min(ui.available_height());
-                    let fill_h = (rem_h - 2.0).max(0.0);
-                    if fill_h > 4.0 {
-                        let rem_w = (ui.available_width() - 2.0).max(1.0);
-                        let (_, blank_resp) = ui.allocate_exact_size(
-                            Vec2::new(rem_w, fill_h),
-                            egui::Sense::click(),
-                        );
-                        if blank_resp.clicked() && input_enabled {
-                            clicked_blank_canvas = true;
-                        }
-                    }
-                });
-
-            // Pinned bottom prompt & command input row (never clipped).
-            ui.add_space(4.0);
-            hline(ui, &palette);
-            ui.add_space(4.0);
+                    // Inline terminal prompt line (follows scrollback output).
+                    ui.add_space(2.0);
             ui.horizontal(|ui| {
                 ui.set_min_height(prompt_row_h);
                 ui.spacing_mut().item_spacing = Vec2::new(6.0, 0.0);
@@ -1756,6 +1738,25 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                     }
                 }
             });
+
+                    // Fill remaining terminal height; clicking empty canvas focuses prompt.
+                    let consumed_h = (ui.cursor().top() - content_top).max(0.0);
+                    let rem_h = (viewport_h - consumed_h - 2.0).max(0.0);
+                    if rem_h > 4.0 {
+                        let rem_w = (ui.available_width() - 2.0).max(1.0);
+                        let (_, blank_resp) = ui.allocate_exact_size(
+                            Vec2::new(rem_w, rem_h),
+                            egui::Sense::click(),
+                        );
+                        if blank_resp.clicked() && input_enabled {
+                            clicked_blank_canvas = true;
+                        }
+                    }
+                });
+
+            if clicked_blank_canvas && input_enabled {
+                ui.ctx().memory_mut(|m| m.request_focus(term_cmd_id));
+            }
         });
 
     if cancel_creating {

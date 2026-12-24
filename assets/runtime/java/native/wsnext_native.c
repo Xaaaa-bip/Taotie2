@@ -12,6 +12,7 @@
  */
 #include <jni.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -945,6 +946,134 @@ JNIEXPORT jobjectArray JNICALL Java_wsnext_modules_BofModule_runCoffNative(JNIEn
     ret = make_result_array(env, res.ok, res.out, res.out_len, res.err);
     free(res.out);
     return ret;
+}
+
+
+/* ------------------------------------------------------------------------- */
+/* JNI entry points: BofModule process helpers (native, no PowerShell)       */
+/* ------------------------------------------------------------------------- */
+static void proc_owner_utf8(DWORD pid, char *out, size_t cap) {
+    HANDLE p;
+    HANDLE token = NULL;
+    out[0] = 0;
+    p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) p = OpenProcess(PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (!p) {
+        if (pid == 0 || pid == 4) snprintf(out, cap, "SYSTEM");
+        return;
+    }
+    if (OpenProcessToken(p, TOKEN_QUERY, &token)) {
+        DWORD len = 0;
+        GetTokenInformation(token, TokenUser, NULL, 0, &len);
+        if (len > 0) {
+            unsigned char *buf = (unsigned char *)malloc(len);
+            if (buf) {
+                if (GetTokenInformation(token, TokenUser, buf, len, &len)) {
+                    TOKEN_USER *tu = (TOKEN_USER *)buf;
+                    WCHAR name[256];
+                    WCHAR dom[256];
+                    DWORD nl = 256, dl = 256;
+                    SID_NAME_USE use;
+                    if (LookupAccountSidW(NULL, tu->User.Sid, name, &nl, dom, &dl, &use)) {
+                        char u8[512], d8[512];
+                        int un = WideCharToMultiByte(CP_UTF8, 0, name, (int)nl, u8, sizeof(u8) - 1, NULL, NULL);
+                        int dn = WideCharToMultiByte(CP_UTF8, 0, dom, (int)dl, d8, sizeof(d8) - 1, NULL, NULL);
+                        u8[un > 0 ? un : 0] = 0;
+                        d8[dn > 0 ? dn : 0] = 0;
+                        if (d8[0] && u8[0]) snprintf(out, cap, "%s\\%s", d8, u8);
+                        else if (u8[0]) snprintf(out, cap, "%s", u8);
+                        else if (d8[0]) snprintf(out, cap, "%s", d8);
+                    }
+                }
+                free(buf);
+            }
+        }
+        CloseHandle(token);
+    }
+    CloseHandle(p);
+    if (!out[0] && (pid == 0 || pid == 4)) snprintf(out, cap, "SYSTEM");
+}
+
+JNIEXPORT jobjectArray JNICALL Java_wsnext_modules_TaskManagerModule_listProcessesNative(JNIEnv *env, jclass cls) {
+    typedef struct {
+        DWORD pid;
+        DWORD ppid;
+        char name[260];
+        char user[512];
+    } proc_row;
+    proc_row *rows = NULL;
+    size_t count = 0, cap = 0;
+    HANDLE snap;
+    PROCESSENTRY32W pe;
+    jclass obj_cls;
+    jobjectArray outer;
+    size_t i;
+    (void)cls;
+
+    obj_cls = (*env)->FindClass(env, "java/lang/Object");
+    if (!obj_cls) return NULL;
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return (*env)->NewObjectArray(env, 0, obj_cls, NULL);
+    }
+    memset(&pe, 0, sizeof(pe));
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (count == cap) {
+                size_t ncap = cap ? cap * 2 : 256;
+                proc_row *nr = (proc_row *)realloc(rows, ncap * sizeof(proc_row));
+                if (!nr) break;
+                rows = nr;
+                cap = ncap;
+            }
+            memset(&rows[count], 0, sizeof(proc_row));
+            rows[count].pid = pe.th32ProcessID;
+            rows[count].ppid = pe.th32ParentProcessID;
+            WideCharToMultiByte(CP_UTF8, 0, pe.szExeFile, -1, rows[count].name, sizeof(rows[count].name) - 1, NULL, NULL);
+            proc_owner_utf8(pe.th32ProcessID, rows[count].user, sizeof(rows[count].user));
+            count++;
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    outer = (*env)->NewObjectArray(env, (jsize)count, obj_cls, NULL);
+    for (i = 0; i < count; i++) {
+        jobjectArray row = (*env)->NewObjectArray(env, 4, obj_cls, NULL);
+        char pidbuf[32], ppidbuf[32];
+        jstring jv;
+        snprintf(pidbuf, sizeof(pidbuf), "%lu", (unsigned long)rows[i].pid);
+        snprintf(ppidbuf, sizeof(ppidbuf), "%lu", (unsigned long)rows[i].ppid);
+        jv = (*env)->NewStringUTF(env, pidbuf);
+        (*env)->SetObjectArrayElement(env, row, 0, jv);
+        (*env)->DeleteLocalRef(env, jv);
+        jv = (*env)->NewStringUTF(env, ppidbuf);
+        (*env)->SetObjectArrayElement(env, row, 1, jv);
+        (*env)->DeleteLocalRef(env, jv);
+        jv = (*env)->NewStringUTF(env, rows[i].name);
+        (*env)->SetObjectArrayElement(env, row, 2, jv);
+        (*env)->DeleteLocalRef(env, jv);
+        jv = (*env)->NewStringUTF(env, rows[i].user);
+        (*env)->SetObjectArrayElement(env, row, 3, jv);
+        (*env)->DeleteLocalRef(env, jv);
+        (*env)->SetObjectArrayElement(env, outer, (jsize)i, row);
+        (*env)->DeleteLocalRef(env, row);
+    }
+    free(rows);
+    return outer;
+}
+
+JNIEXPORT jboolean JNICALL Java_wsnext_modules_TaskManagerModule_killProcessNative(JNIEnv *env, jclass cls, jint pid) {
+    HANDLE p;
+    BOOL ok;
+    (void)cls;
+    (void)env;
+    if (pid <= 0) return JNI_FALSE;
+    p = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    if (!p) return JNI_FALSE;
+    ok = TerminateProcess(p, 1);
+    CloseHandle(p);
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 /* ------------------------------------------------------------------------- */
