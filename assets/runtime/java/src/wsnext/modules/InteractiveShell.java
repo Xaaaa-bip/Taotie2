@@ -28,6 +28,8 @@ public class InteractiveShell {
         if (program.length() == 0) {
             if (win) {
                 cmd.add("cmd.exe");
+                // Suppress cmd.exe command echo; the UI renders the local prompt line.
+                cmd.add("/Q");
             } else {
                 cmd.add("/bin/sh");
             }

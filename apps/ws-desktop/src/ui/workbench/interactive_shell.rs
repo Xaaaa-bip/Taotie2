@@ -814,6 +814,34 @@ impl InteractiveShellState {
         buf.trim_scrollback(max_lines);
     }
 
+    /// Echo a locally-typed command without duplicating the remote prompt:
+    /// if the buffer already ends with the current prompt (e.g. Windows cmd /Q
+    /// waiting for input), append ` cmd` + newline to that line; otherwise start
+    /// a new prompt line.
+    fn echo_local_command(&mut self, session_key: &str, prompt: &str, cmd: &str) {
+        let max_lines = self.prefs.scrollback;
+        let prompt = prompt.trim_end();
+        let buf = self
+            .session_buffers
+            .entry(session_key.to_string())
+            .or_default();
+        let clean = buf.clean_text();
+        let last_line = clean.rsplit('\n').next().unwrap_or("");
+        if !clean.is_empty()
+            && !clean.ends_with('\n')
+            && !prompt.is_empty()
+            && last_line.trim_end().ends_with(prompt)
+        {
+            buf.append_output(&format!(
+                " {cmd}
+"
+            ));
+        } else {
+            buf.append_status_line(&format!("{prompt} {cmd}"));
+        }
+        buf.trim_scrollback(max_lines);
+    }
+
     fn apply_poll(&mut self, res: TerminalPollResult) {
         let tid = if res.terminal_id.is_empty() {
             self.active_buffer_key().to_string()
@@ -964,7 +992,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                     if let Some(queued) = st.pending_initial_cmd.take() {
                         if st.prefs.echo_local {
                             let p = st.prompt.clone();
-                            st.append_status_line_for(&tid, &format!("{p} {queued}"));
+                            st.echo_local_command(&tid, &p, &queued);
                         }
                         if st.history.last().map(String::as_str) != Some(queued.as_str()) {
                             st.history.push(queued.clone());
@@ -1797,7 +1825,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         } else if let Some(tid) = st.active_terminal_id.clone() {
             if st.prefs.echo_local {
                 let p = st.prompt.clone();
-                st.append_status_line_for(&tid, &format!("{p} {cmd}"));
+                st.echo_local_command(&tid, &p, &cmd);
             }
             if st.history.last().map(String::as_str) != Some(cmd.as_str()) {
                 st.history.push(cmd.clone());
