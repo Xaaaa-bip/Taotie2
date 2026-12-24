@@ -31,6 +31,9 @@ public class MemorySpider {
         long started = System.currentTimeMillis();
         String mode = str(args.get("mode"), "fast");
         String keywordsRaw = str(args.get("keywords"), "");
+        if (keywordsRaw.length() == 0) {
+            keywordsRaw = str(args.get("pattern"), "");
+        }
         List<Object> categories = new ArrayList<Object>();
         List<Object> strings = new ArrayList<Object>();
         String error = "";

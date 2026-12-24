@@ -1496,6 +1496,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
             build_module_params(
                 "rename",
                 json!({
+                    "path": old_path,
                     "oldPath": old_path,
                     "newPath": new_path,
                     "src": old_path,

@@ -23,6 +23,12 @@ public class FileMan {
             p = args.get("filePath");
         }
         if (p == null) {
+            p = args.get("oldPath");
+        }
+        if (p == null) {
+            p = args.get("src");
+        }
+        if (p == null) {
             throw new IllegalArgumentException("missing args.path");
         }
         return String.valueOf(p);

@@ -44,6 +44,12 @@ const KNOWN_MODULES: &[&str] = &[
     "reflective_dll_x64",
     "reflective_dll_x86",
     "memshell",
+    "reflective_dll",
+    "screen",
+    "portscan",
+    "socks5",
+    "zip",
+    "interactive_shell",
 ];
 
 struct CodeRunnerState {
