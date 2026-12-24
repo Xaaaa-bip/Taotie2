@@ -231,6 +231,7 @@ struct GeneratorPageState {
     selected_c2_profile: String,
     seen_c2_profiles: Vec<String>,
     selected_processor: String,
+    obfuscate: bool,
     output_filename: String,
     file_type: String,
 
@@ -320,6 +321,9 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
     if !page.initialized {
         page.initialized = true;
         page.wrap_lines = true;
+        // Default JSP string/identifier obfuscation on so fresh payloads avoid
+        // static WebShell signatures without requiring manual selection.
+        page.obfuscate = true;
         page.pending_catalog = Some(state.backend.generator_catalog());
     }
 
@@ -704,7 +708,7 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
         } else {
             Some(page.selected_c2_profile.trim().to_string())
         },
-        obfuscate: false,
+        obfuscate: page.obfuscate,
         processor,
         filename,
         vars,
@@ -1285,6 +1289,13 @@ fn render_generator_params(
             }
         });
     if page.selected_processor != prev_proc {
+        page.mark_params_dirty();
+    }
+    ui.add_space(4.0);
+    if ui
+        .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
+        .changed()
+    {
         page.mark_params_dirty();
     }
     if processor_options.len() == 1 && processor_options[0] == "none" {

@@ -127,6 +127,9 @@ enum GenCommand {
         profile: Option<PathBuf>,
         #[arg(long)]
         obfuscate: bool,
+        /// Disable the default Java/JSP string & identifier obfuscation pass
+        #[arg(long)]
+        no_obfuscate: bool,
         #[arg(long)]
         processor: Option<String>,
         #[arg(long)]
@@ -401,10 +404,12 @@ async fn main() -> Result<()> {
                 runtimekey,
                 profile,
                 obfuscate,
+                no_obfuscate,
                 processor,
                 filename,
                 output,
             } => {
+                let obfuscate = obfuscate || !no_obfuscate;
                 let resp = if resp_chain.trim().is_empty() {
                     req_chain.clone()
                 } else {
