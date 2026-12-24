@@ -162,6 +162,44 @@ impl TerminalSessionBuffer {
         }
     }
 
+    /// Remove a trailing shell prompt (e.g. `D:\cc\tomcat>` without newline) from
+    /// the scrollback, because the terminal canvas renders its own inline prompt row.
+    pub(crate) fn strip_trailing_prompt(&mut self, prompt: &str) {
+        let p = prompt.trim_end();
+        if p.is_empty() {
+            return;
+        }
+        // Strip up to two duplicate prompts at the tail (older runtimes may echo them).
+        for _ in 0..2 {
+            let trimmed_len = self
+                .clean_text
+                .trim_end_matches(|c| c == ' ' || c == '\t' || c == '\r')
+                .len();
+            if trimmed_len >= p.len() && self.clean_text[..trimmed_len].ends_with(p) {
+                let cut = trimmed_len - p.len();
+                self.clean_text.truncate(cut);
+                let mut trimmed = Vec::with_capacity(self.spans.len());
+                for span in &self.spans {
+                    if span.start >= cut {
+                        continue;
+                    }
+                    let new_end = span.end.min(cut);
+                    if span.start < new_end {
+                        trimmed.push(AnsiSpan {
+                            start: span.start,
+                            end: new_end,
+                            color: span.color,
+                        });
+                    }
+                }
+                self.spans = trimmed;
+                self.line_count = self.clean_text.bytes().filter(|&b| b == b'\n').count();
+            } else {
+                break;
+            }
+        }
+    }
+
     pub(crate) fn trim_scrollback(&mut self, max_lines: usize) {
         let limit = max_lines.clamp(200, 20_000);
         if self.line_count <= limit {
@@ -852,6 +890,11 @@ impl InteractiveShellState {
             || (self.active_terminal_id.is_none() && tid == UNATTACHED_BUFFER_KEY);
 
         self.append_output_for(&tid, &res.output);
+        if !res.prompt.is_empty() {
+            if let Some(buf) = self.session_buffers.get_mut(&tid) {
+                buf.strip_trailing_prompt(&res.prompt);
+            }
+        }
         if is_active {
             if !res.prompt.is_empty() {
                 self.prompt = res.prompt;
