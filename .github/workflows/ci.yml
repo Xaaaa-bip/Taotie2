@@ -18,14 +18,23 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  build-and-test:
-    name: Test (${{ matrix.os }})
+  build:
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - name: Windows x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: Linux x64 + x86
+            os: ubuntu-latest
+            targets: x86_64-unknown-linux-gnu i686-unknown-linux-gnu
+          - name: macOS x64 + arm64
+            os: macos-latest
+            targets: x86_64-apple-darwin aarch64-apple-darwin
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,6 +44,10 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Add Rust targets
+        shell: bash
+        run: rustup target add ${{ matrix.targets }}
+
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
         with:
@@ -42,7 +55,7 @@ jobs:
             . -> target
             apps/ws-desktop -> target
 
-      - name: Install Linux GUI dependencies
+      - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -51,7 +64,7 @@ jobs:
             libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
             libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev \
-            pkg-config
+            pkg-config gcc-multilib g++-multilib libc6-dev-i386 lib32gcc-s1
 
       - name: Format check (workspace)
         shell: bash
@@ -77,71 +90,8 @@ jobs:
         shell: bash
         run: cargo test --manifest-path apps/ws-desktop/Cargo.toml
 
-  release-artifacts:
-    name: Build release (${{ matrix.platform }})
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            platform: windows-x64
-            archive_ext: zip
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-            archive_ext: tar.gz
-          - os: ubuntu-latest
-            target: i686-unknown-linux-gnu
-            platform: linux-x86
-            archive_ext: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            platform: macos-x64
-            archive_ext: tar.gz
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            platform: macos-arm64
-            archive_ext: tar.gz
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: release-${{ matrix.target }}
-          workspaces: |
-            . -> target
-            apps/ws-desktop -> target
-
-      - name: Install Linux x64 GUI dependencies
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
-            libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev \
-            pkg-config
-
-      - name: Install Linux 32-bit toolchain
-        if: matrix.target == 'i686-unknown-linux-gnu'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-multilib g++-multilib libc6-dev-i386 lib32gcc-s1
-
-      - name: Build release binaries
+      - name: Build release targets
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           CC_i686_unknown_linux_gnu: gcc
@@ -151,38 +101,54 @@ jobs:
           CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: gcc
           CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-m32
         run: |
-          cargo build --release --target "${{ matrix.target }}" -p ws-cli
-          cargo build --release --target "${{ matrix.target }}" --manifest-path apps/ws-desktop/Cargo.toml
+          for target in ${{ matrix.targets }}; do
+            echo "== building $target =="
+            cargo build --release --target "$target" -p ws-cli
+            cargo build --release --target "$target" --manifest-path apps/ws-desktop/Cargo.toml
+          done
 
-      - name: Package release archive
+      - name: Package release archives
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
-          CLI="target/${{ matrix.target }}/release/ws"
-          DESKTOP="apps/ws-desktop/target/${{ matrix.target }}/release/ws-next-desktop"
-          mkdir -p dist
-          cp README.md dist/README.md
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "${CLI}.exe" dist/ws.exe
-            cp "${DESKTOP}.exe" dist/ws-next-desktop.exe
-            powershell -NoProfile -Command "Compress-Archive -Path dist/* -DestinationPath 'Genshin-Impact-1.0-${{ matrix.platform }}.zip' -Force"
-          else
-            cp "$CLI" dist/ws
-            cp "$DESKTOP" dist/ws-next-desktop
-            chmod +x dist/ws dist/ws-next-desktop
-            tar -C dist -czf "Genshin-Impact-1.0-${{ matrix.platform }}.tar.gz" .
-          fi
-          ls -la "Genshin-Impact-1.0-${{ matrix.platform }}.${{ matrix.archive_ext }}"
+          for target in ${{ matrix.targets }}; do
+            CLI="target/$target/release/ws"
+            DESKTOP="apps/ws-desktop/target/$target/release/ws-next-desktop"
+            case "$target" in
+              x86_64-pc-windows-*) platform=windows-x64 ;;
+              x86_64-unknown-linux-*) platform=linux-x64 ;;
+              i686-unknown-linux-*) platform=linux-x86 ;;
+              x86_64-apple-darwin) platform=macos-x64 ;;
+              aarch64-apple-darwin) platform=macos-arm64 ;;
+              *) echo "unknown target: $target"; exit 1 ;;
+            esac
+            rm -rf dist
+            mkdir -p dist
+            cp README.md dist/README.md
+            if [ "${{ runner.os }}" = "Windows" ]; then
+              cp "${CLI}.exe" dist/ws.exe
+              cp "${DESKTOP}.exe" dist/ws-next-desktop.exe
+              powershell -NoProfile -Command "Compress-Archive -Path dist/* -DestinationPath 'Genshin-Impact-1.0-${platform}.zip' -Force"
+            else
+              cp "$CLI" dist/ws
+              cp "$DESKTOP" dist/ws-next-desktop
+              chmod +x dist/ws dist/ws-next-desktop
+              tar -C dist -czf "Genshin-Impact-1.0-${platform}.tar.gz" .
+            fi
+          done
+          ls -la Genshin-Impact-1.0-*
 
-      - name: Upload release artifact
+      - name: Upload release artifacts
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: release-${{ matrix.platform }}
-          path: Genshin-Impact-1.0-${{ matrix.platform }}.${{ matrix.archive_ext }}
+          name: release-${{ matrix.os }}
+          path: Genshin-Impact-1.0-*
           if-no-files-found: error
 
   release:
     name: Publish GitHub Release 1.0
-    needs: [build-and-test, release-artifacts]
+    needs: build
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
