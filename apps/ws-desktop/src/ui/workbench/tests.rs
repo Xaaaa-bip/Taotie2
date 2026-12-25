@@ -119,15 +119,15 @@ fn coff_pe_header_and_task_id_detection() {
 
 #[test]
 fn all_20_workbench_tabs_are_grouped_and_domain_mapped_without_duplication() {
-    assert_eq!(WorkbenchTab::ALL.len(), 20);
+    assert_eq!(WorkbenchTab::ALL.len(), 25);
     assert_eq!(WorkbenchDomain::ALL.len(), 5);
     let domain_count: usize = WorkbenchDomain::ALL.iter().map(|d| d.tabs().len()).sum();
-    assert_eq!(domain_count, 20);
+    assert_eq!(domain_count, 25);
     let grouped_count: usize = WorkbenchTab::GROUPS
         .iter()
         .map(|(_, tabs)| tabs.len())
         .sum();
-    assert_eq!(grouped_count, 20);
+    assert_eq!(grouped_count, 25);
     let mut seen = std::collections::HashSet::new();
     for &t in WorkbenchTab::ALL {
         assert!(seen.insert(t), "duplicate tab in ALL: {:?}", t);
@@ -718,6 +718,225 @@ fn workbench_header_disconnect_only_when_online_and_shows_opened_tabs() {
     }
     assert!(postex_texts.iter().any(|(t, _)| t == "后渗透模块"));
     assert!(postex_texts.iter().any(|(t, _)| t == "BOF 加载"));
+    assert!(postex_texts.iter().any(|(t, _)| t == "Shellcode 加载"));
+}
+
+#[test]
+fn shellcode_args_assembly_and_format_helpers_work() {
+    use crate::ui::workbench::post_ex::{build_shellcode_args, looks_like_shellcode_hex};
+
+    assert!(looks_like_shellcode_hex("9090"));
+    assert!(looks_like_shellcode_hex("0x90, 0x90"));
+    assert!(looks_like_shellcode_hex("0x9090"));
+    assert!(looks_like_shellcode_hex("fc 48 83 e4"));
+    assert!(!looks_like_shellcode_hex("0x"));
+    assert!(!looks_like_shellcode_hex("kJCQ"));
+    assert!(!looks_like_shellcode_hex("909"));
+    assert!(!looks_like_shellcode_hex(""));
+
+    let hex_args = build_shellcode_args("spawn", "0x90, 0x90", "", "", 1234, 4500, true).unwrap();
+    assert_eq!(hex_args["shellcodeHex"], "9090");
+    assert!(hex_args.get("shellcodeBase64").is_none());
+    assert_eq!(hex_args["type"], "spawn");
+    assert_eq!(hex_args["excuteFile"], r"C:\Windows\System32\rundll32.exe");
+    assert_eq!(hex_args["pid"], 0);
+    assert_eq!(hex_args["readWaitTime"], 4500);
+    assert_eq!(hex_args["terminate"], true);
+
+    let b64_args =
+        build_shellcode_args("pid", "kJ CQ\n", "", r"C:\custom.exe", 4242, 90_000, true).unwrap();
+    assert_eq!(b64_args["shellcodeBase64"], "kJCQ");
+    assert!(b64_args.get("shellcodeHex").is_none());
+    assert_eq!(b64_args["type"], "pid");
+    assert_eq!(b64_args["excuteFile"], "");
+    assert_eq!(b64_args["pid"], 4242);
+    assert_eq!(b64_args["readWaitTime"], 60_000);
+    assert_eq!(b64_args["terminate"], false);
+
+    let local_args = build_shellcode_args("local", "9090", "", "ignored.exe", 99, 0, true).unwrap();
+    assert_eq!(local_args["type"], "local");
+    assert_eq!(local_args["excuteFile"], "");
+    assert_eq!(local_args["pid"], 0);
+    assert_eq!(local_args["readWaitTime"], 0);
+    assert_eq!(local_args["terminate"], false);
+
+    let tmp = std::env::temp_dir().join(format!("ws_sc_test_{}.bin", std::process::id()));
+    std::fs::write(&tmp, [0x90u8, 0x90, 0x90]).unwrap();
+    let file_args =
+        build_shellcode_args("local", "   ", tmp.to_str().unwrap(), "", 0, 500, false).unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(file_args["shellcodeBase64"], "kJCQ");
+    assert!(file_args.get("shellcodeHex").is_none());
+
+    assert!(build_shellcode_args("pid", "9090", "", "", 0, 3000, false).is_err());
+    assert!(build_shellcode_args("spawn", "", "", "", 0, 3000, false).is_err());
+    assert!(build_shellcode_args("spawn", "909", "", "", 0, 3000, false).is_err());
+    assert!(build_shellcode_args("badmode", "9090", "", "", 0, 3000, false).is_err());
+}
+
+/// Minimal PE image builder for input-kind detection tests.
+fn tiny_pe(pe64: bool, dotnet: bool) -> Vec<u8> {
+    let mut b = vec![0u8; 0x200];
+    b[0] = b'M';
+    b[1] = b'Z';
+    b[0x3c..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+    b[0x80..0x84].copy_from_slice(b"PE\0\0");
+    let opt = 0x80 + 24;
+    let magic: u16 = if pe64 { 0x20b } else { 0x10b };
+    b[opt..opt + 2].copy_from_slice(&magic.to_le_bytes());
+    let dd = opt + if pe64 { 112 } else { 96 };
+    let com_off = dd + 14 * 8;
+    if dotnet {
+        b[com_off..com_off + 4].copy_from_slice(&0x2008u32.to_le_bytes());
+    }
+    b
+}
+
+#[test]
+fn shellcode_launch_args_detect_pe_dotnet_and_raw_inputs() {
+    use crate::ui::workbench::post_ex::{
+        build_shellcode_launch_args, detect_shellcode_input_kind, ShellcodeConvertOptions,
+    };
+    use base64::Engine;
+
+    let raw = vec![0x90u8, 0x90];
+    let pe64 = tiny_pe(true, false);
+    let pe32 = tiny_pe(false, false);
+    let net = tiny_pe(false, true);
+    let converted = {
+        let mut v = b"MZER".to_vec();
+        v.extend_from_slice(&[0u8; 60]);
+        v
+    };
+    assert_eq!(detect_shellcode_input_kind(&raw), "raw");
+    assert_eq!(detect_shellcode_input_kind(&pe64), "pe");
+    assert_eq!(detect_shellcode_input_kind(&pe32), "pe");
+    assert_eq!(detect_shellcode_input_kind(&net), "dotnet");
+    assert_eq!(detect_shellcode_input_kind(&converted), "raw");
+
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+
+    // auto: PE -> peBase64
+    let pe_text = b64(&pe64);
+    let args = build_shellcode_launch_args(
+        "spawn",
+        &pe_text,
+        "",
+        "",
+        0,
+        2000,
+        false,
+        &ShellcodeConvertOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(args["peBase64"], pe_text.as_str());
+    assert!(args.get("shellcodeBase64").is_none());
+    assert_eq!(args["type"], "spawn");
+
+    // explicit raw override keeps it as shellcodeBase64
+    let raw_opts = ShellcodeConvertOptions {
+        input_kind: "raw",
+        ..Default::default()
+    };
+    let args =
+        build_shellcode_launch_args("local", &pe_text, "", "", 0, 0, false, &raw_opts).unwrap();
+    assert_eq!(args["shellcodeBase64"], pe_text.as_str());
+    assert!(args.get("peBase64").is_none());
+
+    // auto: .NET passed as hex text with conversion options
+    let net_hex: String = net.iter().map(|b| format!("{b:02x}")).collect();
+    let net_opts = ShellcodeConvertOptions {
+        input_kind: "auto",
+        command_line: " -x 1 ",
+        is64: true,
+        bypass_amsi: true,
+        bypass_etw: false,
+    };
+    let args =
+        build_shellcode_launch_args("spawn", &net_hex, "", "", 0, 3000, false, &net_opts).unwrap();
+    assert_eq!(args["assemblyBase64"], b64(&net).as_str());
+    assert_eq!(args["commandLine"], "-x 1");
+    assert_eq!(args["is64"], true);
+    assert_eq!(args["bypassAmsi"], true);
+    assert_eq!(args["bypassEtw"], false);
+    assert_eq!(args["terminate"], false);
+
+    // .NET from a local file with automatic detection
+    let tmp = std::env::temp_dir().join(format!("ws_sc_net_{}.exe", std::process::id()));
+    std::fs::write(&tmp, &net).unwrap();
+    let args = build_shellcode_launch_args(
+        "pid",
+        "   ",
+        tmp.to_str().unwrap(),
+        "",
+        4321,
+        500,
+        true,
+        &net_opts,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(args["assemblyBase64"], b64(&net).as_str());
+    assert_eq!(args["type"], "pid");
+    assert_eq!(args["pid"], 4321);
+    assert_eq!(args["terminate"], false);
+
+    // invalid input kind text is still rejected
+    let bad_opts = ShellcodeConvertOptions {
+        input_kind: "elf",
+        ..Default::default()
+    };
+    assert!(build_shellcode_launch_args("local", "9090", "", "", 0, 0, false, &bad_opts).is_err());
+}
+
+#[test]
+fn shellcode_tab_renders_in_postex_hub_without_panic() {
+    let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+    let mut state = DesktopAppState::new(backend);
+    let profile = ShellProfile {
+        id: "sc-tab-shell".to_string(),
+        url: "http://127.0.0.1:8080/sc.jsp".to_string(),
+        ..ShellProfile::default()
+    };
+    state
+        .shells
+        .push(PublicShellProfile::from_profile(&profile));
+
+    let ctx = egui::Context::default();
+    for theme in [ThemeMode::Dark, ThemeMode::Light] {
+        state.theme = theme;
+        let mut active = WorkbenchTab::ShellcodeLoader;
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    render(ui, "sc-tab-shell", &mut active, &mut state);
+                });
+            },
+        );
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            collect_text_shapes(&clipped.shape, clipped.clip_rect, &mut texts);
+        }
+        assert!(texts.iter().any(|(t, _)| t == "Shellcode 加载"));
+        assert!(texts.iter().any(|(t, _)| t == "ShellcodeLoader"));
+        assert!(texts.iter().any(|(t, _)| t == "MemoryPE"));
+        assert!(texts.iter().any(|(t, _)| t == "ExecuteAssembly"));
+        assert!(texts.iter().any(|(t, _)| t == "注入进程文件:"));
+        assert!(texts.iter().any(|(t, _)| t == "执行方式:"));
+        assert!(texts.iter().any(|(t, _)| t == "readWait(ms):"));
+        assert!(texts.iter().any(|(t, _)| t == "终止进程"));
+        assert!(texts.iter().any(|(t, _)| t == "shellcodeHex"));
+        assert!(texts.iter().any(|(t, _)| t == "console result"));
+        assert!(texts.iter().any(|(t, _)| t == "加载 (Load)"));
+        assert!(texts.iter().any(|(t, _)| t == "执行 (Run)"));
+    }
 }
 
 #[test]

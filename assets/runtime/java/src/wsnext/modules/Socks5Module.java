@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -71,7 +71,7 @@ public class Socks5Module implements Runnable {
             srv.server.setReuseAddress(true);
             srv.server.bind(new InetSocketAddress(b, p));
             srv.running = true;
-            Thread t = new Thread(srv, "wsnext-socks5-" + p);
+            Thread t = new Thread(srv, "zq7kx-socks5-" + p);
             t.setDaemon(true);
             t.start();
             SERVERS.put(Integer.valueOf(p), srv);
@@ -170,7 +170,7 @@ public class Socks5Module implements Runnable {
             handler.mode = MODE_CLIENT;
             handler.sockA = client;
             handler.owner = this;
-            Thread h = new Thread(handler, "wsnext-socks5-conn");
+            Thread h = new Thread(handler, "zq7kx-socks5-conn");
             h.setDaemon(true);
             h.start();
         }
@@ -189,7 +189,7 @@ public class Socks5Module implements Runnable {
                 copyThread.mode = MODE_COPY;
                 copyThread.copyFrom = remote;
                 copyThread.copyTo = client;
-                Thread t = new Thread(copyThread, "wsnext-socks5-copy");
+                Thread t = new Thread(copyThread, "zq7kx-socks5-copy");
                 t.setDaemon(true);
                 t.start();
                 copy(client, remote);

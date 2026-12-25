@@ -70,8 +70,13 @@ impl WorkbenchDomain {
                 WorkbenchTab::CSharpTools,
                 WorkbenchTab::BofLoader,
                 WorkbenchTab::ReflectiveDll,
+                WorkbenchTab::ShellcodeLoader,
                 WorkbenchTab::MemshellInjector,
                 WorkbenchTab::MemorySpider,
+                WorkbenchTab::PotatoTool,
+                WorkbenchTab::Mimikatz,
+                WorkbenchTab::NetRecon,
+                WorkbenchTab::Useradd,
                 WorkbenchTab::Audit,
             ],
         }
@@ -86,7 +91,7 @@ impl WorkbenchDomain {
     }
 }
 
-/// All 20 Target Workbench sub-tabs organized into 5 primary `WorkbenchDomain` workspaces.
+/// All 25 Target Workbench sub-tabs organized into 5 primary `WorkbenchDomain` workspaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WorkbenchTab {
     BaseInfo,
@@ -102,12 +107,17 @@ pub enum WorkbenchTab {
     Audit,
     BofLoader,
     ReflectiveDll,
+    ShellcodeLoader,
     CSharpTools,
     JavaTools,
     CodeRunner,
     MemorySpider,
     MemshellInjector,
     JvmChildProcess,
+    PotatoTool,
+    Mimikatz,
+    NetRecon,
+    Useradd,
     Note,
 }
 
@@ -132,11 +142,16 @@ impl WorkbenchTab {
         WorkbenchTab::CSharpTools,
         WorkbenchTab::BofLoader,
         WorkbenchTab::ReflectiveDll,
+        WorkbenchTab::ShellcodeLoader,
         WorkbenchTab::MemorySpider,
+        WorkbenchTab::PotatoTool,
+        WorkbenchTab::Mimikatz,
+        WorkbenchTab::NetRecon,
+        WorkbenchTab::Useradd,
     ];
 
     /// 13 top-level horizontal tabs in Window 2 (`ShellManage`), where `CodeRunner` opens the
-    /// `后渗透` hub (`PostExPluginHub`) hosting all 8 post-exploitation modules.
+    /// `后渗透` hub (`PostExPluginHub`) hosting all 13 post-exploitation modules.
     pub const TOP_BAR_TABS: &'static [WorkbenchTab] = &[
         WorkbenchTab::BaseInfo,
         WorkbenchTab::CmdExec,
@@ -160,8 +175,13 @@ impl WorkbenchTab {
         WorkbenchTab::CSharpTools,
         WorkbenchTab::BofLoader,
         WorkbenchTab::ReflectiveDll,
+        WorkbenchTab::ShellcodeLoader,
         WorkbenchTab::MemshellInjector,
         WorkbenchTab::MemorySpider,
+        WorkbenchTab::PotatoTool,
+        WorkbenchTab::Mimikatz,
+        WorkbenchTab::NetRecon,
+        WorkbenchTab::Useradd,
     ];
 
     /// Six high-frequency core workbench tools mapped to `Ctrl+1..6` in Window 2.
@@ -174,7 +194,7 @@ impl WorkbenchTab {
         WorkbenchTab::Repeater,
     ];
 
-    /// Full Window 2 left IDEA navigation rail order (20 modules, synced with `RAIL_GROUPS`).
+    /// Full Window 2 left IDEA navigation rail order (25 modules, synced with `RAIL_GROUPS`).
     pub const RAIL_ORDER: &'static [WorkbenchTab] = &[
         WorkbenchTab::BaseInfo,
         WorkbenchTab::CmdExec,
@@ -192,8 +212,13 @@ impl WorkbenchTab {
         WorkbenchTab::CSharpTools,
         WorkbenchTab::BofLoader,
         WorkbenchTab::ReflectiveDll,
+        WorkbenchTab::ShellcodeLoader,
         WorkbenchTab::MemshellInjector,
         WorkbenchTab::MemorySpider,
+        WorkbenchTab::PotatoTool,
+        WorkbenchTab::Mimikatz,
+        WorkbenchTab::NetRecon,
+        WorkbenchTab::Useradd,
         WorkbenchTab::Audit,
         WorkbenchTab::Note,
     ];
@@ -232,8 +257,13 @@ impl WorkbenchTab {
                 WorkbenchTab::CSharpTools,
                 WorkbenchTab::BofLoader,
                 WorkbenchTab::ReflectiveDll,
+                WorkbenchTab::ShellcodeLoader,
                 WorkbenchTab::MemshellInjector,
                 WorkbenchTab::MemorySpider,
+                WorkbenchTab::PotatoTool,
+                WorkbenchTab::Mimikatz,
+                WorkbenchTab::NetRecon,
+                WorkbenchTab::Useradd,
             ],
         ),
         ("记录", false, &[WorkbenchTab::Audit, WorkbenchTab::Note]),
@@ -272,7 +302,12 @@ impl WorkbenchTab {
                 WorkbenchTab::CSharpTools,
                 WorkbenchTab::BofLoader,
                 WorkbenchTab::ReflectiveDll,
+                WorkbenchTab::ShellcodeLoader,
                 WorkbenchTab::MemorySpider,
+                WorkbenchTab::PotatoTool,
+                WorkbenchTab::Mimikatz,
+                WorkbenchTab::NetRecon,
+                WorkbenchTab::Useradd,
             ],
         ),
     ];
@@ -299,8 +334,13 @@ impl WorkbenchTab {
             | WorkbenchTab::CSharpTools
             | WorkbenchTab::BofLoader
             | WorkbenchTab::ReflectiveDll
+            | WorkbenchTab::ShellcodeLoader
             | WorkbenchTab::MemshellInjector
             | WorkbenchTab::MemorySpider
+            | WorkbenchTab::PotatoTool
+            | WorkbenchTab::Mimikatz
+            | WorkbenchTab::NetRecon
+            | WorkbenchTab::Useradd
             | WorkbenchTab::Audit => WorkbenchDomain::Advanced,
         }
     }
@@ -321,12 +361,17 @@ impl WorkbenchTab {
             WorkbenchTab::Note => "note",
             WorkbenchTab::BofLoader => "bof-loader",
             WorkbenchTab::ReflectiveDll => "reflective-dll",
+            WorkbenchTab::ShellcodeLoader => "shellcode-loader",
             WorkbenchTab::CSharpTools => "csharp-tools",
             WorkbenchTab::JavaTools => "java-tools",
             WorkbenchTab::CodeRunner => "code-runner",
             WorkbenchTab::MemorySpider => "memory-spider",
             WorkbenchTab::MemshellInjector => "memshell-injector",
             WorkbenchTab::JvmChildProcess => "jvm-child-process",
+            WorkbenchTab::PotatoTool => "potato-tool",
+            WorkbenchTab::Mimikatz => "mimikatz",
+            WorkbenchTab::NetRecon => "net-recon",
+            WorkbenchTab::Useradd => "useradd",
         }
     }
 
@@ -346,12 +391,17 @@ impl WorkbenchTab {
             WorkbenchTab::Note => "目标笔记",
             WorkbenchTab::BofLoader => "BOF 加载",
             WorkbenchTab::ReflectiveDll => "反射 DLL",
+            WorkbenchTab::ShellcodeLoader => "Shellcode 加载",
             WorkbenchTab::CSharpTools => "C# 工具",
             WorkbenchTab::JavaTools => "Java 工具",
             WorkbenchTab::CodeRunner => "代码执行",
             WorkbenchTab::MemorySpider => "内存凭据",
             WorkbenchTab::MemshellInjector => "内存马注入",
             WorkbenchTab::JvmChildProcess => "JVM 子进程",
+            WorkbenchTab::PotatoTool => "土豆提权",
+            WorkbenchTab::Mimikatz => "Mimikatz",
+            WorkbenchTab::NetRecon => "内网信息获取",
+            WorkbenchTab::Useradd => "useradd",
         }
     }
 
@@ -395,7 +445,12 @@ impl WorkbenchTab {
             | WorkbenchTab::CSharpTools
             | WorkbenchTab::BofLoader
             | WorkbenchTab::ReflectiveDll
-            | WorkbenchTab::MemorySpider => "后渗透与执行",
+            | WorkbenchTab::ShellcodeLoader
+            | WorkbenchTab::MemorySpider
+            | WorkbenchTab::PotatoTool
+            | WorkbenchTab::Mimikatz
+            | WorkbenchTab::NetRecon
+            | WorkbenchTab::Useradd => "后渗透与执行",
         }
     }
 
@@ -424,12 +479,19 @@ impl WorkbenchTab {
             "http" => Some(WorkbenchTab::Repeater),
             "bof" | "bofloader" => Some(WorkbenchTab::BofLoader),
             "dll" | "rdll" | "reflectivedll" => Some(WorkbenchTab::ReflectiveDll),
+            "sc" | "shellcode" | "shellcodeloader" => Some(WorkbenchTab::ShellcodeLoader),
             "csharp" | "cs" | "csharptools" => Some(WorkbenchTab::CSharpTools),
             "java" | "javatools" => Some(WorkbenchTab::JavaTools),
             "code" | "coderunner" => Some(WorkbenchTab::CodeRunner),
             "spider" | "memoryspider" => Some(WorkbenchTab::MemorySpider),
             "memshell" | "memshellinjector" => Some(WorkbenchTab::MemshellInjector),
             "jvm" | "jvmchildprocess" => Some(WorkbenchTab::JvmChildProcess),
+            "potato" | "potatotool" | "privesc" => Some(WorkbenchTab::PotatoTool),
+            "mimikatz" | "mimi" | "sekurlsa" | "lsadump" => Some(WorkbenchTab::Mimikatz),
+            "netrecon" | "net-recon" | "recon" | "intranet" | "netinfo" | "内网信息获取" => {
+                Some(WorkbenchTab::NetRecon)
+            }
+            "useradd" | "adduser" | "用户添加" => Some(WorkbenchTab::Useradd),
             "postex" | "post-ex" => Some(WorkbenchTab::CodeRunner),
             "notes" | "memo" => Some(WorkbenchTab::Note),
             _ => None,
@@ -536,7 +598,7 @@ impl ToolWindowKind {
     }
 
     pub fn window_title(self) -> String {
-        format!("ws-next — {}", self.title())
+        format!("Genshin Impact — {}", self.title())
     }
 
     pub fn default_size(self) -> [f32; 2] {
@@ -1099,12 +1161,15 @@ impl DesktopAppState {
             Some(s) => {
                 let remark = s.remark.trim();
                 if remark.is_empty() {
-                    format!("ws-next — {}", s.url)
+                    format!("Genshin Impact — {}", s.url)
                 } else {
-                    format!("ws-next — {remark} ({})", s.url)
+                    format!("Genshin Impact — {remark} ({})", s.url)
                 }
             }
-            None => format!("ws-next — 目标 {}", &shell_id[..shell_id.len().min(8)]),
+            None => format!(
+                "Genshin Impact — 目标 {}",
+                &shell_id[..shell_id.len().min(8)]
+            ),
         }
     }
 
@@ -1612,17 +1677,17 @@ mod tests {
 
     #[test]
     fn workbench_tabs_cover_all_twenty_items_and_aliases() {
-        assert_eq!(WorkbenchTab::ALL.len(), 20);
+        assert_eq!(WorkbenchTab::ALL.len(), 25);
         assert_eq!(WorkbenchTab::CORE_SIX.len(), 6);
-        assert_eq!(WorkbenchTab::RAIL_ORDER.len(), 20);
+        assert_eq!(WorkbenchTab::RAIL_ORDER.len(), 25);
         let rail_sum: usize = WorkbenchTab::RAIL_GROUPS
             .iter()
             .map(|(_, _, tabs)| tabs.len())
             .sum();
-        assert_eq!(rail_sum, 20);
+        assert_eq!(rail_sum, 25);
         assert_eq!(WorkbenchDomain::ALL.len(), 5);
         let domain_sum: usize = WorkbenchDomain::ALL.iter().map(|d| d.tabs().len()).sum();
-        assert_eq!(domain_sum, 20);
+        assert_eq!(domain_sum, 25);
         for &tab in WorkbenchTab::ALL {
             assert!(tab.domain().tabs().contains(&tab));
         }
@@ -1635,12 +1700,24 @@ mod tests {
         assert_eq!(WorkbenchTab::CodeRunner.domain(), WorkbenchDomain::Plugins);
         assert_eq!(WorkbenchTab::Audit.domain(), WorkbenchDomain::Advanced);
         assert_eq!(WorkbenchTab::TOP_BAR_TABS.len(), 13);
-        assert_eq!(WorkbenchTab::POST_EX_TABS.len(), 8);
+        assert_eq!(WorkbenchTab::POST_EX_TABS.len(), 13);
         let group_count: usize = WorkbenchTab::GROUPS
             .iter()
             .map(|(_, list)| list.len())
             .sum();
-        assert_eq!(group_count, 20);
+        assert_eq!(group_count, 25);
+        assert_eq!(
+            WorkbenchTab::from_str_lossy("shellcode-loader"),
+            Some(WorkbenchTab::ShellcodeLoader)
+        );
+        assert_eq!(
+            WorkbenchTab::from_str_lossy("shellcode"),
+            Some(WorkbenchTab::ShellcodeLoader)
+        );
+        assert_eq!(
+            WorkbenchTab::from_str_lossy("sc"),
+            Some(WorkbenchTab::ShellcodeLoader)
+        );
         assert_eq!(
             WorkbenchTab::from_str_lossy("interactive-shell"),
             Some(WorkbenchTab::InteractiveShell)

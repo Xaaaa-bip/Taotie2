@@ -12,6 +12,7 @@ pub use ws_core::model::{
     Timeouts,
 };
 pub use ws_core::WsError;
+pub use ws_generator::{CSharpObfuscateOptions, CSharpUnicodeCase};
 pub use ws_plugin::{AccessMode, McpToolMeta, PluginMeta, TaskPage, TaskState, TaskStatus};
 pub use ws_runtime::{BasicInfo, FileEntry, Operation, OperationResult};
 pub use ws_storage::store::AuditEntry;
@@ -407,6 +408,10 @@ pub struct GeneratePayloadRequest {
     /// payload embeds the profile's chains, key material and HTTP envelope.
     pub c2_profile: Option<String>,
     pub obfuscate: bool,
+    /// Optional Glutton-style C# obfuscation options (used for aspx/ashx/asmx/soap
+    /// when `obfuscate` is true; defaults to strings + identifier Unicode).
+    #[serde(default)]
+    pub csharp_obfuscate: Option<CSharpObfuscateOptions>,
     pub processor: Option<String>,
     pub filename: Option<String>,
     pub vars: BTreeMap<String, String>,

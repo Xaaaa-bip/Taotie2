@@ -1013,6 +1013,8 @@ pub fn detect_code_lang(hint: &str) -> CodeLang {
         || lower.ends_with(".cs")
         || lower.ends_with(".ashx")
         || lower.ends_with(".aspx")
+        || lower.ends_with(".asmx")
+        || lower.ends_with(".soap")
         || lower.ends_with(".asp")
         || lower.ends_with(".js")
         || lower.ends_with(".mjs")
@@ -1723,11 +1725,16 @@ pub fn tab_icon(tab: WorkbenchTab) -> IconKind {
         WorkbenchTab::TaskManager => IconKind::Process,
         WorkbenchTab::CodeRunner => IconKind::Code,
         WorkbenchTab::JavaTools | WorkbenchTab::CSharpTools => IconKind::Layers,
-        WorkbenchTab::JvmChildProcess | WorkbenchTab::BofLoader | WorkbenchTab::ReflectiveDll => {
-            IconKind::Cpu
-        }
+        WorkbenchTab::JvmChildProcess
+        | WorkbenchTab::BofLoader
+        | WorkbenchTab::ReflectiveDll
+        | WorkbenchTab::ShellcodeLoader => IconKind::Cpu,
         WorkbenchTab::MemshellInjector => IconKind::Shield,
         WorkbenchTab::MemorySpider => IconKind::Target,
+        WorkbenchTab::PotatoTool => IconKind::Zap,
+        WorkbenchTab::Mimikatz => IconKind::Target,
+        WorkbenchTab::NetRecon => IconKind::Network,
+        WorkbenchTab::Useradd => IconKind::Layers,
         WorkbenchTab::Audit => IconKind::Audit,
         WorkbenchTab::Note => IconKind::Note,
     }

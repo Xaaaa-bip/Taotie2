@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;

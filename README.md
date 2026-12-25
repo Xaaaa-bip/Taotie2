@@ -1,4 +1,4 @@
-# ws-next
+# Genshin Impact
 
 Rust 实现的桌面端 WebShell 管理工具，整合 glutton 与 GSL5 的工程能力：多语言 Payload、C2Profile 流量加密链、载荷生成、插件体系、后渗透模块、以及纯 Rust（`eframe` / `egui 0.31`）原生桌面客户端。
 

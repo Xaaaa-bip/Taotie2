@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use ws_core::model::{RuntimeKind, ShellProfile};
 
+use crate::dotnet::DotnetWsDriver;
 use crate::json_driver::JsonDriver;
 use crate::traits::RuntimeDriver;
 use crate::wsnp::WsDriver;
@@ -28,6 +29,12 @@ impl DriverKind {
 }
 
 const BUILTIN_DRIVER_NAMES: &[&str] = &["wsnp", "json"];
+
+/// .NET Framework / ASPX targets use the embedded .NET runtime driver (WSNP v1 without
+/// the Java `WSN1` class bootstrap).
+pub fn is_dotnet_runtime(runtime: RuntimeKind) -> bool {
+    matches!(runtime, RuntimeKind::NetFramework | RuntimeKind::Aspx)
+}
 
 /// List registered built-in driver names.
 pub fn driver_names() -> &'static [&'static str] {
@@ -60,13 +67,15 @@ impl DriverRegistry {
         driver_names()
     }
 
-    pub fn driver_by_kind(
-        &self,
-        kind: DriverKind,
-        _runtime: RuntimeKind,
-    ) -> Arc<dyn RuntimeDriver> {
+    pub fn driver_by_kind(&self, kind: DriverKind, runtime: RuntimeKind) -> Arc<dyn RuntimeDriver> {
         match kind {
-            DriverKind::Wsnp => Arc::new(WsDriver::new()),
+            DriverKind::Wsnp => {
+                if is_dotnet_runtime(runtime) {
+                    Arc::new(DotnetWsDriver::new())
+                } else {
+                    Arc::new(WsDriver::new())
+                }
+            }
             DriverKind::Json => Arc::new(JsonDriver),
         }
     }
@@ -89,8 +98,8 @@ impl DriverRegistry {
         self.driver_by_kind(kind, profile.runtime)
     }
 
-    pub fn driver_for_runtime(&self, _runtime: RuntimeKind) -> Arc<dyn RuntimeDriver> {
-        Arc::new(WsDriver::new())
+    pub fn driver_for_runtime(&self, runtime: RuntimeKind) -> Arc<dyn RuntimeDriver> {
+        self.driver_by_kind(DriverKind::Wsnp, runtime)
     }
 }
 
@@ -137,6 +146,43 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(select_driver_kind(&profile), DriverKind::Wsnp);
+    }
+
+    #[test]
+    fn dotnet_runtime_selects_dotnet_wsdriver() {
+        assert!(is_dotnet_runtime(RuntimeKind::NetFramework));
+        assert!(is_dotnet_runtime(RuntimeKind::Aspx));
+        assert!(!is_dotnet_runtime(RuntimeKind::Java));
+        assert!(!is_dotnet_runtime(RuntimeKind::NetCore));
+        let reg = DriverRegistry::new();
+        let _ = reg.driver_for_runtime(RuntimeKind::NetFramework);
+        assert!(crate::DotnetWsDriver::supports_module("filemanager"));
+        assert!(crate::DotnetWsDriver::supports_module("cmdexec"));
+        assert!(crate::DotnetWsDriver::supports_module("bof"));
+        assert!(crate::DotnetWsDriver::supports_module("tokenmanager"));
+        assert!(crate::DotnetWsDriver::supports_module("shellcode"));
+        assert!(crate::DotnetWsDriver::supports_module("evalcode"));
+        assert!(crate::DotnetWsDriver::supports_module("coderunner"));
+        assert!(crate::DotnetWsDriver::supports_module("memshell"));
+        assert!(crate::DotnetWsDriver::supports_module("ghostwebshell"));
+        assert!(crate::DotnetWsDriver::supports_module("socks5"));
+        assert!(crate::DotnetWsDriver::supports_module("http_proxy"));
+        assert!(crate::DotnetWsDriver::supports_module("machinekey"));
+        assert!(crate::DotnetWsDriver::supports_module("sharpweb"));
+        assert!(crate::DotnetWsDriver::supports_module("policyprobe"));
+        assert!(crate::DotnetWsDriver::supports_module("enumdatabaseconn"));
+        assert!(crate::DotnetWsDriver::supports_module("kingdee"));
+        assert!(crate::DotnetWsDriver::supports_module("process_inject"));
+        assert!(crate::DotnetWsDriver::supports_module("process_ghosting"));
+        assert!(crate::DotnetWsDriver::supports_module(
+            "process_herpaderping"
+        ));
+        assert!(crate::DotnetWsDriver::supports_module("process_hollowing"));
+        assert!(crate::DotnetWsDriver::supports_module("scrunner"));
+        assert!(crate::DotnetWsDriver::supports_module("inline_scrunner"));
+        assert!(crate::DotnetWsDriver::supports_module("presets"));
+        assert!(crate::DotnetWsDriver::supports_module("postex_presets"));
+        assert!(!crate::DotnetWsDriver::supports_module("jvm_process"));
     }
 
     #[test]

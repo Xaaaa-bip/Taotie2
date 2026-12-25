@@ -4,7 +4,7 @@
 name = "ws-next-desktop"
 version = "0.1.0"
 edition = "2021"
-description = "ws-next pure Rust desktop console"
+description = "Genshin Impact pure Rust desktop console"
 default-run = "ws-next-desktop"
 
 [lib]
@@ -32,6 +32,7 @@ eframe = "0.31"
 egui = "0.31"
 egui_extras = "0.31"
 rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Shared workspace dependencies
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
@@ -54,3 +55,10 @@ flate2 = "1"
 
 [profile.dev]
 debug = 0
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

@@ -15,6 +15,7 @@ pub const JAVA_MODULES: &[&str] = &[
     "fileman",
     "database",
     "coderunner",
+    "classloader",
     "jvm_process",
     "tcp_proxy",
     "taskmanager",
@@ -30,12 +31,16 @@ pub const JAVA_MODULES: &[&str] = &[
     "reflective_dll_x64",
     "reflective_dll_x86",
     "memshell",
+    "tokenmanager",
     "screen",
     "portscan",
     "socks5",
     "zip",
     "interactive_shell",
     "avscan",
+    "shellcode",
+    "shellcode_loader",
+    "jna",
 ];
 
 // ---------------------------------------------------------------------------

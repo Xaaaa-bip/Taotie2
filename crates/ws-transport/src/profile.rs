@@ -15,6 +15,8 @@ pub struct ProfileChannel {
     config: HttpClientConfig,
     base_url: String,
     basic_headers: Vec<(String, String)>,
+    /// ASMX/SOAP envelope wrapper (auto-enabled when the URL ends in `.asmx`/`.soap`).
+    soap: Option<crate::soap::SoapWrap>,
 }
 
 impl ProfileChannel {
@@ -24,17 +26,52 @@ impl ProfileChannel {
         config: HttpClientConfig,
         basic_headers: Vec<(String, String)>,
     ) -> Result<Self> {
+        Self::new_with_bind_key(profile, base_url, config, basic_headers, "")
+    }
+
+    /// Like [`Self::new`], with an explicit shell bind key used to derive the SOAP
+    /// WebMethod name when the profile does not declare `staticVars.bindKey`.
+    pub fn new_with_bind_key(
+        profile: Arc<C2Profile>,
+        base_url: impl Into<String>,
+        config: HttpClientConfig,
+        basic_headers: Vec<(String, String)>,
+        bind_key: &str,
+    ) -> Result<Self> {
         // Godzilla's `basicConfig.mergeResponseCookie`: when disabled, response cookies
         // are only used for cookie-channel extraction and never persisted for later requests.
         let persist_cookies = profile.merge_response_cookie;
         let inner = PlainHttpChannel::new_with_cookie_store(config.clone(), persist_cookies)?;
+        let base = base_url.into();
+        let soap = if is_soap_url(&base) {
+            Some(crate::soap::SoapWrap::from_profile_with_bind_key(
+                &profile, bind_key,
+            ))
+        } else {
+            None
+        };
         Ok(Self {
             context: C2ProfileContext::new(profile),
             inner,
             config,
-            base_url: base_url.into(),
+            base_url: base,
             basic_headers,
+            soap,
         })
+    }
+
+    /// Force-enable or disable the ASMX/SOAP envelope wrapper.
+    pub fn with_soap(mut self, enabled: bool) -> Self {
+        if enabled {
+            self.soap = Some(crate::soap::SoapWrap::from_profile(self.profile()));
+        } else {
+            self.soap = None;
+        }
+        self
+    }
+
+    pub fn soap_method(&self) -> Option<String> {
+        self.soap.as_ref().map(|s| s.method().to_string())
     }
 
     pub fn profile(&self) -> &C2Profile {
@@ -72,11 +109,26 @@ impl RequestChannel for ProfileChannel {
     async fn send(&self, request: RawRequest) -> Result<RawResponse> {
         let profile = self.context.profile();
         let parts = profile.build_request(&self.base_url, &request.body, &self.basic_headers);
+        let (method, mut headers, body) = match &self.soap {
+            Some(soap) => {
+                let mut hdrs = parts.headers.clone();
+                set_header(&mut hdrs, "Content-Type", "text/xml; charset=utf-8");
+                set_header(
+                    &mut hdrs,
+                    "SOAPAction",
+                    &format!("\"{}{}\"", crate::soap::SOAP_NAMESPACE, soap.method()),
+                );
+                let body = soap.wrap_request(&parts.body);
+                (parts.method, hdrs, body)
+            }
+            None => (parts.method, parts.headers, parts.body),
+        };
+        let _ = &mut headers;
         let raw = RawRequest {
             url: parts.url,
-            method: parts.method,
-            headers: parts.headers,
-            body: parts.body,
+            method,
+            headers,
+            body,
             timeout: request.timeout,
         };
         let resp = if let Some(cfg) = self.balance_proxy_config() {
@@ -89,7 +141,12 @@ impl RequestChannel for ProfileChannel {
         // Like Godzilla: a profile's declared responseCode is enforced, otherwise any
         // status is accepted and the response channel is still extracted/decoded.
         profile.check_response_code(resp.status)?;
-        let channel = profile.extract_response_parts(&resp.headers, &resp.cookies, &resp.body)?;
+        let body_for_extract: Vec<u8> = match &self.soap {
+            Some(soap) => soap.unwrap_response(&resp.body)?,
+            None => resp.body.clone(),
+        };
+        let channel =
+            profile.extract_response_parts(&resp.headers, &resp.cookies, &body_for_extract)?;
         Ok(RawResponse {
             status: resp.status,
             headers: resp.headers,
@@ -100,6 +157,23 @@ impl RequestChannel for ProfileChannel {
 
     fn max_attempts(&self) -> u32 {
         self.retry_attempts()
+    }
+}
+
+fn is_soap_url(url: &str) -> bool {
+    let path = url.split('?').next().unwrap_or(url).trim_end_matches('/');
+    let lower = path.to_ascii_lowercase();
+    lower.ends_with(".asmx") || lower.ends_with(".soap")
+}
+
+fn set_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
+    if let Some(pos) = headers
+        .iter()
+        .position(|(k, _)| k.eq_ignore_ascii_case(name))
+    {
+        headers[pos].1 = value.to_string();
+    } else {
+        headers.push((name.to_string(), value.to_string()));
     }
 }
 

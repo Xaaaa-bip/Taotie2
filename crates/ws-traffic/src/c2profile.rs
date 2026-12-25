@@ -1060,6 +1060,10 @@ impl TrafficCodec for ProfileCodec {
         let keys = self.context.effective_keys(ctx);
         apply_decode(self.context.response_chain(), &keys, data)
     }
+
+    fn effective_bind_key(&self, ctx: &CodecContext) -> String {
+        self.context.effective_keys(ctx).bind_key
+    }
 }
 
 #[cfg(test)]

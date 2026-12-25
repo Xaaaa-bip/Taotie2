@@ -49,7 +49,7 @@ foreach ($f in $javaFiles) {
 }
 
 Write-Host "[1/2] Compiling $($srcArgs.Count) Java runtime sources -> assets/runtime/java/classes"
-& javac -encoding UTF-8 -source 1.6 -target 1.6 -d $JavaClassesDir @srcArgs
+& javac -encoding UTF-8 -source 1.6 -target 1.6 -g:none -d $JavaClassesDir @srcArgs
 if ($LASTEXITCODE -ne 0) {
     Write-Error "javac failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE

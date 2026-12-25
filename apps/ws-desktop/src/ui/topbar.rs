@@ -103,7 +103,7 @@ fn shell_display_name(state: &DesktopAppState, shell_id: &str) -> String {
     if let Some(win) = state.open_target_windows.get(shell_id) {
         return win
             .title
-            .strip_prefix("ws-next — ")
+            .strip_prefix("Genshin Impact — ")
             .unwrap_or(&win.title)
             .to_string();
     }
@@ -551,7 +551,7 @@ pub fn render(ctx: &egui::Context, state: &mut DesktopAppState) {
                                     state.emit_event(UiEvent::OpenShortcutsModal);
                                     ui.close_menu();
                                 }
-                                if ui.button("关于 ws-next").clicked() {
+                                if ui.button("关于 Genshin Impact").clicked() {
                                     state.emit_event(UiEvent::OpenTool(ToolWindowKind::About));
                                     ui.close_menu();
                                 }

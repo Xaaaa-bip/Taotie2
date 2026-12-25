@@ -22,8 +22,8 @@ pub use module::ModuleInvokePlugin;
 pub use network::{NetworkPortScanPlugin, NetworkTcpProbePlugin};
 pub use nodejs::{NodejsInfoPlugin, NodejsModulePlugin};
 pub use post::{
-    AvScanPlugin, BofRunPlugin, PostPortScanPlugin, ReflectiveDllPlugin, ScreenCapturePlugin,
-    Socks5ProxyPlugin,
+    AvScanPlugin, BofRunPlugin, PostPortScanPlugin, PostPresetPlugin, ProcessInjectPlugin,
+    ReflectiveDllPlugin, ScreenCapturePlugin, ShellcodeLoadPlugin, Socks5ProxyPlugin,
 };
 pub use system::{CmdExecPlugin, DiagEchoPlugin, DiagSleepPlugin, NetstatPlugin, ShellInfoPlugin};
 pub use utility::CodecToolPlugin;
@@ -136,6 +136,9 @@ pub fn builtin_plugins() -> Vec<Arc<dyn Plugin>> {
         Arc::new(Socks5ProxyPlugin),
         Arc::new(BofRunPlugin),
         Arc::new(ReflectiveDllPlugin),
+        Arc::new(ShellcodeLoadPlugin),
+        Arc::new(ProcessInjectPlugin),
+        Arc::new(PostPresetPlugin),
         Arc::new(AvScanPlugin),
     ]
 }

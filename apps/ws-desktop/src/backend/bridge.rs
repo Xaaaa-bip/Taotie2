@@ -128,45 +128,60 @@ impl BackendCore {
         }
     }
 
+    /// Resolve a stored or built-in C2 profile by name.
+    pub(crate) fn c2_profile_by_name(&self, name: &str) -> BackendResult<Arc<C2Profile>> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(BackendError::Validation("c2 profile name is empty".into()));
+        }
+        let st = self
+            .storage
+            .lock()
+            .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
+        let body = st.get_c2_profile(name).ok().flatten().or_else(|| {
+            crate::backend::profiles::sample_profiles()
+                .into_iter()
+                .find(|p| p.name == name)
+                .map(|p| p.body)
+        });
+        match body {
+            Some(body) => C2Profile::parse(name, &body)
+                .map(Arc::new)
+                .map_err(|e| BackendError::Validation(format!("c2 profile {name}: {e}"))),
+            None => Err(BackendError::NotFound(format!(
+                "c2 profile not found: {name}"
+            ))),
+        }
+    }
+
+    /// Load the stored shell profile (plaintext auth) and its bound C2 profile, if any.
+    pub(crate) fn shell_profile_and_c2(
+        &self,
+        id: &str,
+    ) -> BackendResult<(ws_core::model::ShellProfile, Option<Arc<C2Profile>>)> {
+        let st = self
+            .storage
+            .lock()
+            .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
+        let profile = st
+            .get_shell(id, &self.vault)?
+            .ok_or_else(|| BackendError::NotFound(format!("shell not found: {id}")))?;
+        drop(st);
+        let c2 = if !profile.c2_profile.trim().is_empty() {
+            Some(self.c2_profile_by_name(profile.c2_profile.trim())?)
+        } else {
+            // 兼容旧记录：未绑定流量配置时退回旧版 cryption codec 直连路径。
+            None
+        };
+        Ok((profile, c2))
+    }
+
     #[allow(dead_code)]
     pub(crate) fn session(&self, id: &str) -> BackendResult<Arc<ShellSession>> {
         if let Some(s) = self.sessions.get(id) {
             return Ok(s);
         }
-        let (profile, c2) = {
-            let st = self
-                .storage
-                .lock()
-                .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
-            let profile = st
-                .get_shell(id, &self.vault)?
-                .ok_or_else(|| BackendError::NotFound(format!("shell not found: {id}")))?;
-            let c2 = if !profile.c2_profile.trim().is_empty() {
-                let name = profile.c2_profile.trim();
-                let body = st.get_c2_profile(name).ok().flatten().or_else(|| {
-                    crate::backend::profiles::sample_profiles()
-                        .into_iter()
-                        .find(|p| p.name == name)
-                        .map(|p| p.body)
-                });
-                match body {
-                    Some(body) => {
-                        Some(C2Profile::parse(name, &body).map(Arc::new).map_err(|e| {
-                            BackendError::Validation(format!("c2 profile {name}: {e}"))
-                        })?)
-                    }
-                    None => {
-                        return Err(BackendError::NotFound(format!(
-                            "c2 profile not found: {name}"
-                        )));
-                    }
-                }
-            } else {
-                // 兼容旧记录：未绑定流量配置时退回旧版 cryption codec 直连路径。
-                None
-            };
-            (profile, c2)
-        };
+        let (profile, c2) = self.shell_profile_and_c2(id)?;
         let session = Arc::new(build_session(profile, c2)?);
         self.sessions.insert(session.clone());
         Ok(session)
@@ -254,6 +269,13 @@ enum BackendCommand {
         id: String,
         module: String,
         params: Value,
+        tx: oneshot::Sender<BackendResult<Value>>,
+    },
+    MemshellInjectProfile {
+        id: String,
+        url_pattern: String,
+        filter_name: String,
+        c2_profile: String,
         tx: oneshot::Sender<BackendResult<Value>>,
     },
     TerminalCreate {
@@ -795,6 +817,23 @@ impl BackendHandle {
             id,
             module,
             params,
+            tx,
+        })
+    }
+
+    /// Inject a memory shell that speaks the selected (or shell-bound) C2 traffic profile.
+    pub fn memshell_inject_profile(
+        &self,
+        id: impl Into<String>,
+        url_pattern: impl Into<String>,
+        filter_name: impl Into<String>,
+        c2_profile: impl Into<String>,
+    ) -> PendingResult<Value> {
+        self.dispatch(|tx| BackendCommand::MemshellInjectProfile {
+            id: id.into(),
+            url_pattern: url_pattern.into(),
+            filter_name: filter_name.into(),
+            c2_profile: c2_profile.into(),
             tx,
         })
     }
@@ -1342,6 +1381,23 @@ async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
             tx,
         } => {
             let res = crate::backend::ops::invoke_module(&core, &id, &module, params).await;
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::MemshellInjectProfile {
+            id,
+            url_pattern,
+            filter_name,
+            c2_profile,
+            tx,
+        } => {
+            let res = crate::backend::ops::memshell_inject_profile(
+                &core,
+                &id,
+                &url_pattern,
+                &filter_name,
+                &c2_profile,
+            )
+            .await;
             send_reply(&core, tx, res);
         }
         BackendCommand::TerminalCreate {

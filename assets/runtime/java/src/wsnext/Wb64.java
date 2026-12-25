@@ -1,4 +1,4 @@
-package wsnext;
+package zq7kx;
 
 /**
  * ws-next self-developed Base64 codec (standard alphabet, padded).

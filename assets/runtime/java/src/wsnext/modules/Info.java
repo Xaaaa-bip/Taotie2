@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.net.InetAddress;
 import java.net.NetworkInterface;

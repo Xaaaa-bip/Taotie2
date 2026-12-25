@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -401,8 +401,8 @@ public class DatabaseModule {
         if (JAR_LOADERS.containsKey(name)) {
             return;
         }
-        byte[] bytes = wsnext.Wb64.decode(b64.replaceAll("\\s+", ""));
-        File f = File.createTempFile("wsnext_driver_", ".jar");
+        byte[] bytes = zq7kx.Wb64.decode(b64.replaceAll("\\s+", ""));
+        File f = File.createTempFile("zq7kx_driver_", ".jar");
         FileOutputStream fos = new FileOutputStream(f);
         try {
             fos.write(bytes);
@@ -542,7 +542,7 @@ public class DatabaseModule {
         }
         if (type.equals("h2")) {
             if (db.length() == 0) {
-                db = "mem:wsnext";
+                db = "mem:zq7kx";
             }
             if (db.startsWith("jdbc:h2:")) {
                 return db;

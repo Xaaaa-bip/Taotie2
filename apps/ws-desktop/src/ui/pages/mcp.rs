@@ -127,7 +127,7 @@ fn build_streamable_http_json(host: &str, port: u16) -> String {
     let host = effective_bind_host(host);
     serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": {
-            "ws-next-http": {
+            "genshin-impact-http": {
                 "type": "streamable-http",
                 "url": format!("http://{host}:{port}/mcp"),
                 "headers": {

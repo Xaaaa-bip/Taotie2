@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -242,11 +242,11 @@ public class MemorySpider {
                 if (inst != null) {
                     Object key = readField(inst, "encryptionCipherKey");
                     if (key instanceof byte[]) {
-                        items.add(makeItem("encryptionCipherKey", wsnext.Wb64.encodeToString((byte[]) key)));
+                        items.add(makeItem("encryptionCipherKey", zq7kx.Wb64.encodeToString((byte[]) key)));
                     }
                     Object dkey = readField(inst, "decryptionCipherKey");
                     if (dkey instanceof byte[]) {
-                        items.add(makeItem("decryptionCipherKey", wsnext.Wb64.encodeToString((byte[]) dkey)));
+                        items.add(makeItem("decryptionCipherKey", zq7kx.Wb64.encodeToString((byte[]) dkey)));
                     }
                 }
             }
@@ -364,7 +364,7 @@ public class MemorySpider {
                 Class<?> cls = classes.get(i);
                 String name = cls.getName();
                 if (name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("sun.")
-                        || name.startsWith("jdk.") || name.startsWith("com.sun.") || name.startsWith("wsnext.")) {
+                        || name.startsWith("jdk.") || name.startsWith("com.sun.") || name.startsWith("zq7kx.")) {
                     continue;
                 }
                 List<Field> primary = findFieldsByKeywords(cls, PRIMARY_FIELD_KEYWORDS);
@@ -438,7 +438,7 @@ public class MemorySpider {
             if (maxMb <= 0) {
                 maxMb = 512;
             }
-            tmp = java.io.File.createTempFile("wsnext_heap_", ".hprof");
+            tmp = java.io.File.createTempFile("zq7kx_heap_", ".hprof");
             final java.io.File dump = tmp;
             // HotSpotDiagnosticMXBean.dumpHeap requires the file not to exist yet.
             if (!dump.delete()) {
@@ -927,7 +927,7 @@ public class MemorySpider {
     private static Map<String, Object> unsupported() {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("success", Boolean.FALSE);
-        out.put("error", "native memory read/write is not supported in wsnext JVM runtime");
+        out.put("error", "native memory read/write is not supported in zq7kx JVM runtime");
         return out;
     }
 }

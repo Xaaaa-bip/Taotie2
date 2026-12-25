@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 
 use crate::backend::{
-    GeneratePayloadRequest, GeneratePayloadResponse, GeneratorCatalog, PendingResult,
-    RegisterTemplateResult,
+    CSharpObfuscateOptions, CSharpUnicodeCase, GeneratePayloadRequest, GeneratePayloadResponse,
+    GeneratorCatalog, PendingResult, RegisterTemplateResult,
 };
 use crate::ui::components::{
     centered_empty_state, error_banner, flat_section_header, format_bytes, ghost_button, hline,
@@ -53,6 +53,71 @@ impl TemplateCategory {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum TemplateLanguage {
+    #[default]
+    All,
+    Java,
+    CSharp,
+}
+
+impl TemplateLanguage {
+    const ALL_OPTIONS: &'static [TemplateLanguage] = &[
+        TemplateLanguage::All,
+        TemplateLanguage::Java,
+        TemplateLanguage::CSharp,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            TemplateLanguage::All => "全部",
+            TemplateLanguage::Java => "Java",
+            TemplateLanguage::CSharp => "C#",
+        }
+    }
+
+    fn matches(self, tpl: &str) -> bool {
+        match self {
+            TemplateLanguage::All => true,
+            TemplateLanguage::Java => template_language(tpl) == Some(TemplateLanguage::Java),
+            TemplateLanguage::CSharp => template_language(tpl) == Some(TemplateLanguage::CSharp),
+        }
+    }
+
+    fn file_types(self) -> &'static [&'static str] {
+        match self {
+            TemplateLanguage::Java => &["jsp", "jspx"],
+            TemplateLanguage::CSharp => &["aspx", "ashx", "asmx", "soap"],
+            TemplateLanguage::All => &["jsp", "jspx", "aspx", "ashx", "asmx", "soap"],
+        }
+    }
+}
+
+/// Infers the target language of a template from its path or file extension.
+fn template_language(tpl: &str) -> Option<TemplateLanguage> {
+    let lower = tpl.trim().to_ascii_lowercase();
+    let is_csharp = lower.contains("/csharp/")
+        || lower.starts_with("csharp/")
+        || lower.ends_with(".cs")
+        || lower.ends_with(".cshtml")
+        || lower.ends_with(".aspx")
+        || lower.ends_with(".ashx")
+        || lower.ends_with(".asmx")
+        || lower.ends_with(".soap");
+    let is_java = lower.contains("/java/")
+        || lower.starts_with("java/")
+        || lower.ends_with(".jsp")
+        || lower.ends_with(".jspx")
+        || lower.ends_with(".java");
+    if is_csharp {
+        Some(TemplateLanguage::CSharp)
+    } else if is_java {
+        Some(TemplateLanguage::Java)
+    } else {
+        None
+    }
+}
+
 fn template_sort_key(tpl: &str) -> (String, u8, String) {
     let group = tpl.split('/').next().unwrap_or("other").to_string();
     let is_decode = tpl.contains("/decode/") || tpl.ends_with(".template");
@@ -68,6 +133,7 @@ fn template_sort_key(tpl: &str) -> (String, u8, String) {
 }
 
 pub(crate) const SELF_DEVELOPED_TEMPLATE: &str = "wsnext/java/payload.tpl";
+pub(crate) const SELF_DEVELOPED_CSHARP_TEMPLATE: &str = "wsnext/csharp/payload.tpl";
 
 /// Self-developed JSP obfuscation modes exposed in the generator.
 pub(crate) const JSP_OBFUSCATION_OPTIONS: &[(&str, &str)] = &[
@@ -176,22 +242,49 @@ fn format_credentials_snippet(page: &GeneratorPageState) -> String {
     lines.join("\n")
 }
 
+fn available_categories(
+    catalog: Option<&GeneratorCatalog>,
+    lang: TemplateLanguage,
+) -> Vec<TemplateCategory> {
+    let mut cats = vec![TemplateCategory::Shell];
+    if let Some(cat) = catalog {
+        let has_memshell = cat
+            .templates
+            .iter()
+            .any(|t| lang.matches(t) && TemplateCategory::Memshell.matches(t));
+        let has_decode = cat
+            .templates
+            .iter()
+            .any(|t| lang.matches(t) && TemplateCategory::Decode.matches(t));
+        if has_memshell {
+            cats.push(TemplateCategory::Memshell);
+        }
+        if has_decode {
+            cats.push(TemplateCategory::Decode);
+        }
+    }
+    cats.push(TemplateCategory::All);
+    cats
+}
+
 fn first_template_for_category(
     catalog: &GeneratorCatalog,
     cat: TemplateCategory,
+    lang: TemplateLanguage,
 ) -> Option<String> {
-    if matches!(cat, TemplateCategory::Shell | TemplateCategory::All)
-        && catalog
-            .templates
-            .iter()
-            .any(|t| t == SELF_DEVELOPED_TEMPLATE)
-    {
-        return Some(SELF_DEVELOPED_TEMPLATE.to_string());
+    if matches!(cat, TemplateCategory::Shell | TemplateCategory::All) {
+        let preferred = match lang {
+            TemplateLanguage::CSharp => SELF_DEVELOPED_CSHARP_TEMPLATE,
+            TemplateLanguage::Java | TemplateLanguage::All => SELF_DEVELOPED_TEMPLATE,
+        };
+        if lang.matches(preferred) && catalog.templates.iter().any(|t| t == preferred) {
+            return Some(preferred.to_string());
+        }
     }
     let mut matching: Vec<&String> = catalog
         .templates
         .iter()
-        .filter(|tpl| cat.matches(tpl))
+        .filter(|tpl| lang.matches(tpl) && cat.matches(tpl))
         .collect();
     matching.sort_by_key(|tpl| template_sort_key(tpl));
     matching.into_iter().next().cloned()
@@ -201,12 +294,13 @@ fn sync_selected_to_category(state: &mut DesktopAppState, page: &mut GeneratorPa
     let Some(ref cat_data) = page.catalog else {
         return;
     };
-    let still_matches =
-        !page.selected_template.is_empty() && page.category.matches(&page.selected_template);
+    let still_matches = !page.selected_template.is_empty()
+        && page.category.matches(&page.selected_template)
+        && page.language.matches(&page.selected_template);
     if still_matches {
         return;
     }
-    if let Some(next_tpl) = first_template_for_category(cat_data, page.category) {
+    if let Some(next_tpl) = first_template_for_category(cat_data, page.category, page.language) {
         select_template(state, page, next_tpl);
     } else {
         if !page.selected_template.is_empty() {
@@ -215,6 +309,18 @@ fn sync_selected_to_category(state: &mut DesktopAppState, page: &mut GeneratorPa
         page.selected_template.clear();
         page.template_source_text = None;
         page.decode_source_text = None;
+        if let Some(first) = page.language.file_types().first() {
+            if !page
+                .language
+                .file_types()
+                .contains(&page.file_type.as_str())
+            {
+                page.file_type = (*first).to_string();
+                if let Some((stem, _)) = page.output_filename.rsplit_once('.') {
+                    page.output_filename = format!("{stem}.{}", page.file_type);
+                }
+            }
+        }
     }
 }
 
@@ -224,6 +330,7 @@ struct GeneratorPageState {
     catalog: Option<GeneratorCatalog>,
     catalog_error: Option<String>,
     category: TemplateCategory,
+    language: TemplateLanguage,
     template_search: String,
 
     selected_template: String,
@@ -232,6 +339,12 @@ struct GeneratorPageState {
     seen_c2_profiles: Vec<String>,
     selected_processor: String,
     obfuscate: bool,
+    csharp_opts_init: bool,
+    csharp_strings: bool,
+    csharp_identifiers: bool,
+    csharp_invisible: bool,
+    csharp_unicode_case: CSharpUnicodeCase,
+    csharp_comments: bool,
     output_filename: String,
     file_type: String,
 
@@ -275,6 +388,28 @@ impl GeneratorPageState {
         if self.file_type.is_empty() {
             self.file_type = "jsp".to_string();
         }
+        if !self.csharp_opts_init {
+            self.csharp_opts_init = true;
+            let defaults = CSharpObfuscateOptions::default();
+            self.csharp_strings = defaults.strings;
+            self.csharp_identifiers = defaults.identifiers;
+            self.csharp_invisible = defaults.invisible;
+            self.csharp_unicode_case = defaults.unicode_case;
+            self.csharp_comments = defaults.comments;
+        }
+    }
+
+    fn csharp_obfuscate_options(&self) -> Option<CSharpObfuscateOptions> {
+        if !self.obfuscate {
+            return None;
+        }
+        Some(CSharpObfuscateOptions {
+            strings: self.csharp_strings,
+            identifiers: self.csharp_identifiers,
+            invisible: self.csharp_invisible,
+            unicode_case: self.csharp_unicode_case,
+            comments: self.csharp_comments,
+        })
     }
 
     fn mark_params_dirty(&mut self) {
@@ -474,12 +609,19 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
         match res {
             Ok(cat) => {
                 page.catalog_error = None;
-                let default_tpl = cat
-                    .templates
-                    .iter()
-                    .find(|t| *t == SELF_DEVELOPED_TEMPLATE)
-                    .or_else(|| cat.templates.iter().find(|t| !t.ends_with(".template")))
-                    .cloned()
+                let default_tpl = first_template_for_category(&cat, page.category, page.language)
+                    .or_else(|| {
+                        cat.templates
+                            .iter()
+                            .find(|t| *t == SELF_DEVELOPED_TEMPLATE)
+                            .cloned()
+                    })
+                    .or_else(|| {
+                        cat.templates
+                            .iter()
+                            .find(|t| !t.ends_with(".template"))
+                            .cloned()
+                    })
                     .unwrap_or_default();
                 let need_select = page.selected_template.is_empty()
                     || !cat.templates.contains(&page.selected_template);
@@ -587,8 +729,14 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
     if tpl_changed {
         page.mark_params_dirty();
     }
-    let is_self_developed = tpl == SELF_DEVELOPED_TEMPLATE || tpl.starts_with("wsnext/");
-    if page.file_type.is_empty() {
+    let is_self_developed = tpl == SELF_DEVELOPED_TEMPLATE
+        || tpl == SELF_DEVELOPED_CSHARP_TEMPLATE
+        || tpl.starts_with("wsnext/");
+    if let Some(lang) = template_language(&tpl) {
+        if !lang.file_types().contains(&page.file_type.as_str()) {
+            page.file_type = lang.file_types()[0].to_string();
+        }
+    } else if page.file_type.is_empty() {
         page.file_type = "jsp".to_string();
     }
     page.output_filename = if tpl.ends_with(".tpl") {
@@ -599,7 +747,9 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
             .unwrap_or("output.bin")
             .to_string()
     };
-    if let Some(ext @ ("jsp" | "jspx")) = filename_extension(&page.output_filename).as_deref() {
+    if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap")) =
+        filename_extension(&page.output_filename).as_deref()
+    {
         page.file_type = ext.to_string();
     }
     page.gen_error = None;
@@ -700,6 +850,12 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
         Some(page.output_filename.trim().to_string())
     };
     page.gen_error = None;
+    let csharp_obfuscate =
+        if template_language(&page.selected_template) == Some(TemplateLanguage::CSharp) {
+            page.csharp_obfuscate_options()
+        } else {
+            None
+        };
     page.pending_generate = Some(state.backend.generate_payload(GeneratePayloadRequest {
         template: page.selected_template.clone(),
         codec,
@@ -709,6 +865,7 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
             Some(page.selected_c2_profile.trim().to_string())
         },
         obfuscate: page.obfuscate,
+        csharp_obfuscate,
         processor,
         filename,
         vars,
@@ -759,28 +916,15 @@ fn render_generator_top_bar(
 
         let render_left =
             |ui: &mut Ui, state: &mut DesktopAppState, page: &mut GeneratorPageState| {
-                let has_memshell = page
-                    .catalog
-                    .as_ref()
-                    .map(|c| c.templates.iter().any(|t| t.contains("memshell")))
-                    .unwrap_or(false);
-                let has_decode = page
-                    .catalog
-                    .as_ref()
-                    .map(|c| c.templates.iter().any(|t| t.contains("/decode/")))
-                    .unwrap_or(false);
-                let mut cats = vec![TemplateCategory::Shell];
-                if has_memshell {
-                    cats.push(TemplateCategory::Memshell);
-                }
-                if has_decode {
-                    cats.push(TemplateCategory::Decode);
-                }
-                cats.push(TemplateCategory::All);
+                let cats = available_categories(page.catalog.as_ref(), page.language);
 
                 for cat in cats {
                     let tab_label = if let Some(ref catalog) = page.catalog {
-                        let count = catalog.templates.iter().filter(|t| cat.matches(t)).count();
+                        let count = catalog
+                            .templates
+                            .iter()
+                            .filter(|t| page.language.matches(t) && cat.matches(t))
+                            .count();
                         format!("{} ({count})", cat.label())
                     } else {
                         cat.label().to_string()
@@ -924,17 +1068,23 @@ fn render_generator_params(
     page: &mut GeneratorPageState,
 ) {
     let q = page.template_search.trim().to_ascii_lowercase();
-    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut grouped: BTreeMap<(u8, String), Vec<String>> = BTreeMap::new();
     if let Some(ref cat) = page.catalog {
         for tpl in &cat.templates {
-            if !page.category.matches(tpl) {
+            if !page.language.matches(tpl) || !page.category.matches(tpl) {
                 continue;
             }
             if !q.is_empty() && !tpl.to_ascii_lowercase().contains(&q) {
                 continue;
             }
-            let root = tpl.split('/').next().unwrap_or("other").to_string();
-            grouped.entry(root).or_default().push(tpl.clone());
+            let root = tpl.split('/').next().unwrap_or("other");
+            let (rank, lang_label) = match template_language(tpl) {
+                Some(TemplateLanguage::Java) => (0u8, "Java"),
+                Some(TemplateLanguage::CSharp) => (1u8, "C#"),
+                _ => (2u8, "其他"),
+            };
+            let key = format!("{lang_label} · {root}");
+            grouped.entry((rank, key)).or_default().push(tpl.clone());
         }
         for items in grouped.values_mut() {
             items.sort_by_key(|tpl| template_sort_key(tpl));
@@ -946,6 +1096,56 @@ fn render_generator_params(
 
     // Section 1: 模板与协议
     flat_section_header(ui, palette, "模板与协议");
+    ui.add_space(5.0);
+
+    field_label(ui, palette, "模板语言", false, false);
+    let prev_lang = page.language;
+    let lang_disp = format!(
+        "{} ({})",
+        page.language.label(),
+        page.catalog
+            .as_ref()
+            .map(|c| c
+                .templates
+                .iter()
+                .filter(|t| page.language.matches(t))
+                .count())
+            .unwrap_or(0)
+    );
+    egui::ComboBox::from_id_salt("gen_lang_combo")
+        .selected_text(RichText::new(lang_disp).size(metrics::FONT_SM))
+        .width(field_w)
+        .show_ui(ui, |ui| {
+            for lang in TemplateLanguage::ALL_OPTIONS {
+                let count = page
+                    .catalog
+                    .as_ref()
+                    .map(|c| c.templates.iter().filter(|t| lang.matches(t)).count())
+                    .unwrap_or(0);
+                ui.selectable_value(
+                    &mut page.language,
+                    *lang,
+                    format!("{} ({count})", lang.label()),
+                );
+            }
+        });
+    if page.language != prev_lang {
+        let has_current = page
+            .catalog
+            .as_ref()
+            .map(|c| {
+                c.templates
+                    .iter()
+                    .any(|t| page.language.matches(t) && page.category.matches(t))
+            })
+            .unwrap_or(true);
+        if !has_current {
+            page.category = TemplateCategory::Shell;
+        }
+        sync_selected_to_category(state, page);
+        page.mark_params_dirty();
+    }
+
     ui.add_space(5.0);
 
     field_label(ui, palette, "当前模板", false, false);
@@ -969,15 +1169,16 @@ fn render_generator_params(
                         .color(palette.text_muted),
                 );
             } else {
-                for (group, items) in &grouped {
+                for ((_, group), items) in &grouped {
                     ui.label(
-                        RichText::new(format!("{group}/ ({})", items.len()))
+                        RichText::new(format!("{group} ({})", items.len()))
                             .font(theme::semibold_font_for(ui, metrics::FONT_XS))
                             .color(palette.text_muted),
                     );
                     for item in items {
                         let selected = page.selected_template == *item;
-                        let rel = item.strip_prefix(&format!("{group}/")).unwrap_or(item);
+                        let root = item.split('/').next().unwrap_or("other");
+                        let rel = item.strip_prefix(&format!("{root}/")).unwrap_or(item);
                         if ui
                             .selectable_label(
                                 selected,
@@ -1163,6 +1364,8 @@ fn render_generator_params(
     ui.add_space(5.0);
 
     field_label(ui, palette, "文件类型", false, false);
+    let type_lang = template_language(&page.selected_template).unwrap_or(page.language);
+    let file_type_options = type_lang.file_types();
     let prev_type = page.file_type.clone();
     egui::ComboBox::from_id_salt("gen_file_type_combo")
         .selected_text(
@@ -1172,8 +1375,8 @@ fn render_generator_params(
         )
         .width(field_w)
         .show_ui(ui, |ui| {
-            for ext in ["jsp", "jspx"] {
-                ui.selectable_value(&mut page.file_type, ext.to_string(), ext);
+            for ext in file_type_options {
+                ui.selectable_value(&mut page.file_type, (*ext).to_string(), *ext);
             }
         });
     if page.file_type != prev_type {
@@ -1198,6 +1401,7 @@ fn render_generator_params(
         page.output_filename.trim().is_empty(),
     );
     let prev_ext = filename_extension(&page.output_filename);
+    let fname_hint = format!("server.{}", page.file_type);
     let mut fname_edited = false;
     ui.allocate_ui_with_layout(
         egui::vec2(field_w, metrics::CONTROL_H),
@@ -1222,7 +1426,7 @@ fn render_generator_params(
                 .add_sized(
                     [ui.available_width().max(80.0), metrics::CONTROL_H],
                     egui::TextEdit::singleline(&mut page.output_filename)
-                        .hint_text("server.jsp")
+                        .hint_text(fname_hint)
                         .vertical_align(Align::Center),
                 )
                 .changed()
@@ -1234,7 +1438,9 @@ fn render_generator_params(
     if fname_edited {
         let new_ext = filename_extension(&page.output_filename);
         if new_ext != prev_ext {
-            if let Some(ext @ ("jsp" | "jspx")) = new_ext.as_deref() {
+            if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap")) =
+                new_ext.as_deref()
+            {
                 page.file_type = ext.to_string();
             }
             sync_processors_for_filename(state, page);
@@ -1248,63 +1454,128 @@ fn render_generator_params(
     flat_section_header(ui, palette, "混淆与后处理");
     ui.add_space(5.0);
 
-    field_label(ui, palette, "混淆 / 处理器", false, false);
-    let processor_options: Vec<String> = if page.filtered_processors.is_empty() {
-        JSP_OBFUSCATION_OPTIONS
-            .iter()
-            .map(|(_, id)| (*id).to_string())
-            .collect()
-    } else {
-        page.filtered_processors.clone()
-    };
-    let prev_proc = page.selected_processor.clone();
-    egui::ComboBox::from_id_salt("gen_proc_combo")
-        .selected_text(
-            RichText::new(obfuscation_label(&page.selected_processor)).size(metrics::FONT_SM),
-        )
-        .width(field_w)
-        .icon(|ui, rect, visuals, is_open, _above_or_below| {
-            let tri = egui::Rect::from_center_size(
-                rect.center(),
-                egui::vec2(rect.width() * 0.7, rect.height() * 0.45),
-            );
-            let points = if is_open {
-                vec![tri.left_bottom(), tri.right_bottom(), tri.center_top()]
-            } else {
-                vec![tri.left_top(), tri.right_top(), tri.center_bottom()]
-            };
-            ui.painter().add(egui::epaint::PathShape::convex_polygon(
-                points,
-                visuals.fg_stroke.color,
-                Stroke::NONE,
-            ));
-        })
-        .show_ui(ui, |ui| {
-            for proc_id in &processor_options {
-                ui.selectable_value(
-                    &mut page.selected_processor,
-                    proc_id.clone(),
-                    obfuscation_label(proc_id),
-                );
+    if type_lang == TemplateLanguage::CSharp {
+        let mut obf_changed = false;
+        if ui
+            .checkbox(&mut page.obfuscate, "C# 代码混淆（默认开启）")
+            .changed()
+        {
+            obf_changed = true;
+        }
+        if page.obfuscate {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .checkbox(&mut page.csharp_strings, "字符串混淆")
+                    .changed()
+                {
+                    obf_changed = true;
+                }
+                if ui
+                    .checkbox(&mut page.csharp_identifiers, "标识符 Unicode")
+                    .changed()
+                {
+                    obf_changed = true;
+                }
+                if ui
+                    .checkbox(&mut page.csharp_invisible, "插入空白 Unicode")
+                    .changed()
+                {
+                    obf_changed = true;
+                }
+                if ui.checkbox(&mut page.csharp_comments, "随机注释").changed() {
+                    obf_changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            field_label(ui, palette, "Unicode 大小写", false, false);
+            let prev_case = page.csharp_unicode_case;
+            egui::ComboBox::from_id_salt("gen_csharp_case_combo")
+                .selected_text(
+                    RichText::new(page.csharp_unicode_case.label()).size(metrics::FONT_SM),
+                )
+                .width(field_w)
+                .show_ui(ui, |ui| {
+                    for case in [
+                        CSharpUnicodeCase::Mixed,
+                        CSharpUnicodeCase::Upper,
+                        CSharpUnicodeCase::Lower,
+                    ] {
+                        ui.selectable_value(&mut page.csharp_unicode_case, case, case.label());
+                    }
+                });
+            if page.csharp_unicode_case != prev_case {
+                obf_changed = true;
             }
-        });
-    if page.selected_processor != prev_proc {
-        page.mark_params_dirty();
-    }
-    ui.add_space(4.0);
-    if ui
-        .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
-        .changed()
-    {
-        page.mark_params_dirty();
-    }
-    if processor_options.len() == 1 && processor_options[0] == "none" {
-        ui.add_space(2.0);
-        ui.label(
-            RichText::new("当前后缀无可用混淆处理器")
-                .size(metrics::FONT_SM)
-                .color(palette.text_muted),
-        );
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("字符串 Base64 解码 / 标识符 \\uXXXX 转义")
+                    .size(metrics::FONT_SM)
+                    .color(palette.text_muted),
+            );
+        }
+        if obf_changed {
+            page.mark_params_dirty();
+        }
+    } else {
+        field_label(ui, palette, "混淆 / 处理器", false, false);
+        let processor_options: Vec<String> = if page.filtered_processors.is_empty() {
+            JSP_OBFUSCATION_OPTIONS
+                .iter()
+                .map(|(_, id)| (*id).to_string())
+                .collect()
+        } else {
+            page.filtered_processors.clone()
+        };
+        let prev_proc = page.selected_processor.clone();
+        egui::ComboBox::from_id_salt("gen_proc_combo")
+            .selected_text(
+                RichText::new(obfuscation_label(&page.selected_processor)).size(metrics::FONT_SM),
+            )
+            .width(field_w)
+            .icon(|ui, rect, visuals, is_open, _above_or_below| {
+                let tri = egui::Rect::from_center_size(
+                    rect.center(),
+                    egui::vec2(rect.width() * 0.7, rect.height() * 0.45),
+                );
+                let points = if is_open {
+                    vec![tri.left_bottom(), tri.right_bottom(), tri.center_top()]
+                } else {
+                    vec![tri.left_top(), tri.right_top(), tri.center_bottom()]
+                };
+                ui.painter().add(egui::epaint::PathShape::convex_polygon(
+                    points,
+                    visuals.fg_stroke.color,
+                    Stroke::NONE,
+                ));
+            })
+            .show_ui(ui, |ui| {
+                for proc_id in &processor_options {
+                    ui.selectable_value(
+                        &mut page.selected_processor,
+                        proc_id.clone(),
+                        obfuscation_label(proc_id),
+                    );
+                }
+            });
+        if page.selected_processor != prev_proc {
+            page.mark_params_dirty();
+        }
+        ui.add_space(4.0);
+        if ui
+            .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
+            .changed()
+        {
+            page.mark_params_dirty();
+        }
+        if processor_options.len() == 1 && processor_options[0] == "none" {
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new("当前后缀无可用混淆处理器")
+                    .size(metrics::FONT_SM)
+                    .color(palette.text_muted),
+            );
+        }
     }
 
     ui.add_space(6.0);
@@ -1773,9 +2044,85 @@ mod tests {
             c2_profiles: vec!["default_json".to_string()],
         };
         assert_eq!(
-            first_template_for_category(&cat, TemplateCategory::Shell).as_deref(),
+            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::All)
+                .as_deref(),
             Some(SELF_DEVELOPED_TEMPLATE)
         );
+    }
+
+    #[test]
+    fn templates_and_file_types_are_categorized_by_language() {
+        assert_eq!(
+            template_language("wsnext/java/payload.tpl"),
+            Some(TemplateLanguage::Java)
+        );
+        assert_eq!(
+            template_language("wsnext/csharp/payload.tpl"),
+            Some(TemplateLanguage::CSharp)
+        );
+        assert_eq!(
+            template_language("custom/server.aspx"),
+            Some(TemplateLanguage::CSharp)
+        );
+        assert_eq!(template_language("custom/anything.tpl"), None);
+
+        assert_eq!(TemplateLanguage::Java.file_types(), &["jsp", "jspx"]);
+        assert_eq!(
+            TemplateLanguage::CSharp.file_types(),
+            &["aspx", "ashx", "asmx", "soap"]
+        );
+        assert!(TemplateLanguage::CSharp.matches(SELF_DEVELOPED_CSHARP_TEMPLATE));
+        assert!(!TemplateLanguage::CSharp.matches(SELF_DEVELOPED_TEMPLATE));
+        assert!(TemplateLanguage::Java.matches(SELF_DEVELOPED_TEMPLATE));
+        assert!(!TemplateLanguage::Java.matches(SELF_DEVELOPED_CSHARP_TEMPLATE));
+
+        let cat = GeneratorCatalog {
+            templates: vec![
+                SELF_DEVELOPED_TEMPLATE.to_string(),
+                SELF_DEVELOPED_CSHARP_TEMPLATE.to_string(),
+            ],
+            codecs: vec!["xor".to_string()],
+            java_loader_codecs: vec![],
+            processors: vec!["none".to_string()],
+            c2_profiles: Vec::new(),
+        };
+        assert_eq!(
+            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::CSharp)
+                .as_deref(),
+            Some(SELF_DEVELOPED_CSHARP_TEMPLATE)
+        );
+        assert_eq!(
+            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::Java)
+                .as_deref(),
+            Some(SELF_DEVELOPED_TEMPLATE)
+        );
+
+        let backend = crate::backend::BackendHandle::new_in_memory().expect("in_memory");
+        let mut state = DesktopAppState::new(backend);
+        let mut page = GeneratorPageState {
+            catalog: Some(cat),
+            ..Default::default()
+        };
+        select_template(
+            &mut state,
+            &mut page,
+            SELF_DEVELOPED_CSHARP_TEMPLATE.to_string(),
+        );
+        assert_eq!(page.file_type, "aspx");
+        assert_eq!(page.output_filename, "server.aspx");
+
+        page.file_type = "ashx".to_string();
+        select_template(
+            &mut state,
+            &mut page,
+            SELF_DEVELOPED_CSHARP_TEMPLATE.to_string(),
+        );
+        assert_eq!(page.file_type, "ashx");
+        assert_eq!(page.output_filename, "server.ashx");
+
+        select_template(&mut state, &mut page, SELF_DEVELOPED_TEMPLATE.to_string());
+        assert_eq!(page.file_type, "jsp");
+        assert_eq!(page.output_filename, "server.jsp");
     }
 
     #[test]

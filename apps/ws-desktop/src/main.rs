@@ -19,7 +19,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1280.0, 780.0])
         .with_min_inner_size([960.0, 600.0])
-        .with_title("ws-next 控制台");
+        .with_title("Genshin Impact");
 
     if let Ok(icon) = eframe::icon_data::from_png_bytes(WINDOW_ICON_PNG) {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
@@ -32,7 +32,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "ws-next-desktop",
+        "Genshin Impact",
         native_options,
         Box::new(move |cc| Ok(Box::new(DesktopApp::new(cc, backend)))),
     )

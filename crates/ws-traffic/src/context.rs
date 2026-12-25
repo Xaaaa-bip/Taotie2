@@ -38,4 +38,8 @@ pub trait TrafficCodec: Send + Sync {
     fn id(&self) -> &'static str;
     fn encode(&self, ctx: &CodecContext, data: &[u8]) -> Result<Vec<u8>>;
     fn decode(&self, ctx: &CodecContext, data: &[u8]) -> Result<Vec<u8>>;
+    /// Resolved bind key used by payloads generated for this codec/profile.
+    fn effective_bind_key(&self, ctx: &CodecContext) -> String {
+        ctx.bind_key.clone()
+    }
 }

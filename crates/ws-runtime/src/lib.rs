@@ -1,12 +1,14 @@
 //! ws-runtime: runtime driver abstraction, neutral operations, driver registry,
 //! and protocol-specific runtime drivers (`wsnp`, `json_driver`).
 
+pub mod dotnet;
 pub mod json_driver;
 pub mod operation;
 pub mod registry;
 pub mod traits;
 pub mod wsnp;
 
+pub use dotnet::DotnetWsDriver;
 pub use json_driver::JsonDriver;
 pub use operation::{BasicInfo, FileEntry, Operation, OperationResult};
 pub use registry::{

@@ -1,7 +1,10 @@
-# ws-next native helper build (self-developed BOF / reflective DLL JNI bridge)
-# Steps: compile assets/runtime/java/native/wsnext_native.c -> wsnext_native_x64.dll,
-#        embed gzip+base64 into BofModule.java / ReflectiveDllModule.java,
-#        recompile Java runtime classes (JDK 6 classfile target).
+# Native helper + Java runtime build script for ws-next.
+# Steps: [1] compile assets/runtime/java/native/wsnext_native.c -> wsnext_native_x64.dll
+#        [2] embed/clear asset arrays in Java module sources (-InlineAssets for offline builds)
+#        [3] recompile Java runtime classes (JDK 6 classfile target)
+param(
+    [switch]$InlineAssets
+)
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
@@ -26,14 +29,16 @@ Write-Host "[1/3] Building native helper -> $Dll"
     (Join-Path $NativeDir "wsnext_native.c") -o $Dll -ladvapi32 -static-libgcc
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "[2/3] Embedding gzip+base64 into Java module sources"
-python (Join-Path $PSScriptRoot "gen-native-embed.py")
+Write-Host "[2/3] Updating asset arrays in Java module sources"
+$EmbedArgs = @((Join-Path $PSScriptRoot "gen-native-embed.py"))
+if ($InlineAssets) { $EmbedArgs += "--inline" }
+python @EmbedArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "[3/3] Compiling Java runtime classes (JDK 6 target)"
 $SrcDir = Join-Path $RepoRoot "assets\runtime\java\src"
 $ClassesDir = Join-Path $RepoRoot "assets\runtime\java\classes"
 $Files = Get-ChildItem -Path $SrcDir -Recurse -Filter "*.java" -File | ForEach-Object { $_.FullName }
-& $JavaCmd -encoding UTF-8 -source 1.6 -target 1.6 -d $ClassesDir @Files
+& $JavaCmd -encoding UTF-8 -source 1.6 -target 1.6 -g:none -d $ClassesDir @Files
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Done. Rebuild Rust binaries to embed updated module classes."

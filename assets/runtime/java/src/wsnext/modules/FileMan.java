@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -56,7 +56,7 @@ public class FileMan {
         }
         if (isB64) {
             try {
-                return wsnext.Wb64.decode(s.replaceAll("\\s+", ""));
+                return zq7kx.Wb64.decode(s.replaceAll("\\s+", ""));
             } catch (Throwable ignore) {
                 return s.getBytes(java.nio.charset.Charset.forName("UTF-8"));
             }
@@ -270,7 +270,7 @@ public class FileMan {
                 raf.close();
             }
         }
-        String b64 = wsnext.Wb64.encodeToString(data);
+        String b64 = zq7kx.Wb64.encodeToString(data);
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("success", Boolean.TRUE);
         out.put("path", f.getAbsolutePath());

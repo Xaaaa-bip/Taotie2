@@ -172,11 +172,23 @@ pub(crate) fn generate_payload(
             .filter(|e| {
                 matches!(
                     *e,
-                    "jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "cshtml" | "html" | "js"
+                    "jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap" | "cshtml" | "html" | "js"
                 )
             })
             .unwrap_or("jsp")
             .to_string();
+        let template_trimmed = req.template.trim();
+        let is_csharp_container = matches!(container.as_str(), "aspx" | "ashx" | "asmx" | "soap");
+        if template_trimmed.starts_with("wsnext/csharp/") && !is_csharp_container {
+            return Err(BackendError::Validation(format!(
+                "C# 模板仅支持 aspx/ashx/asmx/soap 文件类型，当前为 .{container}"
+            )));
+        }
+        if template_trimmed.starts_with("wsnext/java/") && is_csharp_container {
+            return Err(BackendError::Validation(format!(
+                "Java 模板仅支持 jsp/jspx 文件类型，当前为 .{container}"
+            )));
+        }
         let file_name = if default_filename.ends_with(".tpl") || !default_filename.contains('.') {
             format!("server.{container}")
         } else {
@@ -212,6 +224,12 @@ pub(crate) fn generate_payload(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
+        let csharp_opts = if is_csharp_container && req.obfuscate {
+            Some(req.csharp_obfuscate.unwrap_or_default())
+        } else {
+            None
+        };
+        let csharp_opts = csharp_opts.as_ref();
         if let Some(name) = c2_name {
             let body = crate::backend::profiles::resolve_profile_body(core, name)?;
             let parsed = ws_traffic::C2Profile::parse(name, &body)?;
@@ -223,6 +241,7 @@ pub(crate) fn generate_payload(
                 &runtime_key,
                 req.obfuscate,
                 Some(processor),
+                csharp_opts,
                 Some(&file_name),
             )?
         } else {
@@ -235,6 +254,7 @@ pub(crate) fn generate_payload(
                 &runtime_key,
                 req.obfuscate,
                 Some(processor),
+                csharp_opts,
                 Some(&file_name),
             )?
         }

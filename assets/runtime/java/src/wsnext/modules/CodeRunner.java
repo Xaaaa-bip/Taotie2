@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -83,7 +83,7 @@ public class CodeRunner {
             className = "WsNextSnippet" + System.currentTimeMillis();
             source = "public class " + className + " { public static void main(String[] args) throws Exception {\n" + source + "\n} }";
         }
-        File dir = new File(System.getProperty("java.io.tmpdir", "."), "wsnext_" + System.nanoTime());
+        File dir = new File(System.getProperty("java.io.tmpdir", "."), "zq7kx_" + System.nanoTime());
         dir.mkdirs();
         File src = new File(dir, className + ".java");
         FileOutputStream fos = new FileOutputStream(src);

@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -23,8 +23,8 @@ public class JvmProcess {
         Map<String, Object> self = new LinkedHashMap<String, Object>();
         self.put("pid", pid);
         self.put("processId", pid);
-        self.put("name", "wsnext");
-        self.put("mainClass", "wsnext");
+        self.put("name", "zq7kx");
+        self.put("mainClass", "zq7kx");
         self.put("state", "running");
         self.put("isCurrent", Boolean.TRUE);
         return self;

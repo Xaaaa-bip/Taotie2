@@ -127,9 +127,24 @@ enum GenCommand {
         profile: Option<PathBuf>,
         #[arg(long)]
         obfuscate: bool,
-        /// Disable the default Java/JSP string & identifier obfuscation pass
+        /// Disable the default Java/JSP and C# obfuscation pass
         #[arg(long)]
         no_obfuscate: bool,
+        /// C# obfuscation: disable string Base64 decoding wrapper
+        #[arg(long)]
+        no_csharp_strings: bool,
+        /// C# obfuscation: disable identifier Unicode escapes
+        #[arg(long)]
+        no_csharp_identifiers: bool,
+        /// C# obfuscation: insert invisible Unicode whitespace
+        #[arg(long)]
+        csharp_invisible: bool,
+        /// C# obfuscation Unicode escape hex case: mixed|upper|lower
+        #[arg(long, default_value = "mixed")]
+        csharp_unicode_case: String,
+        /// C# obfuscation: insert random comments
+        #[arg(long)]
+        csharp_comments: bool,
         #[arg(long)]
         processor: Option<String>,
         #[arg(long)]
@@ -246,6 +261,7 @@ fn run_gen_wsnext(
     profile: Option<&Path>,
     obfuscate: bool,
     processor: Option<&str>,
+    csharp_opts: Option<&ws_generator::CSharpObfuscateOptions>,
     filename: Option<&str>,
     output: Option<&Path>,
 ) -> Result<()> {
@@ -259,11 +275,28 @@ fn run_gen_wsnext(
             .unwrap_or("profile");
         let parsed = ws_traffic::C2Profile::parse(name, &body)?;
         svc.generate_wsnext_payload_profile(
-            container, &parsed, key, pass, runtimekey, obfuscate, processor, filename,
+            container,
+            &parsed,
+            key,
+            pass,
+            runtimekey,
+            obfuscate,
+            processor,
+            csharp_opts,
+            filename,
         )?
     } else {
         svc.generate_wsnext_payload(
-            container, req_chain, resp_chain, key, pass, runtimekey, obfuscate, processor, filename,
+            container,
+            req_chain,
+            resp_chain,
+            key,
+            pass,
+            runtimekey,
+            obfuscate,
+            processor,
+            csharp_opts,
+            filename,
         )?
     };
     match output {
@@ -405,11 +438,32 @@ async fn main() -> Result<()> {
                 profile,
                 obfuscate,
                 no_obfuscate,
+                no_csharp_strings,
+                no_csharp_identifiers,
+                csharp_invisible,
+                csharp_unicode_case,
+                csharp_comments,
                 processor,
                 filename,
                 output,
             } => {
                 let obfuscate = obfuscate || !no_obfuscate;
+                let csharp_opts = if obfuscate {
+                    let case = match csharp_unicode_case.to_ascii_lowercase().as_str() {
+                        "upper" => ws_generator::CSharpUnicodeCase::Upper,
+                        "lower" => ws_generator::CSharpUnicodeCase::Lower,
+                        _ => ws_generator::CSharpUnicodeCase::Mixed,
+                    };
+                    Some(ws_generator::CSharpObfuscateOptions {
+                        strings: !no_csharp_strings,
+                        identifiers: !no_csharp_identifiers,
+                        invisible: csharp_invisible,
+                        unicode_case: case,
+                        comments: csharp_comments,
+                    })
+                } else {
+                    None
+                };
                 let resp = if resp_chain.trim().is_empty() {
                     req_chain.clone()
                 } else {
@@ -425,6 +479,7 @@ async fn main() -> Result<()> {
                     profile.as_deref(),
                     obfuscate,
                     processor.as_deref(),
+                    csharp_opts.as_ref(),
                     filename.as_deref(),
                     output.as_deref(),
                 )
@@ -514,6 +569,12 @@ mod tests {
         }
 
         let names = load_template_list(None).unwrap();
-        assert_eq!(names, vec!["wsnext/java/payload.tpl".to_string()]);
+        assert_eq!(
+            names,
+            vec![
+                "wsnext/csharp/payload.tpl".to_string(),
+                "wsnext/java/payload.tpl".to_string()
+            ]
+        );
     }
 }

@@ -328,7 +328,7 @@ pub(crate) fn mcp_metadata(core: &BackendCore) -> BackendResult<McpMetadataSnaps
     );
     let config_example_json = serde_json::to_string_pretty(&json!({
         "mcpServers": {
-            "ws-next": {
+            "Genshin Impact": {
                 "command": "ws-cli",
                 "args": ["mcp", "--db", db_str, "--bind", "127.0.0.1", "--port", "9123"],
                 "env": { "WS_MCP_READ_ONLY": if read_only { "true" } else { "false" } }

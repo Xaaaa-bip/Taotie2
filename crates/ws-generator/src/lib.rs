@@ -6,6 +6,11 @@ pub mod patch;
 pub mod processor;
 pub mod template;
 mod wsnext_c2;
+pub mod wsnext_csharp;
+
+pub use obfuscate::{CSharpObfuscateOptions, CSharpUnicodeCase};
+pub use wsnext_c2::profile_memshell_spec;
+pub use wsnext_csharp::{render_csharp_payload, render_csharp_payload_with_options};
 
 pub use generator::{GenerateOutput, GenerateRequest, GeneratorService};
 pub use patch::{patch_java_class_utf8, patch_text_bytes};

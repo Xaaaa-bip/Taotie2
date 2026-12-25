@@ -60,14 +60,28 @@ impl GeneratorService {
     }
 
     /// Load all templates from the workspace `assets/templates` directory.
+    ///
+    /// The built-in payload template is compiled into the binary so a standalone
+    /// executable works without the source tree; any extra files under the workspace
+    /// `assets/templates` directory are loaded best-effort on top (for development).
     pub fn load_workspace_assets() -> Result<Self> {
+        let mut svc = Self::new();
+        svc.register_template(
+            "wsnext/java/payload.tpl",
+            include_bytes!("../../../assets/templates/wsnext/java/payload.tpl").to_vec(),
+        );
+        svc.register_template(
+            "wsnext/csharp/payload.tpl",
+            include_bytes!("../../../assets/templates/wsnext/csharp/payload.tpl").to_vec(),
+        );
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
             .join("assets")
             .join("templates");
-        let mut svc = Self::new();
-        svc.load_templates_dir(&root)?;
+        if root.is_dir() {
+            let _ = svc.load_templates_dir(&root);
+        }
         Ok(svc)
     }
 
@@ -145,8 +159,21 @@ impl GeneratorService {
         runtime_key: &str,
         obfuscate: bool,
         processor: Option<&str>,
+        csharp_obfuscate: Option<&crate::obfuscate::CSharpObfuscateOptions>,
         filename: Option<&str>,
     ) -> Result<GenerateOutput> {
+        if is_csharp_container(container) {
+            return crate::wsnext_csharp::render_csharp_payload_with_options(
+                container,
+                None,
+                req_chain,
+                resp_chain,
+                key,
+                bind_key,
+                csharp_obfuscate,
+                filename,
+            );
+        }
         let runtime_key = effective_runtime_key(runtime_key);
         let vars = crate::wsnext_c2::build_simple_vars(
             req_chain,
@@ -171,8 +198,21 @@ impl GeneratorService {
         runtime_key: &str,
         obfuscate: bool,
         processor: Option<&str>,
+        csharp_obfuscate: Option<&crate::obfuscate::CSharpObfuscateOptions>,
         filename: Option<&str>,
     ) -> Result<GenerateOutput> {
+        if is_csharp_container(container) {
+            return crate::wsnext_csharp::render_csharp_payload_with_options(
+                container,
+                Some(profile),
+                "",
+                "",
+                user_key,
+                user_bind_key,
+                csharp_obfuscate,
+                filename,
+            );
+        }
         let runtime_key = effective_runtime_key(runtime_key);
         let vars =
             crate::wsnext_c2::build_profile_vars(profile, user_key, user_bind_key, &runtime_key)?;
@@ -281,6 +321,17 @@ impl GeneratorService {
     }
 }
 
+fn is_csharp_container(container: &str) -> bool {
+    matches!(
+        container
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
+        "aspx" | "ashx" | "asmx" | "soap"
+    )
+}
+
 fn effective_runtime_key(runtime_key: &str) -> String {
     runtime_key.trim().to_string()
 }
@@ -366,7 +417,10 @@ mod tests {
     fn load_workspace_assets_loads_self_developed_template_and_renders() {
         let svc = GeneratorService::load_workspace_assets().unwrap();
         let names = svc.template_names();
-        assert_eq!(names, vec!["wsnext/java/payload.tpl"]);
+        assert_eq!(
+            names,
+            vec!["wsnext/csharp/payload.tpl", "wsnext/java/payload.tpl"]
+        );
         let vars = Vars::with_core_keys("0123456789abcdef", "bindpass", "RK_TEST")
             .set("globalCode", "// global")
             .set("requestChannel", "// req")

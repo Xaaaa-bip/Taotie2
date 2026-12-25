@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.InputStream;
 import java.net.InetSocketAddress;
@@ -66,7 +66,7 @@ public class PortScanModule implements Runnable {
             int nthreads = Math.min(threads, total);
             Thread[] workers = new Thread[nthreads];
             for (int i = 0; i < nthreads; i++) {
-                workers[i] = new Thread(new PortScanModule(), "wsnext-portscan-" + i);
+                workers[i] = new Thread(new PortScanModule(), "zq7kx-portscan-" + i);
                 workers[i].setDaemon(true);
                 workers[i].start();
             }

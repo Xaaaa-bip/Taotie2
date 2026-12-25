@@ -90,7 +90,7 @@ fn fake_session() -> Arc<ShellSession> {
 fn registry_lists_builtin_metas() {
     let reg = PluginRegistry::with_builtins();
     let metas = reg.list();
-    assert_eq!(metas.len(), 28);
+    assert_eq!(metas.len(), 31);
     assert!(metas
         .iter()
         .any(|m| m.id == "diag.echo" && m.access_mode == AccessMode::ReadOnly));
@@ -103,7 +103,7 @@ fn registry_lists_builtin_metas() {
         .iter()
         .filter(|m| m.mcp_tools.iter().any(|t| t.name == m.id))
         .collect();
-    assert_eq!(by_tool.len(), 28);
+    assert_eq!(by_tool.len(), 31);
 }
 
 #[test]
@@ -135,6 +135,7 @@ fn language_and_network_plugin_metas_and_schemas() {
             "fileman",
             "database",
             "coderunner",
+            "classloader",
             "jvm_process",
             "tcp_proxy",
             "taskmanager",
@@ -150,12 +151,16 @@ fn language_and_network_plugin_metas_and_schemas() {
             "reflective_dll_x64",
             "reflective_dll_x86",
             "memshell",
+            "tokenmanager",
             "screen",
             "portscan",
             "socks5",
             "zip",
             "interactive_shell",
-            "avscan"
+            "avscan",
+            "shellcode",
+            "shellcode_loader",
+            "jna"
         ])
     );
     assert_eq!(java_mod.schema["properties"]["args"]["type"], "object");
@@ -199,6 +204,167 @@ fn language_and_network_plugin_metas_and_schemas() {
         tcp_probe.schema["properties"]["timeout_ms"]["default"],
         3000
     );
+
+    let shellcode_load = find("post.shellcode_load");
+    assert_eq!(shellcode_load.category, "post_ex");
+    assert_eq!(shellcode_load.access_mode, AccessMode::Mutating);
+    assert_eq!(shellcode_load.schema["required"], json!([]));
+    for key in [
+        "shellcode_base64",
+        "shellcode_hex",
+        "shellcode_file",
+        "pe_base64",
+        "pe_file",
+        "assembly_base64",
+        "assembly_file",
+        "command_line",
+        "is64",
+        "bypass_amsi",
+        "bypass_etw",
+    ] {
+        assert!(
+            shellcode_load.schema["properties"].get(key).is_some(),
+            "post.shellcode_load schema missing {key}"
+        );
+    }
+    assert_eq!(
+        shellcode_load.schema["properties"]["mode"]["enum"],
+        json!(["local", "spawn", "pid"])
+    );
+    assert_eq!(
+        shellcode_load.schema["properties"]["mode"]["default"],
+        "spawn"
+    );
+    assert_eq!(
+        shellcode_load.schema["properties"]["read_wait_ms"]["default"],
+        3000
+    );
+    assert_eq!(
+        shellcode_load.schema["properties"]["terminate"]["default"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn invoke_shellcode_plugins_maps_defaults_and_aliases() {
+    let reg = PluginRegistry::with_builtins();
+    let tasks = TaskManager::new(Duration::from_secs(60), 64);
+    let session = fake_session();
+
+    // Omitting mode honors schema default "spawn" instead of letting runtime fall back to "local".
+    let out = reg
+        .invoke(
+            session.clone(),
+            "post.shellcode_load",
+            json!({ "shellcode_base64": "kJA=" }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["module"], "shellcode");
+    assert_eq!(out["params"]["method"], "run");
+    assert_eq!(
+        out["params"]["args"],
+        json!({ "shellcodeBase64": "kJA=", "type": "spawn" })
+    );
+
+    // Providing pid without explicit mode targets pid injection.
+    let out = reg
+        .invoke(
+            session.clone(),
+            "post.shellcode_load",
+            json!({ "shellcode_base64": "kJA=", "pid": 4321 }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["params"]["args"]["type"], "pid");
+    assert_eq!(out["params"]["args"]["pid"], 4321);
+
+    // Full parameter mapping + execute_file alias compatibility.
+    let out = reg
+        .invoke(
+            session.clone(),
+            "post.shellcode_load",
+            json!({
+                "shellcode_base64": "kJA=",
+                "mode": "spawn",
+                "execute_file": r"C:\Windows\System32\notepad.exe",
+                "read_wait_ms": 1500,
+                "terminate": true
+            }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out["params"]["args"],
+        json!({
+            "shellcodeBase64": "kJA=",
+            "type": "spawn",
+            "excuteFile": r"C:\Windows\System32\notepad.exe",
+            "readWaitTime": 1500,
+            "terminate": true
+        })
+    );
+
+    // PE / .NET inputs and conversion options are passed through to the runtime module.
+    let out = reg
+        .invoke(
+            session.clone(),
+            "post.shellcode_load",
+            json!({
+                "pe_base64": "TVqQAA==",
+                "mode": "spawn",
+                "excute_file": r"C:\Windows\System32\rundll32.exe",
+                "read_wait_ms": 2000
+            }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["params"]["args"]["peBase64"], "TVqQAA==");
+    assert_eq!(out["params"]["args"]["type"], "spawn");
+
+    let out = reg
+        .invoke(
+            session.clone(),
+            "post.shellcode_load",
+            json!({
+                "assembly_file": r"C:\tmp\a.exe",
+                "command_line": "-x 1",
+                "bypass_amsi": true,
+                "bypass_etw": false,
+                "is64": true,
+                "mode": "spawn"
+            }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["params"]["args"]["assemblyFile"], r"C:\tmp\a.exe");
+    assert_eq!(out["params"]["args"]["commandLine"], "-x 1");
+    assert_eq!(out["params"]["args"]["bypassAmsi"], true);
+    assert_eq!(out["params"]["args"]["bypassEtw"], false);
+    assert_eq!(out["params"]["args"]["is64"], true);
+
+    // java.module accepts shellcode and its exposed aliases.
+    for module in ["shellcode", "shellcode_loader", "jna"] {
+        let out = reg
+            .invoke(
+                session.clone(),
+                "java.module",
+                json!({
+                    "module": module,
+                    "method": "info"
+                }),
+                &tasks,
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["module"], module);
+        assert_eq!(out["params"]["method"], "info");
+    }
 }
 
 #[tokio::test]

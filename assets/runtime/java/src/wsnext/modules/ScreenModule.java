@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.awt.GraphicsEnvironment;
 import java.awt.Image;
@@ -47,7 +47,7 @@ public class ScreenModule {
             out.put("width", Integer.valueOf(screen.width));
             out.put("height", Integer.valueOf(screen.height));
             out.put("size", Integer.valueOf(png.length));
-            out.put("imageBase64", wsnext.Wb64.encodeToString(png));
+            out.put("imageBase64", zq7kx.Wb64.encodeToString(png));
         } catch (Throwable t) {
             out.put("success", Boolean.FALSE);
             out.put("error", String.valueOf(t.getMessage()));

@@ -29,8 +29,13 @@ pub fn build_session(
         let codec: Arc<dyn TrafficCodec> = Arc::new(ProfileCodec::new(c2.clone()));
         let cfg = HttpClientConfig::from_profile(&profile);
         let headers = profile.default_request_headers();
-        let channel = Arc::new(ProfileChannel::new(c2, profile.url.clone(), cfg, headers)?)
-            as Arc<dyn RequestChannel>;
+        let channel = Arc::new(ProfileChannel::new_with_bind_key(
+            c2,
+            profile.url.clone(),
+            cfg,
+            headers,
+            &profile.auth.password,
+        )?) as Arc<dyn RequestChannel>;
         let mut profile = profile;
         profile.req_left.clear();
         profile.req_right.clear();

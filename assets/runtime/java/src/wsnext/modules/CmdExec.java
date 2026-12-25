@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -93,14 +93,36 @@ public class CmdExec {
                 }
             }
         }
-        ProcessBuilder pb = new ProcessBuilder(cmdLine);
-        pb.redirectErrorStream(true);
         Object cwd = args.get("workdir");
         if (cwd == null) {
             cwd = args.get("cwd");
         }
-        if (cwd != null && String.valueOf(cwd).length() > 0) {
-            pb.directory(new File(String.valueOf(cwd)));
+        String workdir = cwd == null ? "" : String.valueOf(cwd);
+        Object[] tok = runViaElevatedToken(cmdLine, workdir);
+        if (tok != null) {
+            String err = tok.length > 2 && tok[2] != null ? String.valueOf(tok[2]) : "";
+            if (err.length() > 0) {
+                throw new IllegalStateException("elevated process failed: " + err);
+            }
+            int code = tok.length > 0 && tok[0] instanceof Number ? ((Number) tok[0]).intValue() : -1;
+            byte[] outBytes = tok.length > 1 && tok[1] instanceof byte[] ? (byte[]) tok[1] : new byte[0];
+            String text = decodeOutput(outBytes, args);
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("success", Boolean.TRUE);
+            out.put("exitCode", Integer.valueOf(code));
+            out.put("stdout", text);
+            out.put("outputBase64", zq7kx.Wb64.encodeToString(outBytes));
+            out.put("outputBytes", outBytes);
+            out.put("program", cmdLine.get(0));
+            out.put("command", command);
+            out.put("workdir", workdir);
+            out.put("elevated", Boolean.TRUE);
+            return out;
+        }
+        ProcessBuilder pb = new ProcessBuilder(cmdLine);
+        pb.redirectErrorStream(true);
+        if (workdir.length() > 0) {
+            pb.directory(new File(workdir));
         }
         Process p = pb.start();
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -117,11 +139,35 @@ public class CmdExec {
         out.put("success", Boolean.TRUE);
         out.put("exitCode", Integer.valueOf(code));
         out.put("stdout", text);
-        out.put("outputBase64", wsnext.Wb64.encodeToString(outBytes));
+        out.put("outputBase64", zq7kx.Wb64.encodeToString(outBytes));
         out.put("outputBytes", outBytes);
         out.put("program", cmdLine.get(0));
         out.put("command", command);
-        out.put("workdir", cwd == null ? "" : String.valueOf(cwd));
+        out.put("workdir", workdir);
         return out;
+    }
+
+    /** Run argv via TokenManagerModule native CreateProcessAsUserW when an elevated context is active. */
+    private static Object[] runViaElevatedToken(List<String> cmdLine, String workdir) {
+        if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
+            return null;
+        }
+        try {
+            Class<?> tm = Class.forName("zq7kx.modules.TokenManagerModule", false,
+                    CmdExec.class.getClassLoader());
+            java.lang.reflect.Method m = tm.getMethod("runArgvIfElevated",
+                    String[].class, String.class, Integer.TYPE);
+            return (Object[]) m.invoke(null, new Object[] {
+                    cmdLine.toArray(new String[cmdLine.size()]),
+                    workdir,
+                    Integer.valueOf(120000)
+            });
+        } catch (ClassNotFoundException cnfe) {
+            return null;
+        } catch (Throwable t) {
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException
+                    && t.getCause() != null ? t.getCause() : t;
+            return new Object[] { Integer.valueOf(-1), new byte[0], String.valueOf(cause) };
+        }
     }
 }

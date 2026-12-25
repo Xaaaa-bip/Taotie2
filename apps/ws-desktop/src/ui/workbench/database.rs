@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
+use base64::Engine as _;
+
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, Order, RichText,
     Stroke, Ui, Vec2,
@@ -53,6 +55,8 @@ struct DbConnConfig {
     username: String,
     password: String,
     charset: String,
+    #[serde(default)]
+    driver_dll_path: String,
 }
 
 impl Default for DbConnConfig {
@@ -66,6 +70,7 @@ impl Default for DbConnConfig {
             username: "root".to_string(),
             password: String::new(),
             charset: "utf8mb4".to_string(),
+            driver_dll_path: String::new(),
         }
     }
 }
@@ -78,6 +83,32 @@ impl DbConnConfig {
             format!("{} ({}:{})", self.driver, self.host, self.port)
         }
     }
+}
+
+fn conn_value(cfg: &DbConnConfig) -> Value {
+    let mut v = serde_json::to_value(cfg).unwrap_or(Value::Null);
+    let path = cfg.driver_dll_path.trim();
+    if !path.is_empty() {
+        if let Ok(bytes) = std::fs::read(path) {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert(
+                    "driverDllBase64".to_string(),
+                    Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes)),
+                );
+                obj.insert(
+                    "driverDllName".to_string(),
+                    Value::String(
+                        std::path::Path::new(path)
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("provider.dll")
+                            .to_string(),
+                    ),
+                );
+            }
+        }
+    }
+    v
 }
 
 enum TreeLoadKind {
@@ -733,7 +764,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         }
     }
     if do_test_modal_draft {
-        let draft_val = serde_json::to_value(&st.cfg_draft).unwrap_or(Value::Null);
+        let draft_val = conn_value(&st.cfg_draft);
         st.modal_test_status = None;
         st.modal_test_started_at = Some(Instant::now());
         st.pending_modal_test = Some(backend.invoke_module(
@@ -745,7 +776,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
     if do_run_query {
         let sql_trimmed = st.sql_query.trim().to_string();
         st.push_history(&sql_trimmed);
-        let conn_val = serde_json::to_value(&active_cfg).unwrap_or(Value::Null);
+        let conn_val = conn_value(&active_cfg);
         st.query_started_at = Some(Instant::now());
         st.pending_plugin_query = Some(backend.execute_plugin(
             shell_id,
@@ -758,7 +789,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         if action == "execute" {
             st.push_history(&sql_trimmed);
         }
-        let conn_val = serde_json::to_value(&active_cfg).unwrap_or(Value::Null);
+        let conn_val = conn_value(&active_cfg);
         st.query_started_at = Some(Instant::now());
         st.pending_module = Some(backend.invoke_module(
             shell_id,
@@ -771,7 +802,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
     }
     if let Some(idx) = do_fetch_dbs {
         if let Some(cfg) = st.configs.get(idx).cloned() {
-            let conn_val = serde_json::to_value(&cfg).unwrap_or(Value::Null);
+            let conn_val = conn_value(&cfg);
             st.pending_tree = Some((
                 TreeLoadKind::Databases(idx),
                 backend.invoke_module(
@@ -784,7 +815,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
     } else if let Some((idx, db)) = do_fetch_tables {
         if let Some(mut cfg) = st.configs.get(idx).cloned() {
             cfg.database = db.clone();
-            let conn_val = serde_json::to_value(&cfg).unwrap_or(Value::Null);
+            let conn_val = conn_value(&cfg);
             st.pending_tree = Some((
                 TreeLoadKind::Tables(idx, db.clone()),
                 backend.invoke_module(
@@ -2226,6 +2257,15 @@ fn render_cfg_modal(
     let Some(target_idx) = modal_idx else {
         return;
     };
+    let runtime_lower = state
+        .find_shell(shell_id)
+        .map(|s| format!("{:?}", s.runtime).to_ascii_lowercase())
+        .unwrap_or_default();
+    let is_dotnet_target = runtime_lower.contains("dotnet")
+        || runtime_lower.contains("net_framework")
+        || runtime_lower.contains("netframework")
+        || runtime_lower.contains("csharp")
+        || runtime_lower.contains("aspx");
 
     let ctx = ui.ctx().clone();
     let screen = ctx.screen_rect();
@@ -2293,6 +2333,9 @@ fn render_cfg_modal(
                                 ("dm", 5236),
                                 ("kingbase", 54321),
                             ] {
+                                if is_dotnet_target && drv == "h2" {
+                                    continue;
+                                }
                                 if ui
                                     .selectable_label(st.cfg_draft.driver == drv, drv)
                                     .clicked()
@@ -2367,6 +2410,26 @@ fn render_cfg_modal(
                             .vertical_align(Align::Center)
                             .desired_width(240.0),
                     );
+                    ui.end_row();
+
+                    ui.label("驱动 DLL (C#，可选):");
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.add(
+                            egui::TextEdit::singleline(&mut st.cfg_draft.driver_dll_path)
+                                .vertical_align(Align::Center)
+                                .desired_width(180.0)
+                                .hint_text("MySql.Data.dll / Npgsql.dll / DmProvider.dll ..."),
+                        );
+                        if secondary_button(ui, palette, "选择 DLL").clicked() {
+                            if let Some(p) = rfd::FileDialog::new()
+                                .add_filter(".NET Assembly", &["dll", "exe"])
+                                .pick_file()
+                            {
+                                st.cfg_draft.driver_dll_path = p.display().to_string();
+                            }
+                        }
+                    });
                     ui.end_row();
                 });
 

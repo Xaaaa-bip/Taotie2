@@ -7,3 +7,5 @@ pub mod error;
 pub mod model;
 
 pub use error::{Result, WsError};
+
+pub mod pe_to_shellcode;

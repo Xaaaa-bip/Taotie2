@@ -856,6 +856,63 @@ fn generator_catalog_compose_and_save() {
     assert!(cat.processors.iter().any(|p| p == "jsp_escapes"));
     assert!(cat.c2_profiles.iter().any(|p| p == "default_json"));
 
+    // Built-in stego samples must look like business traffic: no password bind-key leak,
+    // and real response Content-Types for PDF/PNG/GIF.
+    for (name, chain, ctype, needle) in [
+        (
+            "pdfstream_stego",
+            "aes128->hex",
+            "application/pdf",
+            "reportId",
+        ),
+        ("pngidat_stego", "xor->base64", "image/png", "imageData"),
+        (
+            "gifdata_stego",
+            "xor->hex",
+            "image/gif",
+            "application/octet-stream",
+        ),
+    ] {
+        let doc = cat_doc(&handle, name);
+        assert!(doc.contains(ctype), "{name}: missing {ctype}");
+        assert!(doc.contains("dotnet"), "{name}: missing dotnet support");
+        let mut v = BTreeMap::new();
+        v.insert("key".to_string(), "test-key".to_string());
+        v.insert("pass".to_string(), "pass123456".to_string());
+        let out = handle
+            .generate_payload(GeneratePayloadRequest {
+                template: "wsnext/java/payload.tpl".to_string(),
+                codec: Some("xor".to_string()),
+                c2_profile: Some(name.to_string()),
+                obfuscate: false,
+                csharp_obfuscate: None,
+                processor: None,
+                filename: Some("stego.jsp".to_string()),
+                vars: v,
+                replacements: Vec::new(),
+            })
+            .wait_blocking()
+            .unwrap();
+        let preview = out.preview.clone().unwrap_or_default();
+        assert!(
+            !preview.contains("pass123456"),
+            "{name}: password leaked into JSP request"
+        );
+        assert!(
+            !preview.to_ascii_lowercase().contains("wsnext"),
+            "{name}: wsnext signature in JSP"
+        );
+        assert!(
+            preview.contains(&format!("setContentType(\"{ctype}\")")),
+            "{name}: JSP missing setContentType({ctype})"
+        );
+        assert!(
+            preview.contains(needle) || preview.contains("byte[]"),
+            "{name}: missing request envelope"
+        );
+        let _ = chain;
+    }
+
     let mut vars = BTreeMap::new();
     vars.insert("key".to_string(), "test-key".to_string());
     vars.insert("pass".to_string(), "test-pass".to_string());
@@ -867,6 +924,7 @@ fn generator_catalog_compose_and_save() {
             codec: Some("json".to_string()),
             c2_profile: None,
             obfuscate: false,
+            csharp_obfuscate: None,
             processor: None,
             filename: Some("custom.jsp".to_string()),
             vars: vars.clone(),
@@ -897,6 +955,7 @@ fn generator_catalog_compose_and_save() {
             codec: Some("xor".to_string()),
             c2_profile: Some("default_json".to_string()),
             obfuscate: false,
+            csharp_obfuscate: None,
             processor: None,
             filename: Some("profiled.jsp".to_string()),
             vars,
@@ -910,6 +969,98 @@ fn generator_catalog_compose_and_save() {
             && p.contains("responseData = xor(responseData);")
             && !p.contains("H4sIAAAAAAAA")
     }));
+
+    // C# payload template routes to the C# generator and respects container extensions.
+    let mut cs_vars = BTreeMap::new();
+    cs_vars.insert("key".to_string(), "test-key".to_string());
+    cs_vars.insert("pass".to_string(), "test-pass".to_string());
+    for (ext, header) in [
+        ("aspx", "<%@ Page Language=\"C#\" %>"),
+        ("ashx", "<%@ WebHandler Language=\"C#\""),
+        ("asmx", "<%@ WebService Language=\"C#\""),
+        ("soap", "<%@ WebService Language=\"C#\""),
+    ] {
+        let cs = handle
+            .generate_payload(GeneratePayloadRequest {
+                template: "wsnext/csharp/payload.tpl".to_string(),
+                codec: Some("xor".to_string()),
+                c2_profile: None,
+                obfuscate: false,
+                csharp_obfuscate: None,
+                processor: None,
+                filename: Some(format!("csharp.{ext}")),
+                vars: cs_vars.clone(),
+                replacements: Vec::new(),
+            })
+            .wait_blocking()
+            .unwrap();
+        assert_eq!(cs.filename, format!("csharp.{ext}"));
+        let preview = cs.preview.clone().unwrap_or_default();
+        assert!(preview.contains(header), "{ext}: missing container header");
+        assert!(
+            !preview.contains("<%@ Import Namespace"),
+            "{ext}: ASPX import directives should be removed"
+        );
+        assert!(
+            preview.contains("System.Reflection.Assembly.Load"),
+            "{ext}: types should be fully qualified"
+        );
+        assert!(
+            !preview.to_ascii_lowercase().contains("wsnext"),
+            "{ext}: wsnext signature leaked"
+        );
+    }
+    let cs_obf = handle
+        .generate_payload(GeneratePayloadRequest {
+            template: "wsnext/csharp/payload.tpl".to_string(),
+            codec: Some("xor".to_string()),
+            c2_profile: None,
+            obfuscate: true,
+            csharp_obfuscate: Some(CSharpObfuscateOptions::default()),
+            processor: None,
+            filename: Some("csharp_obf.aspx".to_string()),
+            vars: cs_vars.clone(),
+            replacements: Vec::new(),
+        })
+        .wait_blocking()
+        .unwrap();
+    let obf_preview = cs_obf.preview.clone().unwrap_or_default();
+    assert!(
+        obf_preview
+            .contains("System.Text.Encoding.UTF8.GetString(System.Convert.FromBase64String(\""),
+        "C# string obfuscation missing runtime decode"
+    );
+    assert!(
+        obf_preview.contains(".Replace(\""),
+        "C# string replace missing"
+    );
+    assert!(
+        obf_preview.matches("\\u00").count() > 20,
+        "C# identifier obfuscation missing unicode escapes"
+    );
+    assert!(
+        !obf_preview.contains("test-pass"),
+        "C# obfuscated payload leaked password"
+    );
+    assert!(
+        !obf_preview.to_ascii_lowercase().contains("wsnext"),
+        "C# obfuscated payload leaked wsnext"
+    );
+
+    let wrong_ext = handle
+        .generate_payload(GeneratePayloadRequest {
+            template: "wsnext/csharp/payload.tpl".to_string(),
+            codec: Some("xor".to_string()),
+            c2_profile: None,
+            obfuscate: false,
+            csharp_obfuscate: None,
+            processor: None,
+            filename: Some("csharp.jsp".to_string()),
+            vars: cs_vars.clone(),
+            replacements: Vec::new(),
+        })
+        .wait_blocking();
+    assert!(wrong_ext.is_err(), "C# template must reject .jsp output");
 
     let reg = handle
         .register_template("custom/hello.txt", b"hi {{name}}".to_vec())
@@ -1237,4 +1388,13 @@ fn interactive_shell_delayed_poll_and_gbk_output() {
     assert_eq!(poll.output, "ok:中文");
     assert!(!poll.running);
     assert_eq!(poll.exit_code, Some(0));
+}
+
+fn cat_doc(handle: &BackendHandle, name: &str) -> String {
+    handle
+        .sample_c2_profiles()
+        .into_iter()
+        .find(|p| p.name == name)
+        .map(|p| p.body)
+        .unwrap_or_else(|| panic!("sample profile missing: {name}"))
 }

@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -31,7 +31,7 @@ public class TcpProxy {
             s.setSoTimeout(timeout);
             s.setTcpNoDelay(true);
             if (tls) {
-                throw new IllegalArgumentException("tls not supported in wsnext runtime");
+                throw new IllegalArgumentException("tls not supported in zq7kx runtime");
             }
             String id;
             synchronized (CHANNELS) {
@@ -55,7 +55,7 @@ public class TcpProxy {
             return error("send", "channel not found: " + id);
         }
         try {
-            byte[] data = wsnext.Wb64.decode(str(args.get("data")));
+            byte[] data = zq7kx.Wb64.decode(str(args.get("data")));
             OutputStream os = s.getOutputStream();
             os.write(data);
             os.flush();
@@ -105,7 +105,7 @@ public class TcpProxy {
             }
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("success", Boolean.TRUE);
-            out.put("data", wsnext.Wb64.encodeToString(bos.toByteArray()));
+            out.put("data", zq7kx.Wb64.encodeToString(bos.toByteArray()));
             out.put("bytesRead", Integer.valueOf(total));
             out.put("eof", Boolean.valueOf(eof));
             return out;

@@ -1,4 +1,4 @@
-package wsnext.modules;
+package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -117,7 +117,7 @@ public class InteractiveShell {
         out.put("success", Boolean.TRUE);
         out.put("sessionId", id);
         out.put("cursor", Long.valueOf((long) all.length));
-        out.put("outputBase64", wsnext.Wb64.encodeToString(chunk));
+        out.put("outputBase64", zq7kx.Wb64.encodeToString(chunk));
         boolean alive = isAlive(p);
         out.put("running", Boolean.valueOf(alive));
         out.put("exitCode", alive ? null : Integer.valueOf(exitCode(p)));

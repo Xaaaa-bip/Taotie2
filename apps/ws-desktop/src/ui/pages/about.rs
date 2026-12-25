@@ -127,7 +127,7 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
         ui.horizontal(|ui| {
             let mut title_job = LayoutJob::default();
             title_job.append(
-                "ws-next 控制台",
+                "Genshin Impact",
                 0.0,
                 TextFormat {
                     font_id: theme::semibold_font_for(ui, metrics::FONT_LG),
@@ -169,7 +169,7 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
                 }
                 if secondary_button(ui, &palette, "复制诊断").clicked() {
                     let summary = format!(
-                        "ws-next v{ver} ({os_name}/{arch_name}, {build_profile})\n\
+                        "Genshin Impact v{ver} ({os_name}/{arch_name}, {build_profile})\n\
                          渲染配置: {render_line}\n\
                          运行状态: {runtime_line}\n\
                          数据库结构: {schema_ver}\n\

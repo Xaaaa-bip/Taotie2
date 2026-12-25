@@ -543,15 +543,15 @@ fn harden_java_tokens(code: &str) -> String {
 }
 
 fn encode_java_byte_string(value: &str) -> String {
-    let mut out = String::from("new String(new byte[]{");
+    const MASK: u8 = 0x5a;
+    let mut out = String::from("new String(_ds(new int[]{");
     for (idx, &b) in value.as_bytes().iter().enumerate() {
         if idx > 0 {
             out.push(',');
         }
-        // Java `byte` is signed (-128..=127); ASCII bytes stay 0..=127.
-        let _ = write!(out, "{}", b as i8);
+        let _ = write!(out, "{}", b ^ MASK);
     }
-    out.push_str("})");
+    out.push_str("},90))");
     out
 }
 
@@ -565,7 +565,7 @@ mod tests {
         let out = obfuscate_java(src);
         assert_eq!(
             out,
-            "<% \\u0053tring a = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{97,98,99}); %><%! \\u0053tring b = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{120,121}); %>"
+            "<% \\u0053tring a = \\u006eew \\u0053tring(_ds(\\u006eew int[]{59,56,57},90)); %><%! \\u0053tring b = \\u006eew \\u0053tring(_ds(\\u006eew int[]{34,35},90)); %>"
         );
     }
 
@@ -575,13 +575,13 @@ mod tests {
         let out = obfuscate_java(src);
         assert_eq!(
             out,
-            "<% \\u0053tring s = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{34,104,105,34,10,92}); int p = s.indexOf('\"'); %>"
+            "<% \\u0053tring s = \\u006eew \\u0053tring(_ds(\\u006eew int[]{120,50,51,120,80,6},90)); int p = s.indexOf('\"'); %>"
         );
 
         let uni = "<% String u = \"a\\u0062c\"; %>";
         assert_eq!(
             obfuscate_java(uni),
-            "<% \\u0053tring u = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{97,98,99}); %>"
+            "<% \\u0053tring u = \\u006eew \\u0053tring(_ds(\\u006eew int[]{59,56,57},90)); %>"
         );
     }
 
@@ -602,7 +602,7 @@ mod tests {
         assert!(out.contains("// \"line comment\""));
         assert!(out.contains("/* \"block comment\" */"));
         assert!(out
-            .contains("\\u0053tring k = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{111,107});"));
+            .contains("\\u0053tring k = \\u006eew \\u0053tring(_ds(\\u006eew int[]{53,49},90));"));
     }
 
     #[test]
@@ -619,7 +619,7 @@ mod tests {
         assert!(out.contains("<jsp:scriptlet><![CDATA["));
         assert!(out.contains("]]></jsp:scriptlet>"));
         assert!(out.contains(
-            "\\u0053tring k = \\u006eew \\u0053tring(\\u006eew \\u0062yte[]{97,98,99});"
+            "\\u0053tring k = \\u006eew \\u0053tring(_ds(\\u006eew int[]{59,56,57},90));"
         ));
     }
 

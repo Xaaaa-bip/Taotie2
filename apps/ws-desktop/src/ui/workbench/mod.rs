@@ -2,7 +2,7 @@
 //! Slim `30px` (`TOOLBAR_H`) target header bar + ONE `30px` (`TAB_H_PRIMARY`) top horizontal
 //! `border-card` tab strip
 //! (`基础信息 | 命令执行 | 交互终端 | 文件管理 | 数据库 | 网络相关 | 进程管理 | 后渗透 | 审计与笔记`)
-//! mapping all 20 `WorkbenchTab` routes cleanly with ZERO nested `SidePanel` or left icon rail.
+//! mapping all 21 `WorkbenchTab` routes cleanly with ZERO nested `SidePanel` or left icon rail.
 
 pub mod audit;
 pub mod base_info;
@@ -100,7 +100,7 @@ impl TopWorkbenchGroup {
         Self::ALL[next_idx]
     }
 
-    /// Map every single one of the 20 `WorkbenchTab` routes cleanly to its top tab group.
+    /// Map every single one of the 21 `WorkbenchTab` routes cleanly to its top tab group.
     pub fn from_tab(tab: WorkbenchTab) -> Self {
         match tab {
             WorkbenchTab::BaseInfo => Self::BaseInfo,
@@ -120,7 +120,12 @@ impl TopWorkbenchGroup {
             | WorkbenchTab::MemshellInjector
             | WorkbenchTab::MemorySpider
             | WorkbenchTab::BofLoader
-            | WorkbenchTab::ReflectiveDll => Self::PostExHub,
+            | WorkbenchTab::ReflectiveDll
+            | WorkbenchTab::ShellcodeLoader
+            | WorkbenchTab::PotatoTool
+            | WorkbenchTab::Mimikatz
+            | WorkbenchTab::NetRecon
+            | WorkbenchTab::Useradd => Self::PostExHub,
             WorkbenchTab::Audit | WorkbenchTab::Note => Self::AuditAndNote,
         }
     }
@@ -147,6 +152,11 @@ const POSTEX_JAVA_ORDER: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::CSharpTools, "C# 工具"),
     (WorkbenchTab::BofLoader, "BOF 加载"),
     (WorkbenchTab::ReflectiveDll, "反射 DLL"),
+    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
+    (WorkbenchTab::PotatoTool, "土豆提权"),
+    (WorkbenchTab::Mimikatz, "Mimikatz"),
+    (WorkbenchTab::NetRecon, "内网信息获取"),
+    (WorkbenchTab::Useradd, "useradd"),
 ];
 
 const POSTEX_DOTNET_ORDER: &[(WorkbenchTab, &str)] = &[
@@ -154,21 +164,31 @@ const POSTEX_DOTNET_ORDER: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::CodeRunner, "代码执行"),
     (WorkbenchTab::BofLoader, "BOF 加载"),
     (WorkbenchTab::ReflectiveDll, "反射 DLL"),
+    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
     (WorkbenchTab::MemorySpider, "内存凭据"),
     (WorkbenchTab::MemshellInjector, "内存马注入"),
     (WorkbenchTab::JavaTools, "Java 工具"),
     (WorkbenchTab::JvmChildProcess, "JVM 子进程"),
+    (WorkbenchTab::PotatoTool, "土豆提权"),
+    (WorkbenchTab::Mimikatz, "Mimikatz"),
+    (WorkbenchTab::NetRecon, "内网信息获取"),
+    (WorkbenchTab::Useradd, "useradd"),
 ];
 
 const POSTEX_DEFAULT_ORDER: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::CodeRunner, "代码执行"),
     (WorkbenchTab::BofLoader, "BOF 加载"),
     (WorkbenchTab::ReflectiveDll, "反射 DLL"),
+    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
     (WorkbenchTab::MemshellInjector, "内存马注入"),
     (WorkbenchTab::MemorySpider, "内存凭据"),
     (WorkbenchTab::JavaTools, "Java 工具"),
     (WorkbenchTab::JvmChildProcess, "JVM 子进程"),
     (WorkbenchTab::CSharpTools, "C# 工具"),
+    (WorkbenchTab::PotatoTool, "土豆提权"),
+    (WorkbenchTab::Mimikatz, "Mimikatz"),
+    (WorkbenchTab::NetRecon, "内网信息获取"),
+    (WorkbenchTab::Useradd, "useradd"),
 ];
 
 const GROUP_SHORTCUT_KEYS: [(Key, TopWorkbenchGroup); 9] = [
@@ -183,18 +203,31 @@ const GROUP_SHORTCUT_KEYS: [(Key, TopWorkbenchGroup); 9] = [
     (Key::Num9, TopWorkbenchGroup::AuditAndNote),
 ];
 
-fn postex_items_for_runtime(
-    runtime_lower: &str,
-) -> (&'static [(WorkbenchTab, &'static str)], usize) {
+fn postex_items_for_runtime(runtime_lower: &str) -> Vec<(WorkbenchTab, &'static str)> {
     if runtime_lower.contains("java") || runtime_lower.contains("jsp") {
-        (POSTEX_JAVA_ORDER, 5)
+        POSTEX_JAVA_ORDER.to_vec()
     } else if runtime_lower.contains("dotnet")
+        || runtime_lower.contains("net_framework")
+        || runtime_lower.contains("netframework")
         || runtime_lower.contains("csharp")
         || runtime_lower.contains("aspx")
     {
-        (POSTEX_DOTNET_ORDER, 6)
+        // .NET targets use the C# runtime modules; JVM-only tools (classloader / jvm child
+        // process) do not apply there. The memshell tab is runtime-aware (Java Filter vs .NET VPP).
+        POSTEX_DOTNET_ORDER
+            .iter()
+            .copied()
+            .filter(|(tab, _)| !matches!(tab, WorkbenchTab::JvmChildProcess))
+            .map(|(tab, label)| {
+                if tab == WorkbenchTab::JavaTools {
+                    (tab, "屏幕/杀软")
+                } else {
+                    (tab, label)
+                }
+            })
+            .collect()
     } else {
-        (POSTEX_DEFAULT_ORDER, 5)
+        POSTEX_DEFAULT_ORDER.to_vec()
     }
 }
 
@@ -261,7 +294,7 @@ impl WorkbenchNavMemory {
             TopWorkbenchGroup::TaskManager => WorkbenchTab::TaskManager,
             TopWorkbenchGroup::PostExHub => self
                 .last_postex
-                .unwrap_or_else(|| postex_items_for_runtime(runtime_lower).0[0].0),
+                .unwrap_or_else(|| postex_items_for_runtime(runtime_lower)[0].0),
             TopWorkbenchGroup::AuditAndNote => self.last_audit_note,
         }
     }
@@ -791,7 +824,8 @@ fn render_postex_hub(
     state: &mut DesktopAppState,
 ) {
     let palette = state.palette();
-    let (items, primary_count) = postex_items_for_runtime(runtime_lower);
+    let items = postex_items_for_runtime(runtime_lower);
+    let primary_count = 6usize.min(items.len());
 
     let avail_w = ui.available_width();
     let total_w = if avail_w.is_finite() {
@@ -921,8 +955,13 @@ fn render_active_module(
         WorkbenchTab::CSharpTools => runtime_tools::render_csharp(ui, shell_id, state),
         WorkbenchTab::BofLoader => post_ex::render_bof(ui, shell_id, state),
         WorkbenchTab::ReflectiveDll => post_ex::render_reflective_dll(ui, shell_id, state),
+        WorkbenchTab::ShellcodeLoader => post_ex::render_shellcode(ui, shell_id, state),
         WorkbenchTab::MemshellInjector => post_ex::render_memshell_injector(ui, shell_id, state),
         WorkbenchTab::MemorySpider => post_ex::render_memory_spider(ui, shell_id, state),
+        WorkbenchTab::PotatoTool => post_ex::render_potato(ui, shell_id, state),
+        WorkbenchTab::Mimikatz => post_ex::render_mimikatz(ui, shell_id, state),
+        WorkbenchTab::NetRecon => post_ex::render_netrecon(ui, shell_id, state),
+        WorkbenchTab::Useradd => post_ex::render_useradd(ui, shell_id, state),
         WorkbenchTab::Audit => audit::render(ui, shell_id, state),
     }
 }
@@ -1159,6 +1198,10 @@ mod shell_tests {
             assert!(
                 texts.iter().any(|(t, _)| t == "BOF 加载"),
                 "800x600 {theme:?} PostExHub must render BOF 加载"
+            );
+            assert!(
+                texts.iter().any(|(t, _)| t == "Shellcode 加载"),
+                "800x600 {theme:?} PostExHub must render Shellcode 加载"
             );
         }
     }

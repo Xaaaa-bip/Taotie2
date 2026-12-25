@@ -313,6 +313,9 @@ mod tests {
         );
         let generator = state.generator.lock().unwrap();
         let names = generator.template_names();
-        assert_eq!(names, vec!["wsnext/java/payload.tpl"]);
+        assert_eq!(
+            names,
+            vec!["wsnext/csharp/payload.tpl", "wsnext/java/payload.tpl"]
+        );
     }
 }

@@ -8,8 +8,10 @@ use rand::Rng;
 use reqwest::cookie::{CookieStore, Jar};
 use ws_core::model::{ProxyConfig, ShellProfile, Timeouts};
 pub mod profile;
+pub mod soap;
 
 pub use profile::ProfileChannel;
+pub use soap::SoapWrap;
 
 use ws_core::{Result, WsError};
 

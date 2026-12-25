@@ -2006,9 +2006,9 @@ impl DesktopApp {
         }
         let vp_id = egui::ViewportId::from_hash_of("shell_form_window");
         let title = if modal.is_edit {
-            "ws-next — 编辑目标"
+            "Genshin Impact — 编辑目标"
         } else {
-            "ws-next — 新建目标"
+            "Genshin Impact — 新建目标"
         };
         let pos = self.cascade_position_for(root_ctx, vp_id, self.shell_form_cascade);
         let mut builder = egui::ViewportBuilder::default()
