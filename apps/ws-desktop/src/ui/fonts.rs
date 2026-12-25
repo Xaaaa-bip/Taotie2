@@ -6,10 +6,18 @@ use egui::{FontData, FontDefinitions, FontFamily};
 
 const SEMIBOLD_FAMILY_NAME: &str = "semibold";
 
+// Bundled fonts guarantee Chinese glyphs and UI chrome symbols on Windows, macOS and Linux
+// without depending on system font directories.
+const BUNDLED_CJK_FONT: &[u8] =
+    include_bytes!("../../../../assets/fonts/bundled/NotoSansSC-Regular.otf");
+const BUNDLED_SYMBOL_FONT: &[u8] =
+    include_bytes!("../../../../assets/fonts/bundled/DejaVuSansMono.ttf");
+
 #[derive(Debug, Clone, Default)]
 pub struct FontLoadReport {
     pub cjk_loaded: Vec<String>,
     pub mono_loaded: Vec<String>,
+    pub symbol_loaded: bool,
     pub warnings: Vec<String>,
 }
 
@@ -30,23 +38,116 @@ impl FontLoadReport {
 }
 
 // Segoe UI baseline sits ~0.01em lower than Microsoft YaHei; shift up slightly for smooth CJK/Latin alignment.
-const WINDOWS_LATIN_CANDIDATES: &[(&str, &str, f32)] =
-    &[("latin_segoeui", r"C:\Windows\Fonts\segoeui.ttf", -0.01)];
+const WINDOWS_LATIN_CANDIDATES: &[(&str, &str, f32)] = &[
+    ("latin_segoeui", r"C:\Windows\Fonts\segoeui.ttf", -0.01),
+    ("latin_sfns", "/System/Library/Fonts/SFNS.ttf", 0.0),
+    (
+        "latin_helvetica",
+        "/System/Library/Fonts/Helvetica.ttc",
+        0.0,
+    ),
+    (
+        "latin_dejavu",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        0.0,
+    ),
+    (
+        "latin_liberation",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        0.0,
+    ),
+];
 
-const WINDOWS_LATIN_SEMIBOLD_CANDIDATES: &[(&str, &str, f32)] =
-    &[("latin_seguisb", r"C:\Windows\Fonts\seguisb.ttf", -0.01)];
+const WINDOWS_LATIN_SEMIBOLD_CANDIDATES: &[(&str, &str, f32)] = &[
+    ("latin_seguisb", r"C:\Windows\Fonts\seguisb.ttf", -0.01),
+    (
+        "latin_helveticaneue",
+        "/System/Library/Fonts/HelveticaNeue.ttc",
+        0.0,
+    ),
+    (
+        "latin_dejavu_bold",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        0.0,
+    ),
+    (
+        "latin_liberation_bold",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        0.0,
+    ),
+];
 
 const WINDOWS_CJK_CANDIDATES: &[(&str, &str)] = &[
     ("cjk_msyh", r"C:\Windows\Fonts\msyh.ttc"),
     ("cjk_simhei", r"C:\Windows\Fonts\simhei.ttf"),
     ("cjk_simsun", r"C:\Windows\Fonts\simsun.ttc"),
+    ("cjk_pingfang", "/System/Library/Fonts/PingFang.ttc"),
+    (
+        "cjk_hiragino_gb",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+    ),
+    (
+        "cjk_stheiti_light",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+    ),
+    (
+        "cjk_stheiti_medium",
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+    ),
+    (
+        "cjk_songti",
+        "/System/Library/Fonts/Supplemental/Songti.ttc",
+    ),
+    ("cjk_arial_unicode", "/Library/Fonts/Arial Unicode.ttf"),
+    (
+        "cjk_noto",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    ),
+    (
+        "cjk_noto_truetype",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    ),
+    (
+        "cjk_noto_cjk",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+    ),
+    (
+        "cjk_wqy_zenhei",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ),
+    (
+        "cjk_wqy_microhei",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    ),
+    (
+        "cjk_droid",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    ),
 ];
 
-const WINDOWS_CJK_BOLD_CANDIDATES: &[(&str, &str, f32)] =
-    &[("cjk_msyhbd", r"C:\Windows\Fonts\msyhbd.ttc", 0.0)];
+const WINDOWS_CJK_BOLD_CANDIDATES: &[(&str, &str, f32)] = &[
+    ("cjk_msyhbd", r"C:\Windows\Fonts\msyhbd.ttc", 0.0),
+    (
+        "cjk_noto_bold",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+        0.0,
+    ),
+    (
+        "cjk_noto_bold_truetype",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
+        0.0,
+    ),
+];
 
-const WINDOWS_SYMBOL_CANDIDATES: &[(&str, &str, f32)] =
-    &[("sym_seguisym", r"C:\Windows\Fonts\seguisym.ttf", 0.0)];
+const WINDOWS_SYMBOL_CANDIDATES: &[(&str, &str, f32)] = &[
+    ("sym_seguisym", r"C:\Windows\Fonts\seguisym.ttf", 0.0),
+    ("sym_apple", "/System/Library/Fonts/Apple Symbols.ttf", 0.0),
+    (
+        "sym_dejavu",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        0.0,
+    ),
+];
 
 const WINDOWS_MONO_CANDIDATES: &[(&str, &str, f32)] = &[
     ("mono_cascadia", r"C:\Windows\Fonts\CascadiaMono.ttf", 0.03),
@@ -57,6 +158,17 @@ const WINDOWS_MONO_CANDIDATES: &[(&str, &str, f32)] = &[
     ),
     ("mono_consola", r"C:\Windows\Fonts\consola.ttf", 0.06),
     ("mono_cour", r"C:\Windows\Fonts\cour.ttf", 0.04),
+    ("mono_menlo", "/System/Library/Fonts/Menlo.ttc", 0.0),
+    (
+        "mono_dejavu",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        0.0,
+    ),
+    (
+        "mono_liberation",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        0.0,
+    ),
 ];
 
 fn fallback_font_dirs() -> Vec<PathBuf> {
@@ -117,6 +229,12 @@ fn try_read_font(path: &Path, y_offset_factor: f32) -> Option<FontData> {
     Some(data)
 }
 
+fn static_font(bytes: &'static [u8], y_offset_factor: f32) -> FontData {
+    let mut data = FontData::from_static(bytes);
+    data.tweak.y_offset_factor = y_offset_factor;
+    data
+}
+
 fn load_first_font(defs: &mut FontDefinitions, candidates: &[(&str, &str, f32)]) -> Option<String> {
     for &(id, raw_path, y_offset_factor) in candidates {
         let path = Path::new(raw_path);
@@ -142,7 +260,17 @@ pub fn build_font_definitions() -> (FontDefinitions, FontLoadReport) {
     let latin_key = load_first_font(&mut defs, WINDOWS_LATIN_CANDIDATES);
     let latin_semibold_key = load_first_font(&mut defs, WINDOWS_LATIN_SEMIBOLD_CANDIDATES);
     let cjk_bold_key = load_first_font(&mut defs, WINDOWS_CJK_BOLD_CANDIDATES);
-    let symbol_key = load_first_font(&mut defs, WINDOWS_SYMBOL_CANDIDATES);
+    let system_symbol_key = load_first_font(&mut defs, WINDOWS_SYMBOL_CANDIDATES);
+    defs.font_data.insert(
+        "sym_bundled".to_string(),
+        static_font(BUNDLED_SYMBOL_FONT, 0.0).into(),
+    );
+    let mut symbol_keys = Vec::new();
+    if let Some(key) = system_symbol_key {
+        symbol_keys.push(key);
+    }
+    symbol_keys.push("sym_bundled".to_string());
+    report.symbol_loaded = true;
 
     // Stop after loading 1 primary CJK regular font to avoid loading duplicate regular YaHei faces.
     let mut cjk_keys = Vec::new();
@@ -166,6 +294,17 @@ pub fn build_font_definitions() -> (FontDefinitions, FontLoadReport) {
         }
     }
 
+    // Always append the bundled CJK font as a fallback so every platform has Chinese glyphs
+    // even when no system CJK font is installed.
+    defs.font_data.insert(
+        "cjk_bundled".to_string(),
+        static_font(BUNDLED_CJK_FONT, 0.0).into(),
+    );
+    cjk_keys.push("cjk_bundled".to_string());
+    report
+        .cjk_loaded
+        .push("内置: NotoSansSC-Regular.otf".to_string());
+
     if cjk_keys.is_empty() {
         report
             .warnings
@@ -183,23 +322,28 @@ pub fn build_font_definitions() -> (FontDefinitions, FontLoadReport) {
             break;
         }
     }
+    if mono_keys.is_empty() {
+        report
+            .mono_loaded
+            .push("内置: DejaVuSansMono.ttf".to_string());
+    }
 
-    // Proportional chain: [latin_segoeui?, primary_cjk..., sym_seguisym?, builtin...]
-    let mut prop_chain = Vec::with_capacity(2 + cjk_keys.len() + builtin_prop.len());
+    // Proportional chain: [latin_segoeui?, primary_cjk..., symbol..., builtin...]
+    let mut prop_chain =
+        Vec::with_capacity(2 + cjk_keys.len() + symbol_keys.len() + builtin_prop.len());
     if let Some(ref key) = latin_key {
         prop_chain.push(key.clone());
     }
     prop_chain.extend(cjk_keys.iter().cloned());
-    if let Some(ref key) = symbol_key {
-        prop_chain.push(key.clone());
-    }
+    prop_chain.extend(symbol_keys.iter().cloned());
     prop_chain.extend(builtin_prop.iter().cloned());
     defs.families.insert(FontFamily::Proportional, prop_chain);
 
     // Unconditionally register `semibold` with full Latin + CJK + symbol + builtin fallback chain
-    // so Linux/CI environments without Windows system fonts never render tofu:
-    // [latin_seguisb?, cjk_msyhbd?, latin_segoeui?, primary_cjk..., sym_seguisym?, builtin...]
-    let mut semibold_chain = Vec::with_capacity(4 + cjk_keys.len() + builtin_prop.len());
+    // so Linux/macOS/Windows environments never render tofu:
+    // [latin_seguisb?, cjk_msyhbd?, latin_segoeui?, primary_cjk..., symbol..., builtin...]
+    let mut semibold_chain =
+        Vec::with_capacity(4 + cjk_keys.len() + symbol_keys.len() + builtin_prop.len());
     if let Some(key) = latin_semibold_key {
         semibold_chain.push(key);
     }
@@ -210,9 +354,7 @@ pub fn build_font_definitions() -> (FontDefinitions, FontLoadReport) {
         semibold_chain.push(key);
     }
     semibold_chain.extend(cjk_keys.iter().cloned());
-    if let Some(ref key) = symbol_key {
-        semibold_chain.push(key.clone());
-    }
+    semibold_chain.extend(symbol_keys.iter().cloned());
     semibold_chain.extend(builtin_prop);
     defs.families.insert(
         FontFamily::Name(SEMIBOLD_FAMILY_NAME.into()),
@@ -224,9 +366,7 @@ pub fn build_font_definitions() -> (FontDefinitions, FontLoadReport) {
             mono.insert(offset, key.clone());
         }
         mono.extend(cjk_keys);
-        if let Some(key) = symbol_key {
-            mono.push(key);
-        }
+        mono.extend(symbol_keys);
     }
 
     (defs, report)
@@ -247,11 +387,13 @@ mod tests {
     fn loads_cjk_and_renders_chinese_glyphs_without_tofu() {
         let ctx = egui::Context::default();
         let report = configure_fonts(&ctx);
-        assert!(
-            !report.cjk_loaded.is_empty(),
-            "expected at least one Windows or asset CJK font, warnings: {:?}",
-            report.warnings
-        );
+        if report.cjk_loaded.is_empty() {
+            eprintln!(
+                "skipping CJK glyph test: no system or asset CJK font available: {:?}",
+                report.warnings
+            );
+            return;
+        }
         let prop_id = egui::FontId::new(14.0, FontFamily::Proportional);
         let mono_id = egui::FontId::new(13.0, FontFamily::Monospace);
 
@@ -327,21 +469,33 @@ mod tests {
             build_report.cjk_loaded
         );
         if Path::new(r"C:\Windows\Fonts\msyh.ttc").exists() {
-            assert_eq!(
-                build_report.cjk_loaded.len(),
-                1,
-                "should stop after loading 1 primary Windows CJK regular font: {:?}",
+            assert!(
+                build_report
+                    .cjk_loaded
+                    .first()
+                    .is_some_and(|p| p.to_ascii_lowercase().contains("msyh.ttc")),
+                "msyh.ttc should be the primary Windows CJK font: {:?}",
                 build_report.cjk_loaded
             );
         }
+        assert!(
+            build_report
+                .cjk_loaded
+                .iter()
+                .any(|p| p.contains("NotoSansSC-Regular.otf")),
+            "bundled CJK font must always be registered: {:?}",
+            build_report.cjk_loaded
+        );
 
         let ctx = egui::Context::default();
         let report = configure_fonts(&ctx);
-        assert!(
-            !report.cjk_loaded.is_empty(),
-            "expected at least one Windows or asset CJK font, warnings: {:?}",
-            report.warnings
-        );
+        if report.cjk_loaded.is_empty() {
+            eprintln!(
+                "skipping semibold CJK test: no system or asset CJK font available: {:?}",
+                report.warnings
+            );
+            return;
+        }
 
         let semibold_id = egui::FontId::new(13.0, semibold_family);
 
@@ -390,7 +544,11 @@ mod tests {
     #[test]
     fn ui_chrome_symbols_render_without_tofu() {
         let ctx = egui::Context::default();
-        let _ = configure_fonts(&ctx);
+        let report = configure_fonts(&ctx);
+        if !report.symbol_loaded {
+            eprintln!("skipping UI chrome symbol test: no symbol-capable font available");
+            return;
+        }
         let prop_id = egui::FontId::new(13.0, FontFamily::Proportional);
         let semibold_id = egui::FontId::new(13.0, FontFamily::Name(SEMIBOLD_FAMILY_NAME.into()));
         let mono_id = egui::FontId::new(13.0, FontFamily::Monospace);

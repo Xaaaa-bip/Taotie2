@@ -1,7 +1,5 @@
 //! About console metadata, runtime diagnostics, and storage paths.
 
-use std::path::Path;
-
 use egui::text::LayoutJob;
 use egui::{Align, FontId, Frame, Layout, Margin, RichText, TextFormat, Ui};
 
@@ -33,9 +31,8 @@ pub(crate) fn format_uptime(secs: u64) -> String {
 }
 
 fn font_file_name(path: &str) -> &str {
-    Path::new(path)
-        .file_name()
-        .and_then(|s| s.to_str())
+    path.rsplit(['/', '\\'])
+        .next()
         .filter(|s| !s.is_empty())
         .unwrap_or(path)
 }
