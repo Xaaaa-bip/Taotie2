@@ -10,6 +10,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
@@ -18,7 +21,7 @@ jobs:
   build-and-test:
     name: Windows build & test
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -58,3 +61,36 @@ jobs:
       - name: Test (desktop)
         shell: bash
         run: cargo test --manifest-path apps/ws-desktop/Cargo.toml
+
+      - name: Build release CLI
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: cargo build --release -p ws-cli
+
+      - name: Build release desktop
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: cargo build --release --manifest-path apps/ws-desktop/Cargo.toml
+
+      - name: Package release
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ws.exe dist/ws.exe
+          Copy-Item apps/ws-desktop/target/release/ws-next-desktop.exe dist/ws-next-desktop.exe
+          Copy-Item README.md dist/README.md
+          Compress-Archive -Path dist/* -DestinationPath Genshin-Impact-1.0-windows-x64.zip -Force
+
+      - name: Create GitHub Release 1.0
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "1.0"
+          name: "Genshin Impact 1.0"
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: |
+            Genshin-Impact-1.0-windows-x64.zip
+            target/release/ws.exe
+            apps/ws-desktop/target/release/ws-next-desktop.exe

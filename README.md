@@ -94,6 +94,20 @@ cargo clippy --manifest-path apps/ws-desktop/Cargo.toml --all-targets -- -D warn
 cargo test --manifest-path apps/ws-desktop/Cargo.toml
 ```
 
+## 界面截图
+
+| 首页（暗色） | 首页（亮色） |
+| --- | --- |
+| ![Home Dark](assets/screenshots/home_dark.png) | ![Home Light](assets/screenshots/home_light.png) |
+
+| 流量配置（暗色） | 载荷生成器（暗色） |
+| --- | --- |
+| ![Profiles Dark](assets/screenshots/profiles_dark.png) | ![Generator Dark](assets/screenshots/generator_dark.png) |
+
+| 文件管理（暗色） | 数据库（暗色） |
+| --- | --- |
+| ![File Manager](assets/screenshots/file_manager_dark.png) | ![Database](assets/screenshots/database_dark.png) |
+
 ## 快速使用
 
 ### 桌面端
@@ -153,6 +167,7 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. 桌面客户端的 `fmt` / `clippy` / `test`
+5. `main` 分支推送或手动触发且全部检查通过后：编译 release 版本（CLI 与桌面端），打包 Windows x64 产物，并自动创建/更新 tag 与 Release `1.0`，上传 `Genshin-Impact-1.0-windows-x64.zip` 及可执行文件。
 
 ## 安全与合规
 
