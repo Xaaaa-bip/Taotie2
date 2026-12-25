@@ -60,9 +60,19 @@ Genshin Impact/
 
 ## 环境要求
 
-- Windows 10 / 11
-- Rust stable 工具链（edition 2021）
-  - 可使用 MSVC 或 GNU（MinGW-w64）目标；桌面端依赖 `eframe` / `egui 0.31`。
+- 支持 Windows、macOS、Linux 构建和运行客户端 / CLI（核心驱动的目标端运行时另行生成对应平台载荷）。
+- Rust stable 工具链（edition 2021）；桌面端依赖 `eframe` / `egui 0.31`。
+- 发布矩阵覆盖：
+  - Windows：`x86_64`（64 位）
+  - Linux：`x86_64`（64 位）、`i686`（32 位）
+  - macOS：`x86_64`（Intel）、`aarch64`（Apple Silicon）
+  - 说明：macOS 自 10.15 起已不支持 32 位应用，Rust 现代工具链也不再提供可用的 32 位 macOS 目标，因此 macOS 只发布 64 位（Intel / Apple Silicon）版本。
+- Linux 构建桌面端需要常见 X11/Wayland/OpenGL 开发库：
+
+```bash
+sudo apt-get install -y libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev   libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev   libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev pkg-config
+```
+
 - 运行已生成的载荷 / 驱动无需额外 JDK 或 .NET SDK；如需重新编译 Java / C# 运行时，请使用对应语言的传统工具链（JDK、.NET Framework `csc`、MinGW-w64 gcc）。
 
 ## 构建
@@ -79,8 +89,8 @@ cargo build --release --manifest-path apps/ws-desktop/Cargo.toml
 
 产物位置：
 
-- CLI：`target/release/ws.exe`（Windows）
-- 桌面端：`apps/ws-desktop/target/release/ws-next-desktop.exe`
+- Windows：`target/release/ws.exe`、`apps/ws-desktop/target/release/ws-next-desktop.exe`
+- Linux / macOS：`target/release/ws`、`apps/ws-desktop/target/release/ws-next-desktop`
 
 ## 测试与检查
 
@@ -161,13 +171,18 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` 会在 `push`、`pull_request` 和手动触发时，在 `windows-latest` 上执行：
+`.github/workflows/ci.yml` 会在 `push`、`pull_request` 和手动触发时，在 `windows-latest`、`ubuntu-latest`、`macos-latest` 三平台矩阵执行：
 
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. 桌面客户端的 `fmt` / `clippy` / `test`
-5. `main` 分支推送或手动触发且全部检查通过后：编译 release 版本（CLI 与桌面端），打包 Windows x64 产物，并自动创建/更新 tag 与 Release `1.0`，上传 `Genshin-Impact-1.0-windows-x64.zip` 及可执行文件。
+5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.0`：
+   - `Genshin-Impact-1.0-windows-x64.zip`
+   - `Genshin-Impact-1.0-linux-x64.tar.gz`
+   - `Genshin-Impact-1.0-linux-x86.tar.gz`（i686 32 位）
+   - `Genshin-Impact-1.0-macos-x64.tar.gz`（Intel）
+   - `Genshin-Impact-1.0-macos-arm64.tar.gz`（Apple Silicon）
 
 ## 安全与合规
 
