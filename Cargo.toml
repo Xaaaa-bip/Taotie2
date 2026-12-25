@@ -14,7 +14,6 @@ members = [
     "crates/ws-server",
     "crates/ws-mcp",
     "crates/ws-cli",
-    "tests",
 ]
 
 [workspace.package]

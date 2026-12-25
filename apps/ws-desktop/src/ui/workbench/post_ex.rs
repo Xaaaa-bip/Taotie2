@@ -5473,7 +5473,7 @@ pub fn render_mimikatz(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState)
                 });
                 ui.label(
                     RichText::new(
-                        "说明 (哥斯拉同款进程内反射): 目标端后台线程执行：若“土豆提权”页已启用全局 SYSTEM 上下文，宿主进程直接以 SYSTEM 启动并跳过 Potato；否则依次用 PrintNotify/SweetPotato/GodPotato/EFSRPC 取 SYSTEM 令牌 → SetThreadToken → 反射映射 powerkatz.dll 执行 mimikatz，零 CreateProcess。需要目标进程具备 SeImpersonatePrivilege（IIS AppPool / 服务账户常见）；返回结果需要等待任务结束（较慢时把等待毫秒调到 40000~60000）。",
+                        "说明 (进程内反射): 目标端后台线程执行：若“土豆提权”页已启用全局 SYSTEM 上下文，宿主进程直接以 SYSTEM 启动并跳过 Potato；否则依次用 PrintNotify/SweetPotato/GodPotato/EFSRPC 取 SYSTEM 令牌 → SetThreadToken → 反射映射 powerkatz.dll 执行 mimikatz，零 CreateProcess。需要目标进程具备 SeImpersonatePrivilege（IIS AppPool / 服务账户常见）；返回结果需要等待任务结束（较慢时把等待毫秒调到 40000~60000）。",
                     )
                     .size(metrics::FONT_XS)
                     .color(palette.text_muted),
@@ -5923,7 +5923,7 @@ pub fn render_netrecon(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState)
             });
             ui.label(
                 RichText::new(
-                    "说明: 对应 Godzilla NewCmd 的“内网信息获取”两个内置方法——方法1 运行内置 Pillager.exe 收集凭据/信息；方法2 运行内置 hunter.exe all 全面采集内网信息。通过 Shellcode 模块 .NET 内存加载执行（spawn 宿主进程），需要 Windows x64 目标；若“全局 SYSTEM 上下文”已启用，宿主进程会以 SYSTEM 启动。",
+                    "说明: “内网信息获取”两个内置方法——方法1 运行内置 Pillager.exe 收集凭据/信息；方法2 运行内置 hunter.exe all 全面采集内网信息。通过 Shellcode 模块 .NET 内存加载执行（spawn 宿主进程），需要 Windows x64 目标；若“全局 SYSTEM 上下文”已启用，宿主进程会以 SYSTEM 启动。",
                 )
                 .size(metrics::FONT_XS)
                 .color(palette.text_muted),
@@ -6201,7 +6201,7 @@ pub fn render_useradd(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) 
             });
             ui.label(
                 RichText::new(
-                    "说明: 对应 Godzilla Useradd 插件两个内置方法——Add1 通过内置 useradd.exe (x64 原生 PE 转内存加载) 添加用户；Add2 通过内置 hunter.exe 的 adduser 命令添加用户。参数格式“用户名 密码”（空格分隔）；需要 Windows x64 目标，若“全局 SYSTEM 上下文”已启用则宿主进程以 SYSTEM 启动。",
+                    "说明: 用户添加两个内置方法——Add1 通过内置 useradd.exe (x64 原生 PE 转内存加载) 添加用户；Add2 通过内置 hunter.exe 的 adduser 命令添加用户。参数格式“用户名 密码”（空格分隔）；需要 Windows x64 目标，若“全局 SYSTEM 上下文”已启用则宿主进程以 SYSTEM 启动。",
                 )
                 .size(metrics::FONT_XS)
                 .color(palette.text_muted),

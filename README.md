@@ -1,114 +1,158 @@
 # Genshin Impact
 
-Rust 实现的桌面端 WebShell 管理工具，整合 glutton 与 GSL5 的工程能力：多语言 Payload、C2Profile 流量加密链、载荷生成、插件体系、后渗透模块、以及纯 Rust（`eframe` / `egui 0.31`）原生桌面客户端。
+纯 Rust 实现的 WebShell 管理与后渗透工作台，提供多语言载荷与运行时、C2Profile 流量加密链、载荷生成器、Java/C# 代码混淆、插件体系、后渗透模块，以及基于 `eframe` / `egui 0.31` 的原生桌面客户端。
 
-> 仅用于获得明确授权的安全测试、靶场与自有资产运维场景。
+> 本项目仅用于获得明确授权的安全测试、教学靶场与自有资产运维场景。
 
-## 功能概览
+## 功能特性
 
-- **纯 Rust 桌面客户端**：`apps/ws-desktop` 使用 `eframe` + `egui 0.31`，暗/亮主题、多窗口工作区、底部日志抽屉、任务与传输管理；无 WebView / 浏览器依赖。
-- **多运行时 Shell 支持**：Java/JSP、ASP/ASPX/ASHX/ASMX、PHP、.NET、.NET Core、Node.js 等运行时驱动与统一操作模型。
-- **流量加密与 C2Profile**：
-  - 请求/响应可组合加密链：`xor`、`base64`、`hex`、`url`、`gzip`、`aes128`、`aes256`、`rc4`、`json`、`pngidat`、`gifdata`、`pdfstream` 等。
-  - 支持 URL 参数、Query、Header、Cookie、Form、原始 Body 等信道载体；密钥派生、header 顺序、cookie 合并、302/TLS/gzip 处理对齐主流实现。
-  - 内置示例与业务流量模板：`assets/profiles/business/*.yaml`。
-- **载荷生成器**：JSP 模板、引导代码随机化、混淆/修补/处理器链、静态内嵌运行时、WSNP 帧协议。
-- **后渗透与工作台模块**：
-  - 基础信息、命令执行、交互终端、文件管理、笔记
-  - 数据库、网络扫描、端口转发、隧道、HTTP 重放
-  - 任务管理、代码执行、Java 运行时工具
-  - 后渗透：x64 COFF/BOF、反射 DLL、截屏、端口扫描、SOCKS5 代理
-  - 全局审计
-- **插件与自动化接口**：内置插件体系（27 个内置插件）、REST/WebSocket 服务（`ws-server`）、MCP 服务（`ws-mcp`）、CLI（`ws-cli`）。
-- **本地存储**：SQLite 仓储、敏感字段加密、审计日志、旧库自动升级。
+- **原生桌面客户端（`apps/ws-desktop`）**
+  - `eframe` + `egui` 纯 Rust 界面，支持暗色 / 亮色主题、多目标独立窗口、工作台标签页、日志抽屉、任务与审计面板。
+  - 无需 WebView、浏览器或额外运行时。
+- **多运行时支持**
+  - Java / JSP / JSPX：自研 `zq7kx` 运行时与模块，WSNP v1 协议。
+  - .NET Framework：`ASPX / ASHX / ASMX / SOAP` 动态加载器，`Kx7Qm` 核心与按需模块（`relay_core.dll` + `relay_m_*.dll`）。
+  - 统一的操作模型：基础信息、命令执行、交互终端、文件管理、数据库、网络与隧道、代码执行、内存马、后渗透等。
+- **流量加密与 C2Profile**
+  - 请求 / 响应可组合链：`xor`、`rc4`、`aes128`、`aes256`、`base64`、`hex`、`url`、`gzip`、`json`、`xml`、`form`、`datauri`、`pngidat`、`gifdata`、`pdfstream` 等。
+  - 支持 Query、Header、Cookie、Form、原始 Body 等信道载体，以及业务化流量样例与实际 Content-Type。
+- **载荷生成器**
+  - 模板按语言分类：Java（`jsp / jspx`）与 C#（`aspx / ashx / asmx / soap`）。
+  - 支持 C2Profile 驱动的请求 / 响应信道生成。
+  - JSP 混淆处理器链；C# 代码混淆（默认开启）：字符串 Base64 解码、标识符 `\uXXXX` Unicode 转义、Unicode 空白插入、大小写混用与随机注释。
+- **后渗透与工作台模块**
+  - C# 运行时：屏幕截图、杀软识别、内存凭据扫描、SharpWeb 浏览器凭据、Mimikatz 封装、Potato 提权、Token 管理、进程注入（Ghosting / Herpaderping / Hollowing / Srunner / Inline）、LSASS 转储、RDP 配置、数据库提供程序加载等。
+  - Java 运行时：BOF / 反射 DLL / Shellcode 加载、内存马注入、ClassLoader、Token 管理、目标 JVM 进程管理等。
+  - 插件预设与通用后渗透编排。
+- **插件与自动化接口**
+  - 内置插件注册表与任务管理。
+  - CLI（`ws-cli`）、REST + WebSocket 服务（`ws-server`）、MCP Streamable HTTP 服务（`ws-mcp`）。
+- **本地存储**
+  - SQLite 仓储（默认 `%APPDATA%\ws-next\data.db`）、敏感字段加密、审计日志与旧库迁移。
 
 ## 仓库结构
 
 ```text
-ws-next/
+Genshin Impact/
+├── .github/workflows/       # GitHub Actions 持续集成
 ├── apps/
-│   └── ws-desktop/          # 纯 Rust egui 桌面客户端（独立 workspace）
+│   └── ws-desktop/          # 原生桌面客户端（独立 Cargo workspace）
 ├── crates/
-│   ├── ws-core/             # 核心模型、加密、编码
-│   ├── ws-protocol/         # Java 序列化 / glutton 线协议
+│   ├── ws-core/             # 核心模型、加密、编码、PE→Shellcode
+│   ├── ws-protocol/         # 线协议编解码
 │   ├── ws-traffic/          # C2Profile 与流量编解码链
-│   ├── ws-transport/        # HTTP 传输通道、cookie、重试
-│   ├── ws-runtime/          # 多语言运行时驱动与 WSNP
-│   ├── ws-shell/            # Shell 会话与操作集
-│   ├── ws-generator/        # 载荷生成、修补、混淆
+│   ├── ws-transport/        # HTTP 传输、Cookie、重试与 SOAP
+│   ├── ws-runtime/          # Java / .NET 等运行时驱动（WSNP / Dotnet）
+│   ├── ws-shell/            # Shell 会话与统一操作集
+│   ├── ws-generator/        # Java/C# 载荷生成、混淆与模板处理
 │   ├── ws-plugin/           # 插件运行时与内置插件
 │   ├── ws-storage/          # SQLite 仓储与审计
-│   ├── ws-server/           # axum REST + WebSocket
-│   ├── ws-mcp/              # MCP Streamable HTTP 服务
-│   └── ws-cli/              # 命令行
-├── assets/                  # 模板、运行时 Java 模块、示例配置、业务流量模板
-├── docs/                    # 架构/路线图/实施记录/UI 评审材料
-├── scripts/                 # 构建与原生模块嵌入脚本
-└── tests/                   # 端到端与 mock 运行时测试
+│   ├── ws-server/           # REST + WebSocket 服务
+│   ├── ws-mcp/              # MCP 服务
+│   └── ws-cli/              # 命令行入口
+├── assets/                  # 模板、运行时模块与源码、业务流量配置、后渗透资源
+├── Cargo.toml               # 工作区配置
+├── Cargo.lock
+└── README.md
 ```
 
-## 构建与运行
+说明：`scripts/`、`docs/`、`tests/` 属于本地开发辅助目录，不包含在发布仓库中。
 
-### 环境要求
+## 环境要求
 
+- Windows 10 / 11
 - Rust stable 工具链（edition 2021）
-- Windows 下构建 `ws-desktop` 需要 MinGW-w64（例如 w64devkit）并将 `bin` 加入 `PATH`，同时确保 `cargo` 可用
-- 如需运行 JDK 运行时探针：准备 JDK 6–17（可选）
+  - 可使用 MSVC 或 GNU（MinGW-w64）目标；桌面端依赖 `eframe` / `egui 0.31`。
+- 运行已生成的载荷 / 驱动无需额外 JDK 或 .NET SDK；如需重新编译 Java / C# 运行时，请使用对应语言的传统工具链（JDK、.NET Framework `csc`、MinGW-w64 gcc）。
+
+## 构建
+
+仓库中已包含构建所需的运行时资源，可直接编译：
+
+```bash
+# 工作区（CLI、服务端、MCP、核心库）
+cargo build --release --workspace
+
+# 桌面客户端
+cargo build --release --manifest-path apps/ws-desktop/Cargo.toml
+```
+
+产物位置：
+
+- CLI：`target/release/ws.exe`（Windows）
+- 桌面端：`apps/ws-desktop/target/release/ws-next-desktop.exe`
+
+## 测试与检查
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+cargo fmt --manifest-path apps/ws-desktop/Cargo.toml -- --check
+cargo clippy --manifest-path apps/ws-desktop/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path apps/ws-desktop/Cargo.toml
+```
+
+## 快速使用
 
 ### 桌面端
 
-```powershell
-$env:PATH = "D:\work\tools\w64devkit\w64devkit\bin;C:\Users\nox\.cargo\bin;" + $env:PATH
-
-# 运行
+```bash
 cargo run --manifest-path apps/ws-desktop/Cargo.toml
-
-# 测试 / 检查
-cargo fmt   --manifest-path apps/ws-desktop/Cargo.toml --all -- --check
-cargo clippy --manifest-path apps/ws-desktop/Cargo.toml --all-targets -- -D warnings
-cargo test  --manifest-path apps/ws-desktop/Cargo.toml --all-targets
-cargo build --manifest-path apps/ws-desktop/Cargo.toml
 ```
 
-### 工作区
+首次启动默认账号：
+
+- 用户名：`admin`
+- 密码：`admin123`
+
+启动后可在「载荷生成」页面选择 Java 或 C# 模板、配置流量模板与凭据、生成并保存载荷，再在「目标」中新建 Shell 连接。
+
+### CLI 生成载荷
 
 ```bash
-cargo test --workspace -j 4
-cargo clippy --workspace --all-targets -j 4 -- -D warnings
+# Java JSP（默认启用 JSP 混淆）
+ws.exe gen wsnext --container jsp --profile assets/profiles/business/biz_json_log_report.yaml \
+  --key 0123456789abcdef --pass your-bind-password --filename shell.jsp -o shell.jsp
+
+# C# ASPX（默认启用 C# 混淆）
+ws.exe gen wsnext --container aspx --profile assets/profiles/business/biz_json_log_report.yaml \
+  --key 0123456789abcdef --pass your-bind-password --filename shell.aspx -o shell.aspx
+
+# 查看全部 C#/Java 模板
+ws.exe gen list-templates
 ```
 
-## 界面展示
+C# 混淆开关：
 
-| 首页（暗色） | 首页（亮色） |
-| --- | --- |
-| ![Home Dark](docs/ui-review/round-4/01_home_dark.png) | ![Home Light](docs/ui-review/round-4/02_home_light.png) |
+```text
+--no-obfuscate               关闭全部混淆
+--no-csharp-strings          关闭字符串 Base64 解码混淆
+--no-csharp-identifiers      关闭标识符 Unicode 转义
+--csharp-invisible           插入 Unicode 空白字符
+--csharp-comments            插入随机注释
+--csharp-unicode-case mixed|upper|lower
+```
 
-| C2 配置（暗色） | 载荷生成器（暗色） |
-| --- | --- |
-| ![Profiles Dark](docs/ui-review/round-4/06_profiles_dark.png) | ![Generator Dark](docs/ui-review/round-4/08_generator_dark.png) |
+### MCP / Server
 
-| 文件管理（暗色） | 数据库（暗色） |
-| --- | --- |
-| ![File Manager](docs/ui-review/round-4/22_wb_file_manager_dark.png) | ![Database](docs/ui-review/round-4/24_wb_database_dark.png) |
+```bash
+# MCP Streamable HTTP
+ws.exe mcp --db "%APPDATA%\ws-next\data.db" --bind 127.0.0.1 --port 9123
 
-更多截图与评审记录见 [`docs/ui-review/`](docs/ui-review/)。
+# REST + WebSocket 服务
+ws.exe serve --db "%APPDATA%\ws-next\data.db"
+```
 
-## 文档
+## GitHub Actions
 
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)：总体架构与模块边界
-- [`docs/COMPARISON.md`](docs/COMPARISON.md)：与 GSL5 / glutton 的能力取舍
-- [`docs/ROADMAP.md`](docs/ROADMAP.md)：分阶段路线图
-- [`docs/IMPLEMENTATION_LOG.md`](docs/IMPLEMENTATION_LOG.md)：实施记录
-- [`docs/UI_REDESIGN_PROPOSAL.md`](docs/UI_REDESIGN_PROPOSAL.md)：桌面 UI 增量重做方案
-- [`docs/ui-review/FINAL_SUMMARY.md`](docs/ui-review/FINAL_SUMMARY.md)：四轮截图评审与最终评分
+`.github/workflows/ci.yml` 会在 `push`、`pull_request` 和手动触发时，在 `windows-latest` 上执行：
 
-## 当前状态
-
-- `ws-desktop`：105 个单元/回归测试全部通过，`fmt` / `clippy -D warnings` / `build` 全绿
-- 桌面 UI 经 4 轮实机截图 + 四方独立评审迭代：综合均分 **8.83 / 10**，0 P0 / 0 P1
-  - vs Java Swing：9.2 / 10
-  - vs GSL-Web UI：8.9 / 10
-- 最近一次 UI 提交：`a949cab feat(ui): incremental desktop UI redesign with 4-round screenshot review loop`
+1. `cargo fmt --all -- --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`
+3. `cargo test --workspace`
+4. 桌面客户端的 `fmt` / `clippy` / `test`
 
 ## 安全与合规
 

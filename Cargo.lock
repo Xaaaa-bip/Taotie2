@@ -2496,24 +2496,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ws-e2e-tests"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "reqwest",
- "serde_json",
- "tokio",
- "uuid",
- "ws-core",
- "ws-generator",
- "ws-server",
- "ws-shell",
- "ws-storage",
- "ws-traffic",
-]
-
-[[package]]
 name = "ws-generator"
 version = "0.1.0"
 dependencies = [

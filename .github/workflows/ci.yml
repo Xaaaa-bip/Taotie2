@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build-and-test:
+    name: Windows build & test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/ws-desktop -> target
+
+      - name: Format check (workspace)
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (workspace)
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test (workspace)
+        shell: bash
+        run: cargo test --workspace
+
+      - name: Format check (desktop)
+        shell: bash
+        run: cargo fmt --manifest-path apps/ws-desktop/Cargo.toml -- --check
+
+      - name: Clippy (desktop)
+        shell: bash
+        run: cargo clippy --manifest-path apps/ws-desktop/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test (desktop)
+        shell: bash
+        run: cargo test --manifest-path apps/ws-desktop/Cargo.toml
