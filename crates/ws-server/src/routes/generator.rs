@@ -100,6 +100,7 @@ async fn gen_webshell(
             bytes,
             filename: name,
             warnings: Vec::new(),
+            info: Vec::new(),
         }
     } else {
         let mut replacements = Vec::new();

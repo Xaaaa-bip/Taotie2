@@ -3,9 +3,9 @@
 
 pub mod tools;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -55,6 +55,10 @@ pub struct McpContext {
     pub state: Arc<AppState>,
     pub config: McpConfig,
     sse_sessions: DashMap<String, mpsc::Sender<Event>>,
+    /// Tool names hidden from `tools/list` and rejected by `tools/call`.
+    disabled_tools: RwLock<HashSet<String>>,
+    /// Hot-reloadable external plugin host (tools exposed as `ext.<tool-id>`).
+    external_host: RwLock<Option<Arc<ws_plugin::PluginHost>>>,
 }
 
 impl McpContext {
@@ -63,7 +67,42 @@ impl McpContext {
             state,
             config,
             sse_sessions: DashMap::new(),
+            disabled_tools: RwLock::new(HashSet::new()),
+            external_host: RwLock::new(None),
         })
+    }
+
+    /// Attach the external plugin host so its enabled tools are exposed as `ext.<id>`.
+    pub fn set_external_host(&self, host: Arc<ws_plugin::PluginHost>) {
+        *self
+            .external_host
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(host);
+    }
+
+    pub fn external_host(&self) -> Option<Arc<ws_plugin::PluginHost>> {
+        self.external_host
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Replace the disabled tool-name filter. Empty set means all tools are enabled.
+    pub fn set_disabled_tools(&self, names: impl IntoIterator<Item = String>) {
+        let set: HashSet<String> = names.into_iter().collect();
+        *self
+            .disabled_tools
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = set;
+    }
+
+    /// Whether `name` is currently exposed to MCP clients.
+    pub fn is_tool_enabled(&self, name: &str) -> bool {
+        !self
+            .disabled_tools
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(name)
     }
 
     /// Host/Origin allow-lists, static bearer token (or ws-server auth) check.
@@ -314,9 +353,21 @@ pub fn build_router(ctx: Arc<McpContext>) -> Router {
         .with_state(ctx)
 }
 
+/// Bind the MCP listener up front so callers can surface bind errors synchronously.
+pub async fn bind_listener(bind: &str, port: u16) -> std::io::Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind((bind, port)).await
+}
+
+/// Serve the MCP router on an already-bound listener.
+pub async fn serve_on(
+    ctx: Arc<McpContext>,
+    listener: tokio::net::TcpListener,
+) -> std::io::Result<()> {
+    axum::serve(listener, build_router(ctx)).await
+}
+
 /// Serve the MCP router on `{bind}:{port}` (port 0 = ephemeral).
 pub async fn serve(ctx: Arc<McpContext>, bind: &str, port: u16) -> std::io::Result<()> {
-    let app = build_router(ctx);
-    let listener = tokio::net::TcpListener::bind((bind, port)).await?;
-    axum::serve(listener, app).await
+    let listener = bind_listener(bind, port).await?;
+    serve_on(ctx, listener).await
 }

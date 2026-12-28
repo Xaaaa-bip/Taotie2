@@ -90,7 +90,7 @@ fn fake_session() -> Arc<ShellSession> {
 fn registry_lists_builtin_metas() {
     let reg = PluginRegistry::with_builtins();
     let metas = reg.list();
-    assert_eq!(metas.len(), 31);
+    assert_eq!(metas.len(), 34);
     assert!(metas
         .iter()
         .any(|m| m.id == "diag.echo" && m.access_mode == AccessMode::ReadOnly));
@@ -103,7 +103,7 @@ fn registry_lists_builtin_metas() {
         .iter()
         .filter(|m| m.mcp_tools.iter().any(|t| t.name == m.id))
         .collect();
-    assert_eq!(by_tool.len(), 31);
+    assert_eq!(by_tool.len(), 34);
 }
 
 #[test]
@@ -178,6 +178,46 @@ fn language_and_network_plugin_metas_and_schemas() {
         .get("enum")
         .is_none());
     assert_eq!(dotnet_mod.schema["properties"]["args"]["type"], "object");
+
+    let netcore_info = find("netcore.info");
+    assert_eq!(netcore_info.category, "netcore");
+    assert_eq!(netcore_info.access_mode, AccessMode::ReadOnly);
+    assert_eq!(netcore_info.schema["required"], json!([]));
+
+    let netcore_mod = find("netcore.module");
+    assert_eq!(netcore_mod.category, "netcore");
+    assert_eq!(netcore_mod.access_mode, AccessMode::Mutating);
+    assert_eq!(netcore_mod.schema["required"], json!(["module", "method"]));
+    assert_eq!(
+        netcore_mod.schema["properties"]["module"]["enum"],
+        json!([
+            "info",
+            "cmdexec",
+            "fileman",
+            "filemanager",
+            "taskmanager",
+            "interactive_shell",
+            "tcp_proxy",
+            "socks5",
+            "http_proxy",
+            "zip",
+            "database",
+            "portscan",
+            "avscan",
+            "peexec",
+            "memoryspider",
+            "bof",
+            "reflective_dll",
+            "shellcode",
+            "tokenmanager",
+            "process_inject",
+            "sharpweb",
+            "mimikatz",
+            "policyprobe",
+            "presets"
+        ])
+    );
+    assert_eq!(netcore_mod.schema["properties"]["args"]["type"], "object");
 
     let nodejs_info = find("nodejs.info");
     assert_eq!(nodejs_info.category, "nodejs");
@@ -519,7 +559,7 @@ async fn invoke_language_plugins_over_fake_session() {
     let tasks = TaskManager::new(Duration::from_secs(60), 64);
     let session = fake_session();
 
-    for id in ["java.info", "dotnet.info", "nodejs.info"] {
+    for id in ["java.info", "dotnet.info", "netcore.info", "nodejs.info"] {
         let out = reg
             .invoke(session.clone(), id, json!({}), &tasks)
             .await
@@ -545,6 +585,48 @@ async fn invoke_language_plugins_over_fake_session() {
     assert_eq!(out["module"], "jvm_process");
     assert_eq!(out["params"]["method"], "list");
     assert_eq!(out["params"]["args"]["verbose"], true);
+
+    // netcore.module forwards supported modules and rejects unsupported ones.
+    let out = reg
+        .invoke(
+            session.clone(),
+            "netcore.module",
+            json!({
+                "module": "cmdexec",
+                "method": "exec",
+                "args": { "cmd": "whoami" }
+            }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["module"], "cmdexec");
+    assert_eq!(out["params"]["method"], "exec");
+    assert_eq!(out["params"]["args"]["cmd"], "whoami");
+    let bad = reg
+        .invoke(
+            session.clone(),
+            "netcore.module",
+            json!({ "module": "screen", "method": "capture" }),
+            &tasks,
+        )
+        .await;
+    assert!(
+        bad.is_err(),
+        "netcore.module must reject unsupported modules"
+    );
+
+    let out = reg
+        .invoke(
+            session.clone(),
+            "netcore.module",
+            json!({ "module": "policyprobe", "method": "info" }),
+            &tasks,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["module"], "policyprobe");
+    assert_eq!(out["params"]["args"], json!({}));
 
     // Default args = {} when omitted
     let out = reg
@@ -880,5 +962,180 @@ async fn network_port_scan_reports_progress_and_supports_cancellation() {
     assert!(
         connects < 20,
         "expected cancellation to stop scan early, got {connects} connects"
+    );
+}
+
+#[tokio::test]
+async fn oa_config_decrypt_walks_remote_fs_and_decrypts_aes() {
+    use std::collections::HashMap;
+
+    use ws_core::blockcipher::{aes_cbc_encrypt, aes_ecb_encrypt};
+
+    struct VfsDriver {
+        files: HashMap<String, Vec<u8>>,
+        dirs: HashMap<String, Vec<FileEntry>>,
+    }
+
+    #[async_trait]
+    impl RuntimeDriver for VfsDriver {
+        async fn execute(&self, _client: &ShellClient, op: Operation) -> WsResult<OperationResult> {
+            match op {
+                Operation::Info => Ok(OperationResult::Basic(BasicInfo {
+                    os: "linux".into(),
+                    user: "www".into(),
+                    arch: "x86_64".into(),
+                    hostname: "xxxoa".into(),
+                })),
+                Operation::FileList { path } => Ok(OperationResult::Files(
+                    self.dirs.get(&path).cloned().unwrap_or_default(),
+                )),
+                Operation::FileRead { path } => match self.files.get(&path) {
+                    Some(bytes) => Ok(OperationResult::FileData {
+                        data_b64: b64_encode(bytes),
+                    }),
+                    None => Err(WsError::NotFound(format!("no such file: {path}"))),
+                },
+                other => Err(WsError::Validation(format!("unsupported op: {other:?}"))),
+            }
+        }
+    }
+
+    fn entry(name: &str, path: &str, is_dir: bool, size: u64) -> FileEntry {
+        FileEntry {
+            name: name.into(),
+            path: path.into(),
+            is_dir,
+            size,
+            ..Default::default()
+        }
+    }
+
+    let key = b"0123456789abcdef";
+    let iv = b"abcdef0123456789";
+    let db_cipher = aes_cbc_encrypt(key, iv, b"S3cret!db#2026").unwrap();
+    let db_b64 = b64_encode(&db_cipher);
+    let db_ecb_cipher = aes_ecb_encrypt(key, b"TPlusEcbPass-987654").unwrap();
+    let db_ecb_hex = hex::encode(&db_ecb_cipher);
+    let whole_plain =
+        "jdbc.url=jdbc:mysql://10.0.0.9:3306/xxxoa\njdbc.user=root\njdbc.password=WholeFilePass\n";
+    let whole_cipher = aes_cbc_encrypt(key, iv, whole_plain.as_bytes()).unwrap();
+    let whole_b64 = b64_encode(&whole_cipher);
+
+    let key_file = format!(
+        "aes.key = {}\naes.iv = {}\n",
+        hex::encode(key),
+        hex::encode(iv)
+    );
+    let db_file = format!(
+        "db.url=jdbc:mysql://10.0.0.9:3306/xxxoa?useSSL=false\ndb.password={db_b64}\nencryptedSecret={db_ecb_hex}\n"
+    );
+
+    let mut files = HashMap::new();
+    let base = "/opt/xxxoa";
+    files.insert(
+        format!("{base}/WEB-INF/classes/aes.properties"),
+        key_file.into_bytes(),
+    );
+    files.insert(
+        format!("{base}/WEB-INF/classes/db.properties"),
+        db_file.into_bytes(),
+    );
+    files.insert(format!("{base}/config/app.conf"), whole_b64.into_bytes());
+
+    let mut dirs = HashMap::new();
+    dirs.insert(
+        base.into(),
+        vec![
+            entry("WEB-INF", &format!("{base}/WEB-INF"), true, 0),
+            entry("config", &format!("{base}/config"), true, 0),
+        ],
+    );
+    dirs.insert(
+        format!("{base}/WEB-INF"),
+        vec![entry(
+            "classes",
+            &format!("{base}/WEB-INF/classes"),
+            true,
+            0,
+        )],
+    );
+    dirs.insert(
+        format!("{base}/WEB-INF/classes"),
+        vec![
+            entry(
+                "aes.properties",
+                &format!("{base}/WEB-INF/classes/aes.properties"),
+                false,
+                50,
+            ),
+            entry(
+                "db.properties",
+                &format!("{base}/WEB-INF/classes/db.properties"),
+                false,
+                120,
+            ),
+        ],
+    );
+    dirs.insert(
+        format!("{base}/config"),
+        vec![entry(
+            "app.conf",
+            &format!("{base}/config/app.conf"),
+            false,
+            100,
+        )],
+    );
+
+    let profile = ShellProfile {
+        id: "oa1".into(),
+        url: "http://127.0.0.1:1/xxxoa".into(),
+        cryption: "xor".into(),
+        ..Default::default()
+    };
+    let codec: Arc<dyn TrafficCodec> = find_codec(&profile.cryption).unwrap();
+    let session = Arc::new(ShellSession::new(
+        profile,
+        codec,
+        Arc::new(NullChannel),
+        Arc::new(VfsDriver { files, dirs }),
+    ));
+    let reg = PluginRegistry::with_builtins();
+    let tasks = TaskManager::new(Duration::from_secs(60), 4096);
+
+    let out = reg
+        .invoke(
+            session.clone(),
+            "oa.config.decrypt",
+            json!({ "dir": base, "depth": 3 }),
+            &tasks,
+        )
+        .await
+        .expect("oa.config.decrypt");
+    assert_eq!(out["success"], json!(true), "{out}");
+    assert_eq!(out["target_os"], json!("unix"));
+    let keys = out["keys_found"].as_array().unwrap();
+    assert!(keys
+        .iter()
+        .any(|k| k["encoding"] == "hex" && k["bits"] == 128));
+    let values = out["decrypted_values"].as_array().unwrap();
+    assert!(
+        values
+            .iter()
+            .any(|v| v["plaintext"] == "S3cret!db#2026" && v["field"] == "db.password"),
+        "{values:?}"
+    );
+    assert!(
+        values
+            .iter()
+            .any(|v| v["plaintext"] == "TPlusEcbPass-987654" && v["field"] == "encryptedSecret"),
+        "{values:?}"
+    );
+    let dec_files = out["decrypted_files"].as_array().unwrap();
+    assert!(
+        dec_files
+            .iter()
+            .any(|f| f["file"].as_str().unwrap().ends_with("app.conf")
+                && f["plaintext"].as_str().unwrap().contains("WholeFilePass")),
+        "{dec_files:?}"
     );
 }

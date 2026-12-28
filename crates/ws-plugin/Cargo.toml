@@ -7,6 +7,12 @@ edition.workspace = true
 ws-core = { workspace = true }
 ws-traffic = { workspace = true }
 ws-shell = { workspace = true }
+ws-family = { workspace = true }
+toml = "1"
+libloading = "0.8"
+hex = { workspace = true }
+encoding_rs = { workspace = true }
+regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

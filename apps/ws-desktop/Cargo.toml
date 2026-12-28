@@ -16,6 +16,10 @@ crate-type = ["rlib"]
 name = "ws-next-desktop"
 path = "src/main.rs"
 
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [dependencies]
 ws-core = { path = "../../crates/ws-core" }
 ws-protocol = { path = "../../crates/ws-protocol" }
@@ -26,6 +30,9 @@ ws-shell = { path = "../../crates/ws-shell" }
 ws-plugin = { path = "../../crates/ws-plugin" }
 ws-storage = { path = "../../crates/ws-storage" }
 ws-generator = { path = "../../crates/ws-generator" }
+ws-family = { path = "../../crates/ws-family" }
+ws-server = { path = "../../crates/ws-server" }
+ws-mcp = { path = "../../crates/ws-mcp" }
 
 # Pure Rust GUI (eframe default glow backend; do NOT enable wgpu)
 eframe = "0.31"

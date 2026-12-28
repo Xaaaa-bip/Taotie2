@@ -867,13 +867,11 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         }
     });
 
-    if let (Some(new_enc), Some(shell)) = (switch_encoding_to, shell_opt.as_ref()) {
-        let mut editable = shell.to_editable_profile();
-        editable.encoding = new_enc;
+    if let (Some(new_enc), Some(_shell)) = (switch_encoding_to, shell_opt.as_ref()) {
         let st = state
             .workbench_store
             .get_or_default::<CmdExecState>(shell_id);
-        st.pending_encoding = Some(backend.save_shell(editable));
+        st.pending_encoding = Some(backend.update_shell_encoding(shell_id, new_enc));
     }
 
     if refresh_requested {

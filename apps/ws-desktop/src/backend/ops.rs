@@ -15,8 +15,9 @@ use ws_shell::{Operation, OperationResult, ShellSession};
 use crate::backend::auth::{require_auth, require_write};
 use crate::backend::bridge::{now_ms, BackendCore};
 use crate::backend::types::{
-    BackendError, BackendEvent, BackendResult, BasicInfo, CmdExecResult, RepeaterHistoryEntry,
-    RepeaterRequest, RepeaterResponse, TerminalPollResult, TerminalSessionInfo,
+    BackendError, BackendEvent, BackendResult, BasicInfo, CmdExecResult, PublicShellProfile,
+    RepeaterHistoryEntry, RepeaterRequest, RepeaterResponse, TerminalPollResult,
+    TerminalSessionInfo,
 };
 
 const INTERACTIVE_SHELL_MODULE: &str = "interactive_shell";
@@ -209,6 +210,52 @@ pub(crate) async fn invoke_module(
             Err(BackendError::from(e))
         }
     }
+}
+
+fn url_origin(url: &str) -> Option<String> {
+    let t = url.trim();
+    let scheme_end = t.find("://")? + 3;
+    let rest = &t[scheme_end..];
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    Some(format!("{}://{}", &t[..scheme_end - 3], &rest[..end]))
+}
+
+/// Create a new saved target that connects to an injected profile memory shell:
+/// reuses the source target's connection password / secret key / runtime and keeps
+/// the injected C2 profile, only swapping the URL to `<origin><url_pattern>`.
+pub(crate) fn memshell_create_target(
+    core: &BackendCore,
+    source_id: &str,
+    url_pattern: &str,
+    filter_name: &str,
+    c2_profile: &str,
+) -> BackendResult<PublicShellProfile> {
+    let _ = require_write(core)?;
+    let (source, _) = core.shell_profile_and_c2(source_id)?;
+    let origin = url_origin(&source.url).ok_or_else(|| {
+        BackendError::Validation(format!("无法从源目标 URL 解析 origin: {}", source.url))
+    })?;
+    let mut route = url_pattern.trim().to_string();
+    if route.is_empty() {
+        return Err(BackendError::Validation("路由路径不能为空".into()));
+    }
+    if !route.starts_with('/') {
+        route.insert(0, '/');
+    }
+    let mut profile = source;
+    profile.id.clear();
+    profile.url = format!("{origin}{route}");
+    if !c2_profile.trim().is_empty() {
+        profile.c2_profile = c2_profile.trim().to_string();
+    }
+    let filter = if filter_name.trim().is_empty() {
+        "wsnext_ms"
+    } else {
+        filter_name.trim()
+    };
+    profile.remark = format!("memshell {route} ({filter})");
+    profile.note.clear();
+    crate::backend::shells::save_shell(core, profile)
 }
 
 /// Inject a Tomcat Filter memory shell bound to the selected C2 traffic profile

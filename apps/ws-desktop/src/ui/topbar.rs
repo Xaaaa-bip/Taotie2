@@ -687,6 +687,19 @@ pub fn render(ctx: &egui::Context, state: &mut DesktopAppState) {
                     if icon_text_button(
                         ui,
                         &palette,
+                        IconKind::Layers,
+                        if narrow { "插件" } else { "插件管理" },
+                        state.is_tool_window_open(ToolWindowKind::Plugins),
+                    )
+                    .on_hover_text("管理运行时族插件与热加载外部插件")
+                    .clicked()
+                    {
+                        state.emit_event(UiEvent::OpenTool(ToolWindowKind::Plugins));
+                    }
+
+                    if icon_text_button(
+                        ui,
+                        &palette,
                         IconKind::Audit,
                         "审计",
                         state.is_tool_window_open(ToolWindowKind::AuditTasks),

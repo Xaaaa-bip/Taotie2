@@ -5,6 +5,7 @@ pub mod audit_tasks;
 pub mod generator;
 pub mod home;
 pub mod mcp;
+pub mod plugins;
 pub mod profiles;
 pub mod settings;
 
@@ -27,6 +28,7 @@ pub fn render(ui: &mut Ui, page: PageKind, state: &mut DesktopAppState) {
         PageKind::Generator => generator::render(ui, state),
         PageKind::Profiles => profiles::render(ui, state),
         PageKind::Mcp => mcp::render(ui, state),
+        PageKind::Plugins => plugins::render(ui, state),
         PageKind::AuditTasks => audit_tasks::render(ui, state),
         PageKind::Settings => settings::render(ui, state),
         PageKind::About => about::render(ui, state),
@@ -508,7 +510,7 @@ mod tests {
         state.health = Some(state.backend.health().wait_blocking().expect("health"));
         state.c2_profiles = state
             .backend
-            .list_c2_profiles()
+            .list_available_c2_profiles()
             .wait_blocking()
             .expect("list c2 profiles");
 
@@ -526,6 +528,7 @@ mod tests {
             PageKind::Generator,
             PageKind::Profiles,
             PageKind::Mcp,
+            PageKind::Plugins,
             PageKind::AuditTasks,
             PageKind::Settings,
             PageKind::About,

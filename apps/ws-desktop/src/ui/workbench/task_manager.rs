@@ -836,12 +836,17 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                 .selected_text(module_display_label(&st.module_name))
                 .width(150.0)
                 .show_ui(ui, |ui| {
-                    for m in [
-                        "taskmanager",
-                        "taskmanager_win_x64",
-                        "taskmanager_linux",
-                        "taskmanager_win_x86",
-                    ] {
+                    let module_choices: &[&str] = if runtime == Some(RuntimeKind::NetCore) {
+                        &["taskmanager"]
+                    } else {
+                        &[
+                            "taskmanager",
+                            "taskmanager_win_x64",
+                            "taskmanager_linux",
+                            "taskmanager_win_x86",
+                        ]
+                    };
+                    for m in module_choices {
                         if ui
                             .selectable_value(
                                 &mut st.module_name,

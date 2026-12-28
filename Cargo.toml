@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["apps/ws-desktop"]
+exclude = ["apps/ws-desktop", "examples/plugins/oa-config-decrypt"]
 members = [
     "crates/ws-core",
     "crates/ws-protocol",
@@ -10,6 +10,7 @@ members = [
     "crates/ws-storage",
     "crates/ws-shell",
     "crates/ws-generator",
+    "crates/ws-family",
     "crates/ws-plugin",
     "crates/ws-server",
     "crates/ws-mcp",
@@ -30,6 +31,7 @@ ws-shell = { path = "crates/ws-shell" }
 ws-plugin = { path = "crates/ws-plugin" }
 ws-storage = { path = "crates/ws-storage" }
 ws-generator = { path = "crates/ws-generator" }
+ws-family = { path = "crates/ws-family" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

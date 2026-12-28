@@ -152,6 +152,46 @@ enum GenCommand {
         #[arg(long, short)]
         output: Option<PathBuf>,
     },
+    /// Generate a Java memory-shell class (or Base64) bound to a C2 profile
+    Memshell {
+        /// Container: tomcat|spring|jetty|undertow|glassfish|resin|weblogic|websphere|tongweb|bes|inforsuite
+        #[arg(long, default_value = "tomcat")]
+        container: String,
+        /// Component: filter|servlet|listener|valve|controller|interceptor
+        #[arg(long, default_value = "filter")]
+        component: String,
+        /// C2 profile YAML file used for request carrier / chains / response envelope
+        #[arg(long)]
+        profile: PathBuf,
+        /// Communication key (falls back to profile staticVars)
+        #[arg(long, default_value = "")]
+        key: String,
+        /// Bind key / password (falls back to profile staticVars)
+        #[arg(long, default_value = "")]
+        pass: String,
+        /// Request URL path the memory shell listens on (defaults to profile uris[0])
+        #[arg(long)]
+        url_pattern: Option<String>,
+        /// Filter/servlet/listener/valve name (defaults to a random realistic name)
+        #[arg(long)]
+        filter_name: Option<String>,
+        /// Trigger request header key (defaults to a profile request header)
+        #[arg(long)]
+        header_key: Option<String>,
+        /// Trigger request header value
+        #[arg(long)]
+        header_value: Option<String>,
+        /// ServletContext attribute runtime key (defaults to a random key)
+        #[arg(long)]
+        runtime_key: Option<String>,
+        /// Output format: class | base64
+        #[arg(long, default_value = "class")]
+        format: String,
+        #[arg(long)]
+        filename: Option<String>,
+        #[arg(long, short)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -305,6 +345,63 @@ fn run_gen_wsnext(
             println!("wrote {} ({} bytes)", p.display(), out.bytes.len());
         }
         None => print!("{}", String::from_utf8_lossy(&out.bytes)),
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_gen_memshell(
+    container: &str,
+    component: &str,
+    profile_path: &Path,
+    key: &str,
+    pass: &str,
+    url_pattern: Option<&str>,
+    filter_name: Option<&str>,
+    header_key: Option<&str>,
+    header_value: Option<&str>,
+    runtime_key: Option<&str>,
+    format: &str,
+    filename: Option<&str>,
+    output: Option<&Path>,
+) -> Result<()> {
+    let body = fs::read_to_string(profile_path)
+        .with_context(|| format!("read profile {}", profile_path.display()))?;
+    let name = profile_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("profile");
+    let parsed = ws_traffic::C2Profile::parse(name, &body)?;
+    let output_base64 = format.trim().eq_ignore_ascii_case("base64");
+    let opts = ws_generator::JavaMemshellOptions {
+        container: container.to_string(),
+        component: component.to_string(),
+        url_pattern: url_pattern.unwrap_or("").to_string(),
+        filter_name: filter_name.unwrap_or("").to_string(),
+        header_key: header_key.unwrap_or("").to_string(),
+        header_value: header_value.unwrap_or("").to_string(),
+        runtime_key: runtime_key.unwrap_or("").to_string(),
+        output_base64,
+    };
+    let out = ws_generator::render_java_memshell(&parsed, key, pass, &opts, filename)?;
+    match output {
+        Some(p) => {
+            fs::write(p, &out.bytes)?;
+            println!(
+                "wrote {} ({} bytes, {})",
+                p.display(),
+                out.bytes.len(),
+                out.filename
+            );
+        }
+        None => {
+            if output_base64 {
+                print!("{}", String::from_utf8_lossy(&out.bytes));
+            } else {
+                use std::io::Write as _;
+                std::io::stdout().write_all(&out.bytes)?;
+            }
+        }
     }
     Ok(())
 }
@@ -484,6 +581,35 @@ async fn main() -> Result<()> {
                     output.as_deref(),
                 )
             }
+            GenCommand::Memshell {
+                container,
+                component,
+                profile,
+                key,
+                pass,
+                url_pattern,
+                filter_name,
+                header_key,
+                header_value,
+                runtime_key,
+                format,
+                filename,
+                output,
+            } => run_gen_memshell(
+                &container,
+                &component,
+                &profile,
+                &key,
+                &pass,
+                url_pattern.as_deref(),
+                filter_name.as_deref(),
+                header_key.as_deref(),
+                header_value.as_deref(),
+                runtime_key.as_deref(),
+                &format,
+                filename.as_deref(),
+                output.as_deref(),
+            ),
         },
         Command::Storage { command } => match command {
             StorageCommand::Init { db } => run_storage_init(&db),
@@ -573,7 +699,9 @@ mod tests {
             names,
             vec![
                 "wsnext/csharp/payload.tpl".to_string(),
-                "wsnext/java/payload.tpl".to_string()
+                "wsnext/java/memshell/payload.tpl".to_string(),
+                "wsnext/java/payload.tpl".to_string(),
+                "wsnext/net_core/payload.tpl".to_string()
             ]
         );
     }

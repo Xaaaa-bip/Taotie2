@@ -197,38 +197,6 @@ impl PublicShellProfile {
             extras: p.extras.clone(),
         }
     }
-
-    /// Build a `ShellProfile` template for editing; empty secrets keep existing encrypted secrets on save.
-    pub fn to_editable_profile(&self) -> ShellProfile {
-        ShellProfile {
-            id: self.id.clone(),
-            url: self.url.clone(),
-            runtime: self.runtime,
-            server_mode: self.server_mode,
-            payload: self.payload.clone(),
-            cryption: self.cryption.clone(),
-            encoding: self.encoding,
-            auth: ShellAuth::default(),
-            headers: self.headers.clone(),
-            req_left: self.req_left.clone(),
-            req_right: self.req_right.clone(),
-            c2_profile: self.c2_profile.clone(),
-            proxy: ProxyConfig {
-                kind: self.proxy.kind.clone(),
-                host: self.proxy.host.clone(),
-                port: self.proxy.port,
-                username: self.proxy.username.clone(),
-                password: String::new(),
-            },
-            timeouts: self.timeouts.clone(),
-            chunk: self.chunk.clone(),
-            err_retry_num: self.err_retry_num,
-            remark: self.remark.clone(),
-            note: self.note.clone(),
-            env: self.env.clone(),
-            extras: self.extras.clone(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -419,12 +387,21 @@ pub struct GeneratePayloadRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GenerateInfoEntry {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeneratePayloadResponse {
     pub filename: String,
     pub size: usize,
     pub warnings: Vec<String>,
     pub data: Vec<u8>,
     pub preview: Option<String>,
+    /// Human-readable generation details (memshell path/name/header/runtime key, ...).
+    #[serde(default)]
+    pub generation_info: Vec<GenerateInfoEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -539,7 +516,65 @@ pub struct McpMetadataSnapshot {
     pub read_only: bool,
     pub protocol_version: String,
     pub desktop_port_disabled_note: String,
+    pub running: bool,
+    pub bind_host: String,
+    pub bind_port: u16,
+    pub token: String,
+    pub endpoint_url: String,
+    pub config_path: String,
+    pub cli_command: String,
     pub config_example_yaml: String,
     pub config_example_json: String,
+    pub stdio_config_json: String,
+    pub disabled_tools: Vec<String>,
+    pub claude_config_path: String,
+    pub codex_config_path: String,
+    pub last_error: Option<String>,
     pub tools: Vec<McpToolInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpClientConfigResult {
+    /// `claude` or `codex`
+    pub target: String,
+    pub path: String,
+    pub content: String,
+}
+
+/// Snapshot of externally loaded plugins (hot-reloadable plugins directory).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ExternalPluginsSnapshot {
+    pub dir: String,
+    pub generation: u64,
+    pub plugins: Vec<ExternalPluginEntry>,
+    pub tools: Vec<ExternalToolEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalPluginEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub api_version: u32,
+    pub kind: String,
+    pub families: Vec<String>,
+    pub source_dir: String,
+    pub enabled: bool,
+    pub status: String,
+    pub error: Option<String>,
+    pub tool_count: usize,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalToolEntry {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub description: String,
+    pub families: Vec<String>,
+    pub access_mode: String,
+    pub schema: Value,
+    pub order: u16,
+    pub plugin_id: String,
 }

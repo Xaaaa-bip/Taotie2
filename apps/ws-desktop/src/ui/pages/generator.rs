@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Stroke, Ui};
 
 use crate::backend::{
-    CSharpObfuscateOptions, CSharpUnicodeCase, GeneratePayloadRequest, GeneratePayloadResponse,
-    GeneratorCatalog, PendingResult, RegisterTemplateResult,
+    CSharpObfuscateOptions, CSharpUnicodeCase, GenerateInfoEntry, GeneratePayloadRequest,
+    GeneratePayloadResponse, GeneratorCatalog, PendingResult,
 };
 use crate::ui::components::{
-    centered_empty_state, error_banner, flat_section_header, format_bytes, ghost_button, hline,
-    primary_button, secondary_button, toolbar_strip, underline_tab, vline,
+    centered_empty_state, error_banner, format_bytes, ghost_button, hline, primary_button,
+    secondary_button, toolbar_strip, underline_tab, vline,
 };
 use crate::ui::pages::{
     compact_toolbar, copy_with_toast, ctrl_f_pressed, detect_code_lang, numbered_code_area,
@@ -29,13 +29,11 @@ enum TemplateCategory {
     Shell,
     Memshell,
     Decode,
-    All,
 }
 
 impl TemplateCategory {
     fn label(self) -> &'static str {
         match self {
-            TemplateCategory::All => "全部",
             TemplateCategory::Shell => "WebShell",
             TemplateCategory::Memshell => "内存马",
             TemplateCategory::Decode => "解码器",
@@ -45,7 +43,6 @@ impl TemplateCategory {
     fn matches(self, tpl: &str) -> bool {
         let is_decode = tpl.contains("/decode/") || tpl.ends_with(".template");
         match self {
-            TemplateCategory::All => true,
             TemplateCategory::Shell => !is_decode && !tpl.contains("memshell"),
             TemplateCategory::Memshell => tpl.contains("memshell"),
             TemplateCategory::Decode => is_decode,
@@ -56,66 +53,147 @@ impl TemplateCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum TemplateLanguage {
     #[default]
-    All,
     Java,
     CSharp,
+    NetCore,
 }
 
 impl TemplateLanguage {
     const ALL_OPTIONS: &'static [TemplateLanguage] = &[
-        TemplateLanguage::All,
         TemplateLanguage::Java,
         TemplateLanguage::CSharp,
+        TemplateLanguage::NetCore,
     ];
 
-    fn label(self) -> &'static str {
+    fn family(self) -> &'static ws_family::FamilySpec {
+        ws_family::family(self.family_id())
+    }
+
+    fn family_id(self) -> ws_family::FamilyId {
         match self {
-            TemplateLanguage::All => "全部",
-            TemplateLanguage::Java => "Java",
-            TemplateLanguage::CSharp => "C#",
+            TemplateLanguage::Java => ws_family::FamilyId::Java,
+            TemplateLanguage::CSharp => ws_family::FamilyId::CSharp,
+            TemplateLanguage::NetCore => ws_family::FamilyId::NetCore,
         }
+    }
+
+    fn from_family_id(id: ws_family::FamilyId) -> Self {
+        match id {
+            ws_family::FamilyId::Java => TemplateLanguage::Java,
+            ws_family::FamilyId::CSharp => TemplateLanguage::CSharp,
+            ws_family::FamilyId::NetCore => TemplateLanguage::NetCore,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        self.family().short_name()
     }
 
     fn matches(self, tpl: &str) -> bool {
-        match self {
-            TemplateLanguage::All => true,
-            TemplateLanguage::Java => template_language(tpl) == Some(TemplateLanguage::Java),
-            TemplateLanguage::CSharp => template_language(tpl) == Some(TemplateLanguage::CSharp),
-        }
+        template_language(tpl) == Some(self)
     }
 
-    fn file_types(self) -> &'static [&'static str] {
-        match self {
-            TemplateLanguage::Java => &["jsp", "jspx"],
-            TemplateLanguage::CSharp => &["aspx", "ashx", "asmx", "soap"],
-            TemplateLanguage::All => &["jsp", "jspx", "aspx", "ashx", "asmx", "soap"],
-        }
+    fn file_types(self) -> Vec<&'static str> {
+        self.family().payload_exts()
     }
 }
 
-/// Infers the target language of a template from its path or file extension.
+/// Infers the target language of a template from the family registry, falling back to
+/// path/extension hints for user-registered custom templates.
 fn template_language(tpl: &str) -> Option<TemplateLanguage> {
     let lower = tpl.trim().to_ascii_lowercase();
-    let is_csharp = lower.contains("/csharp/")
-        || lower.starts_with("csharp/")
-        || lower.ends_with(".cs")
-        || lower.ends_with(".cshtml")
-        || lower.ends_with(".aspx")
-        || lower.ends_with(".ashx")
-        || lower.ends_with(".asmx")
-        || lower.ends_with(".soap");
-    let is_java = lower.contains("/java/")
-        || lower.starts_with("java/")
-        || lower.ends_with(".jsp")
-        || lower.ends_with(".jspx")
-        || lower.ends_with(".java");
-    if is_csharp {
+    if let Some(fam) = ws_family::family_for_template(&lower) {
+        return Some(TemplateLanguage::from_family_id(fam.id));
+    }
+    for fam in ws_family::builtin_families() {
+        let folder = fam.template_prefix.rsplit('/').next().unwrap_or("");
+        if lower
+            .split(['/', '\\'])
+            .any(|seg| seg == fam.id.as_str() || seg == folder)
+        {
+            return Some(TemplateLanguage::from_family_id(fam.id));
+        }
+    }
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    if let Some(fam) = ws_family::family_for_container(ext) {
+        return Some(TemplateLanguage::from_family_id(fam.id));
+    }
+    if lower.ends_with(".cs") {
         Some(TemplateLanguage::CSharp)
-    } else if is_java {
+    } else if lower.ends_with(".java") {
         Some(TemplateLanguage::Java)
     } else {
         None
     }
+}
+
+fn is_memshell_template(tpl: &str) -> bool {
+    tpl.contains("/memshell/") || tpl == "memshell"
+}
+
+fn memshell_component_label(component: &str) -> &'static str {
+    match component {
+        "filter" => "Filter",
+        "servlet" => "Servlet",
+        "listener" => "Listener",
+        "valve" => "Valve",
+        "controller" => "Controller",
+        "interceptor" => "Interceptor",
+        other => {
+            if other.eq_ignore_ascii_case("filter") {
+                "Filter"
+            } else if other.eq_ignore_ascii_case("servlet") {
+                "Servlet"
+            } else if other.eq_ignore_ascii_case("listener") {
+                "Listener"
+            } else if other.eq_ignore_ascii_case("valve") {
+                "Valve"
+            } else if other.eq_ignore_ascii_case("controller") {
+                "Controller"
+            } else if other.eq_ignore_ascii_case("interceptor") {
+                "Interceptor"
+            } else {
+                "Component"
+            }
+        }
+    }
+}
+
+fn set_memshell_defaults(page: &mut GeneratorPageState) {
+    if page.memshell_container.trim().is_empty() {
+        page.memshell_container = "tomcat".to_string();
+    }
+    let container = page.memshell_container.trim().to_ascii_lowercase();
+    let valid = ws_generator::supported_components(&container).unwrap_or(&[]);
+    if valid.is_empty() {
+        page.memshell_container = "tomcat".to_string();
+    }
+    let comps = ws_generator::supported_components(&page.memshell_container).unwrap_or(&[]);
+    if !comps.contains(&page.memshell_component.as_str()) {
+        page.memshell_component = comps
+            .first()
+            .map(|s| (*s).to_string())
+            .unwrap_or_else(|| "filter".to_string());
+    }
+    if !matches!(page.memshell_output_format.as_str(), "class" | "base64") {
+        page.memshell_output_format = "class".to_string();
+    }
+}
+
+fn sync_memshell_output(page: &mut GeneratorPageState) {
+    set_memshell_defaults(page);
+    let ext = if page.memshell_output_format == "base64" {
+        "txt"
+    } else {
+        "class"
+    };
+    page.file_type = ext.to_string();
+    page.output_filename = format!(
+        "{}_{}.{}",
+        page.memshell_container.trim().to_ascii_lowercase(),
+        page.memshell_component.trim().to_ascii_lowercase(),
+        ext
+    );
 }
 
 fn template_sort_key(tpl: &str) -> (String, u8, String) {
@@ -134,6 +212,7 @@ fn template_sort_key(tpl: &str) -> (String, u8, String) {
 
 pub(crate) const SELF_DEVELOPED_TEMPLATE: &str = "wsnext/java/payload.tpl";
 pub(crate) const SELF_DEVELOPED_CSHARP_TEMPLATE: &str = "wsnext/csharp/payload.tpl";
+pub(crate) const SELF_DEVELOPED_NETCORE_TEMPLATE: &str = "wsnext/net_core/payload.tpl";
 
 /// Self-developed JSP obfuscation modes exposed in the generator.
 pub(crate) const JSP_OBFUSCATION_OPTIONS: &[(&str, &str)] = &[
@@ -228,6 +307,22 @@ fn payload_text_to_copy(page: &GeneratorPageState) -> Option<String> {
     (!page.preview_text.is_empty()).then(|| page.preview_text.clone())
 }
 
+/// Preview tabs that actually have content for the selected template:
+/// self-developed / memshell templates are generated dynamically and have no real
+/// template source or independent decoder source file.
+fn preview_tabs_for(page: &GeneratorPageState) -> Vec<PreviewTab> {
+    let tpl = page.selected_template.trim();
+    let is_memshell = is_memshell_template(tpl);
+    let mut tabs = vec![PreviewTab::Output];
+    if !is_memshell && !tpl.is_empty() && !tpl.starts_with("wsnext/") {
+        tabs.push(PreviewTab::TemplateSource);
+    }
+    if !is_memshell && !template_decode_codecs(page.catalog.as_ref(), tpl).is_empty() {
+        tabs.push(PreviewTab::DecodeSource);
+    }
+    tabs
+}
+
 fn format_credentials_snippet(page: &GeneratorPageState) -> String {
     let mut lines = vec![
         format!("pass: {}", page.var_pass.trim()),
@@ -263,7 +358,6 @@ fn available_categories(
             cats.push(TemplateCategory::Decode);
         }
     }
-    cats.push(TemplateCategory::All);
     cats
 }
 
@@ -272,10 +366,11 @@ fn first_template_for_category(
     cat: TemplateCategory,
     lang: TemplateLanguage,
 ) -> Option<String> {
-    if matches!(cat, TemplateCategory::Shell | TemplateCategory::All) {
+    if matches!(cat, TemplateCategory::Shell) {
         let preferred = match lang {
             TemplateLanguage::CSharp => SELF_DEVELOPED_CSHARP_TEMPLATE,
-            TemplateLanguage::Java | TemplateLanguage::All => SELF_DEVELOPED_TEMPLATE,
+            TemplateLanguage::NetCore => SELF_DEVELOPED_NETCORE_TEMPLATE,
+            TemplateLanguage::Java => SELF_DEVELOPED_TEMPLATE,
         };
         if lang.matches(preferred) && catalog.templates.iter().any(|t| t == preferred) {
             return Some(preferred.to_string());
@@ -348,6 +443,15 @@ struct GeneratorPageState {
     output_filename: String,
     file_type: String,
 
+    memshell_container: String,
+    memshell_component: String,
+    memshell_url_pattern: String,
+    memshell_filter_name: String,
+    memshell_header_key: String,
+    memshell_header_value: String,
+    memshell_runtime_key: String,
+    memshell_output_format: String,
+
     var_key: String,
     var_pass: String,
 
@@ -369,7 +473,6 @@ struct GeneratorPageState {
     pending_processors: Option<PendingResult<Vec<String>>>,
     pending_generate: Option<PendingResult<GeneratePayloadResponse>>,
     pending_save_file: Option<PendingResult<usize>>,
-    pending_register_tpl: Option<PendingResult<RegisterTemplateResult>>,
 
     filtered_processors: Vec<String>,
 }
@@ -388,6 +491,16 @@ impl GeneratorPageState {
         if self.file_type.is_empty() {
             self.file_type = "jsp".to_string();
         }
+        if self.memshell_container.is_empty() {
+            self.memshell_container = "tomcat".to_string();
+        }
+        if self.memshell_component.is_empty() {
+            self.memshell_component = "filter".to_string();
+        }
+        if self.memshell_output_format.is_empty() {
+            self.memshell_output_format = "class".to_string();
+        }
+        set_memshell_defaults(self);
         if !self.csharp_opts_init {
             self.csharp_opts_init = true;
             let defaults = CSharpObfuscateOptions::default();
@@ -438,6 +551,17 @@ impl GeneratorPageState {
         self.params_dirty = false;
         self.preview_tab = PreviewTab::Output;
         self.last_output = Some(out);
+    }
+
+    fn clear_generation(&mut self) {
+        self.last_output = None;
+        self.preview_text.clear();
+        self.preview_edited = false;
+        self.preview_view_truncated = false;
+        self.params_dirty = false;
+        self.gen_error = None;
+        self.preview_tab = PreviewTab::Output;
+        self.pending_generate = None;
     }
 
     fn restore_preview_from_output(&mut self) {
@@ -514,7 +638,7 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
 
     let avail_w = ui.available_width();
     if avail_w >= WIDE_SPLIT_THRESHOLD {
-        let left_w = (avail_w * 0.30).clamp(310.0, 360.0);
+        let left_w = (avail_w * 0.32).clamp(330.0, 384.0);
         let body_h = ui.available_height().max(320.0);
         let right_w = (avail_w - left_w - 1.0).max(360.0);
         let orig_spacing = ui.spacing().item_spacing;
@@ -535,7 +659,7 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
                     |ui| {
                         ui.spacing_mut().item_spacing = orig_spacing;
                         Frame::NONE
-                            .inner_margin(Margin::symmetric(10, 8))
+                            .inner_margin(Margin::symmetric(10, 10))
                             .show(ui, |ui| {
                                 egui::ScrollArea::vertical()
                                     .id_salt("gen_params_scroll")
@@ -699,23 +823,6 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
             }
         }
     }
-
-    if let Some(res) = PendingResult::poll_slot(&mut page.pending_register_tpl) {
-        match res {
-            Ok(reg) => {
-                state.toast_success(format!(
-                    "已注册模板 {} ({})",
-                    reg.name,
-                    format_bytes(reg.size as u64)
-                ));
-                page.pending_catalog = Some(state.backend.generator_catalog());
-                select_template(state, page, reg.name);
-            }
-            Err(e) => {
-                state.toast_error(format!("注册模板失败: {e}"));
-            }
-        }
-    }
 }
 
 fn sync_processors_for_filename(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
@@ -727,30 +834,34 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
     let tpl_changed = page.selected_template != tpl;
     page.selected_template = tpl.clone();
     if tpl_changed {
-        page.mark_params_dirty();
+        page.clear_generation();
     }
     let is_self_developed = tpl == SELF_DEVELOPED_TEMPLATE
         || tpl == SELF_DEVELOPED_CSHARP_TEMPLATE
         || tpl.starts_with("wsnext/");
-    if let Some(lang) = template_language(&tpl) {
-        if !lang.file_types().contains(&page.file_type.as_str()) {
-            page.file_type = lang.file_types()[0].to_string();
-        }
-    } else if page.file_type.is_empty() {
-        page.file_type = "jsp".to_string();
-    }
-    page.output_filename = if tpl.ends_with(".tpl") {
-        format!("server.{}", page.file_type)
+    if is_memshell_template(&tpl) {
+        sync_memshell_output(page);
     } else {
-        tpl.rsplit(['/', '\\'])
-            .next()
-            .unwrap_or("output.bin")
-            .to_string()
-    };
-    if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap")) =
-        filename_extension(&page.output_filename).as_deref()
-    {
-        page.file_type = ext.to_string();
+        if let Some(lang) = template_language(&tpl) {
+            if !lang.file_types().contains(&page.file_type.as_str()) {
+                page.file_type = lang.file_types()[0].to_string();
+            }
+        } else if page.file_type.is_empty() {
+            page.file_type = "jsp".to_string();
+        }
+        page.output_filename = if tpl.ends_with(".tpl") {
+            format!("server.{}", page.file_type)
+        } else {
+            tpl.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or("output.bin")
+                .to_string()
+        };
+        if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap" | "cshtml")) =
+            filename_extension(&page.output_filename).as_deref()
+        {
+            page.file_type = ext.to_string();
+        }
     }
     page.gen_error = None;
     page.template_source_text = None;
@@ -829,6 +940,41 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
     vars.insert("crypto_key".to_string(), page.var_key.clone());
     vars.insert("pass".to_string(), page.var_pass.clone());
     vars.insert("bind_key".to_string(), page.var_pass.clone());
+    if is_memshell_template(&page.selected_template) {
+        set_memshell_defaults(page);
+        vars.insert(
+            "memshell_container".to_string(),
+            page.memshell_container.trim().to_ascii_lowercase(),
+        );
+        vars.insert(
+            "memshell_component".to_string(),
+            page.memshell_component.trim().to_ascii_lowercase(),
+        );
+        vars.insert(
+            "memshell_url_pattern".to_string(),
+            page.memshell_url_pattern.trim().to_string(),
+        );
+        vars.insert(
+            "memshell_filter_name".to_string(),
+            page.memshell_filter_name.trim().to_string(),
+        );
+        vars.insert(
+            "memshell_header_key".to_string(),
+            page.memshell_header_key.trim().to_string(),
+        );
+        vars.insert(
+            "memshell_header_value".to_string(),
+            page.memshell_header_value.trim().to_string(),
+        );
+        vars.insert(
+            "memshell_runtime_key".to_string(),
+            page.memshell_runtime_key.trim().to_string(),
+        );
+        vars.insert(
+            "memshell_output_format".to_string(),
+            page.memshell_output_format.clone(),
+        );
+    }
 
     let codec = if page.selected_codec.trim().is_empty() {
         if page.selected_template.starts_with("wsnext/") {
@@ -850,12 +996,12 @@ fn trigger_generate(state: &mut DesktopAppState, page: &mut GeneratorPageState) 
         Some(page.output_filename.trim().to_string())
     };
     page.gen_error = None;
-    let csharp_obfuscate =
-        if template_language(&page.selected_template) == Some(TemplateLanguage::CSharp) {
-            page.csharp_obfuscate_options()
-        } else {
-            None
-        };
+    let csharp_obfuscate = matches!(
+        template_language(&page.selected_template),
+        Some(TemplateLanguage::CSharp | TemplateLanguage::NetCore)
+    )
+    .then(|| page.csharp_obfuscate_options())
+    .flatten();
     page.pending_generate = Some(state.backend.generate_payload(GeneratePayloadRequest {
         template: page.selected_template.clone(),
         codec,
@@ -905,7 +1051,6 @@ fn render_generator_top_bar(
     state: &mut DesktopAppState,
     page: &mut GeneratorPageState,
 ) {
-    let mut do_import = false;
     let mut do_refresh = false;
     let mut do_generate = false;
     let generating = page.pending_generate.is_some();
@@ -972,18 +1117,12 @@ fn render_generator_top_bar(
                     if secondary_button(ui, palette, "刷新").clicked() {
                         do_refresh = true;
                     }
-                    if secondary_button(ui, palette, "导入模板...").clicked() {
-                        do_import = true;
-                    }
                 });
             });
         } else {
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| render_left(ui, state, page));
                 ui.horizontal_wrapped(|ui| {
-                    if secondary_button(ui, palette, "导入模板...").clicked() {
-                        do_import = true;
-                    }
                     if secondary_button(ui, palette, "刷新").clicked() {
                         do_refresh = true;
                     }
@@ -1010,24 +1149,6 @@ fn render_generator_top_bar(
         }
     });
 
-    if do_import {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("选择本地模板文件")
-            .pick_file()
-        {
-            match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let fname = path
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("custom.tpl");
-                    let name = format!("custom/{fname}");
-                    page.pending_register_tpl = Some(state.backend.register_template(name, bytes));
-                }
-                Err(e) => state.toast_error(format!("读取失败: {e}")),
-            }
-        }
-    }
     if do_refresh && page.pending_catalog.is_none() {
         page.pending_catalog = Some(state.backend.generator_catalog());
     }
@@ -1061,6 +1182,197 @@ fn field_label(ui: &mut Ui, palette: &Palette, text: &str, required: bool, missi
     });
 }
 
+fn render_memshell_params(ui: &mut Ui, palette: &Palette, page: &mut GeneratorPageState) {
+    set_memshell_defaults(page);
+    let avail = ui.available_width();
+    let col_w = ((avail - 8.0) * 0.5).floor().max(120.0);
+
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            field_label(ui, palette, "中间件 / 框架", false, false);
+            let prev_container = page.memshell_container.clone();
+            let container_label = ws_generator::CONTAINERS
+                .iter()
+                .find(|(id, _, _)| *id == page.memshell_container)
+                .map(|(_, label, _)| *label)
+                .unwrap_or("Tomcat");
+            egui::ComboBox::from_id_salt("gen_ms_container_combo")
+                .selected_text(RichText::new(container_label).size(metrics::FONT_SM))
+                .width(col_w)
+                .show_ui(ui, |ui| {
+                    for (id, label, _) in ws_generator::CONTAINERS {
+                        ui.selectable_value(
+                            &mut page.memshell_container,
+                            (*id).to_string(),
+                            *label,
+                        );
+                    }
+                });
+            if page.memshell_container != prev_container {
+                set_memshell_defaults(page);
+                sync_memshell_output(page);
+                page.mark_params_dirty();
+            }
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            field_label(ui, palette, "组件类型", false, false);
+            let prev_component = page.memshell_component.clone();
+            let comps: Vec<&'static str> =
+                ws_generator::supported_components(&page.memshell_container)
+                    .unwrap_or(&[])
+                    .to_vec();
+            egui::ComboBox::from_id_salt("gen_ms_component_combo")
+                .selected_text(
+                    RichText::new(memshell_component_label(&page.memshell_component))
+                        .size(metrics::FONT_SM),
+                )
+                .width(col_w)
+                .show_ui(ui, |ui| {
+                    for comp in &comps {
+                        ui.selectable_value(
+                            &mut page.memshell_component,
+                            (*comp).to_string(),
+                            memshell_component_label(comp),
+                        );
+                    }
+                });
+            if page.memshell_component != prev_component {
+                sync_memshell_output(page);
+                page.mark_params_dirty();
+            }
+        });
+    });
+
+    ui.add_space(6.0);
+    field_label(ui, palette, "请求路径", false, false);
+    if ui
+        .add_sized(
+            [avail, metrics::CONTROL_H],
+            egui::TextEdit::singleline(&mut page.memshell_url_pattern)
+                .hint_text("留空使用流量模板首个 uris，如 /api/report/export/pdf")
+                .vertical_align(Align::Center),
+        )
+        .changed()
+    {
+        page.mark_params_dirty();
+    }
+
+    ui.add_space(5.0);
+    field_label(ui, palette, "组件名称", false, false);
+    if ui
+        .add_sized(
+            [avail, metrics::CONTROL_H],
+            egui::TextEdit::singleline(&mut page.memshell_filter_name)
+                .hint_text("留空自动生成逼真类名")
+                .vertical_align(Align::Center),
+        )
+        .changed()
+    {
+        page.mark_params_dirty();
+    }
+
+    ui.add_space(6.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            field_label(ui, palette, "触发请求头键", false, false);
+            if ui
+                .add_sized(
+                    [col_w, metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut page.memshell_header_key)
+                        .hint_text("留空按模板推断")
+                        .vertical_align(Align::Center),
+                )
+                .on_hover_text("留空自动取流量模板请求头（如 X-Requested-With）")
+                .changed()
+            {
+                page.mark_params_dirty();
+            }
+        });
+        ui.vertical(|ui| {
+            ui.set_width(col_w);
+            field_label(ui, palette, "触发请求头值", false, false);
+            if ui
+                .add_sized(
+                    [col_w, metrics::CONTROL_H],
+                    egui::TextEdit::singleline(&mut page.memshell_header_value)
+                        .hint_text("留空自动匹配")
+                        .vertical_align(Align::Center),
+                )
+                .changed()
+            {
+                page.mark_params_dirty();
+            }
+        });
+    });
+
+    ui.add_space(8.0);
+    Frame::NONE
+        .fill(palette.bg_surface)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_CTRL))
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(
+                    "请求路径、组件名与触发请求头留空时自动按流量模板推断或随机生成；输出独立 .class / Base64 内存马。",
+                )
+                .size(metrics::FONT_XS)
+                .color(palette.text_muted),
+            );
+        });
+}
+
+/// Elevated card frame for one generator parameter section.
+fn generator_card<R>(ui: &mut Ui, palette: &Palette, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::NONE
+        .fill(palette.bg_elevated)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_WIN))
+        .inner_margin(Margin {
+            left: 12,
+            right: 12,
+            top: 10,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            add_contents(ui)
+        })
+        .inner
+}
+
+fn generator_section_header(ui: &mut Ui, palette: &Palette, title: &str, hint: Option<&str>) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new(title)
+                    .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                    .color(palette.text_primary),
+            );
+            if let Some(hint) = hint {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(hint)
+                            .size(metrics::FONT_XS)
+                            .color(palette.text_muted),
+                    )
+                    .truncate(),
+                );
+            }
+        });
+        hline(ui, palette);
+    });
+}
+
 fn render_generator_params(
     ui: &mut Ui,
     palette: &Palette,
@@ -1081,7 +1393,8 @@ fn render_generator_params(
             let (rank, lang_label) = match template_language(tpl) {
                 Some(TemplateLanguage::Java) => (0u8, "Java"),
                 Some(TemplateLanguage::CSharp) => (1u8, "C#"),
-                _ => (2u8, "其他"),
+                Some(TemplateLanguage::NetCore) => (2u8, ".NET Core"),
+                _ => (3u8, "其他"),
             };
             let key = format!("{lang_label} · {root}");
             grouped.entry((rank, key)).or_default().push(tpl.clone());
@@ -1091,494 +1404,591 @@ fn render_generator_params(
         }
     }
 
-    let field_w = (ui.available_width() - 4.0).max(180.0);
     let mut picked_tpl: Option<String> = None;
+    let is_memshell = is_memshell_template(&page.selected_template);
+    let type_lang = template_language(&page.selected_template).unwrap_or(page.language);
 
-    // Section 1: 模板与协议
-    flat_section_header(ui, palette, "模板与协议");
-    ui.add_space(5.0);
-
-    field_label(ui, palette, "模板语言", false, false);
-    let prev_lang = page.language;
-    let lang_disp = format!(
-        "{} ({})",
-        page.language.label(),
-        page.catalog
-            .as_ref()
-            .map(|c| c
-                .templates
-                .iter()
-                .filter(|t| page.language.matches(t))
-                .count())
-            .unwrap_or(0)
-    );
-    egui::ComboBox::from_id_salt("gen_lang_combo")
-        .selected_text(RichText::new(lang_disp).size(metrics::FONT_SM))
-        .width(field_w)
-        .show_ui(ui, |ui| {
-            for lang in TemplateLanguage::ALL_OPTIONS {
-                let count = page
-                    .catalog
-                    .as_ref()
-                    .map(|c| c.templates.iter().filter(|t| lang.matches(t)).count())
-                    .unwrap_or(0);
-                ui.selectable_value(
-                    &mut page.language,
-                    *lang,
-                    format!("{} ({count})", lang.label()),
-                );
-            }
-        });
-    if page.language != prev_lang {
-        let has_current = page
-            .catalog
-            .as_ref()
-            .map(|c| {
-                c.templates
-                    .iter()
-                    .any(|t| page.language.matches(t) && page.category.matches(t))
-            })
-            .unwrap_or(true);
-        if !has_current {
-            page.category = TemplateCategory::Shell;
-        }
-        sync_selected_to_category(state, page);
-        page.mark_params_dirty();
-    }
-
-    ui.add_space(5.0);
-
-    field_label(ui, palette, "当前模板", false, false);
-    let tpl_disp = if page.selected_template.is_empty() {
-        if page.pending_catalog.is_some() {
-            "加载模板目录..."
-        } else {
-            "选择载荷模板"
-        }
-    } else {
-        &page.selected_template
-    };
-    egui::ComboBox::from_id_salt("gen_tpl_combo")
-        .selected_text(RichText::new(tpl_disp).monospace().size(metrics::FONT_SM))
-        .width(field_w)
-        .show_ui(ui, |ui| {
-            if grouped.is_empty() {
-                ui.label(
-                    RichText::new("无匹配模板")
-                        .size(metrics::FONT_SM)
-                        .color(palette.text_muted),
-                );
+    generator_card(ui, palette, |ui| {
+        let field_w = (ui.available_width() - 4.0).max(180.0);
+        generator_section_header(
+            ui,
+            palette,
+            "模板与协议",
+            Some(if is_memshell {
+                "语言 / 模板 / 流量配置"
             } else {
-                for ((_, group), items) in &grouped {
+                "语言 / 模板 / 解码器 / 流量配置"
+            }),
+        );
+        ui.add_space(7.0);
+
+        field_label(ui, palette, "模板语言", false, false);
+        let prev_lang = page.language;
+        let lang_disp = format!(
+            "{} ({})",
+            page.language.label(),
+            page.catalog
+                .as_ref()
+                .map(|c| c
+                    .templates
+                    .iter()
+                    .filter(|t| page.language.matches(t))
+                    .count())
+                .unwrap_or(0)
+        );
+        egui::ComboBox::from_id_salt("gen_lang_combo")
+            .selected_text(RichText::new(lang_disp).size(metrics::FONT_SM))
+            .width(field_w)
+            .show_ui(ui, |ui| {
+                for lang in TemplateLanguage::ALL_OPTIONS {
+                    let count = page
+                        .catalog
+                        .as_ref()
+                        .map(|c| c.templates.iter().filter(|t| lang.matches(t)).count())
+                        .unwrap_or(0);
+                    ui.selectable_value(
+                        &mut page.language,
+                        *lang,
+                        format!("{} ({count})", lang.label()),
+                    );
+                }
+            });
+        if page.language != prev_lang {
+            let has_current = page
+                .catalog
+                .as_ref()
+                .map(|c| {
+                    c.templates
+                        .iter()
+                        .any(|t| page.language.matches(t) && page.category.matches(t))
+                })
+                .unwrap_or(true);
+            if !has_current {
+                page.category = TemplateCategory::Shell;
+            }
+            sync_selected_to_category(state, page);
+            page.mark_params_dirty();
+        }
+
+        ui.add_space(5.0);
+
+        field_label(ui, palette, "当前模板", false, false);
+        let tpl_disp = if page.selected_template.is_empty() {
+            if page.pending_catalog.is_some() {
+                "加载模板目录..."
+            } else {
+                "选择载荷模板"
+            }
+        } else {
+            &page.selected_template
+        };
+        egui::ComboBox::from_id_salt("gen_tpl_combo")
+            .selected_text(RichText::new(tpl_disp).monospace().size(metrics::FONT_SM))
+            .width(field_w)
+            .show_ui(ui, |ui| {
+                if grouped.is_empty() {
                     ui.label(
-                        RichText::new(format!("{group} ({})", items.len()))
-                            .font(theme::semibold_font_for(ui, metrics::FONT_XS))
+                        RichText::new("无匹配模板")
+                            .size(metrics::FONT_SM)
                             .color(palette.text_muted),
                     );
-                    for item in items {
-                        let selected = page.selected_template == *item;
-                        let root = item.split('/').next().unwrap_or("other");
-                        let rel = item.strip_prefix(&format!("{root}/")).unwrap_or(item);
-                        if ui
-                            .selectable_label(
-                                selected,
-                                RichText::new(rel).monospace().size(metrics::FONT_SM),
-                            )
-                            .clicked()
-                        {
-                            picked_tpl = Some(item.clone());
+                } else {
+                    for ((_, group), items) in &grouped {
+                        ui.label(
+                            RichText::new(format!("{group} ({})", items.len()))
+                                .font(theme::semibold_font_for(ui, metrics::FONT_XS))
+                                .color(palette.text_muted),
+                        );
+                        for item in items {
+                            let selected = page.selected_template == *item;
+                            let root = item.split('/').next().unwrap_or("other");
+                            let rel = item.strip_prefix(&format!("{root}/")).unwrap_or(item);
+                            if ui
+                                .selectable_label(
+                                    selected,
+                                    RichText::new(rel).monospace().size(metrics::FONT_SM),
+                                )
+                                .clicked()
+                            {
+                                picked_tpl = Some(item.clone());
+                            }
                         }
+                        ui.separator();
                     }
-                    ui.separator();
+                }
+            });
+        if let Some(tpl) = picked_tpl.filter(|t| *t != page.selected_template) {
+            select_template(state, page, tpl);
+        }
+
+        ui.add_space(5.0);
+
+        if !is_memshell {
+            // 解码器 (selected_codec wired to sibling decode templates)
+            let available_codecs =
+                template_decode_codecs(page.catalog.as_ref(), &page.selected_template);
+            field_label(ui, palette, "解码器", false, false);
+            if available_codecs.is_empty() {
+                let hint = if page.selected_template.starts_with("wsnext/") {
+                    "内置（由流量配置驱动）"
+                } else {
+                    "当前模板无独立解码器"
+                };
+                ui.add_enabled_ui(false, |ui| {
+                    egui::ComboBox::from_id_salt("gen_codec_combo")
+                        .selected_text(
+                            RichText::new(hint)
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        )
+                        .width(field_w)
+                        .show_ui(ui, |_| {});
+                });
+            } else {
+                let prev_codec = page.selected_codec.clone();
+                let codec_disp = if page.selected_codec.trim().is_empty() {
+                    "选择解码器"
+                } else {
+                    page.selected_codec.trim()
+                };
+                egui::ComboBox::from_id_salt("gen_codec_combo")
+                    .selected_text(RichText::new(codec_disp).monospace().size(metrics::FONT_SM))
+                    .width(field_w)
+                    .show_ui(ui, |ui| {
+                        for codec in &available_codecs {
+                            ui.selectable_value(
+                                &mut page.selected_codec,
+                                codec.clone(),
+                                RichText::new(codec).monospace().size(metrics::FONT_SM),
+                            );
+                        }
+                    });
+                if page.selected_codec != prev_codec {
+                    fetch_decode_source(state, page);
+                    page.mark_params_dirty();
                 }
             }
-        });
-    if let Some(tpl) = picked_tpl.filter(|t| *t != page.selected_template) {
-        select_template(state, page, tpl);
-    }
+        }
 
-    ui.add_space(5.0);
+        ui.add_space(5.0);
 
-    // 解码器 (selected_codec wired to sibling decode templates)
-    let available_codecs = template_decode_codecs(page.catalog.as_ref(), &page.selected_template);
-    field_label(ui, palette, "解码器", false, false);
-    if available_codecs.is_empty() {
-        let hint = if page.selected_template.starts_with("wsnext/") {
-            "内置（由流量配置驱动）"
-        } else {
-            "当前模板无独立解码器"
-        };
-        ui.add_enabled_ui(false, |ui| {
-            egui::ComboBox::from_id_salt("gen_codec_combo")
-                .selected_text(
-                    RichText::new(hint)
+        // 流量配置
+        field_label(ui, palette, "流量配置", false, false);
+        let profiles = page
+            .catalog
+            .as_ref()
+            .map(|c| c.c2_profiles.clone())
+            .unwrap_or_default();
+        if profiles.is_empty() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new("暂无 C2Profile，请先配置")
                         .size(metrics::FONT_SM)
                         .color(palette.text_muted),
-                )
+                );
+                if secondary_button(ui, palette, "去配置")
+                    .on_hover_text("打开「流量配置」窗口新建或保存流量配置")
+                    .clicked()
+                {
+                    state.emit_event(UiEvent::OpenTool(ToolWindowKind::Profiles));
+                }
+            });
+        } else {
+            let prev_profile = page.selected_c2_profile.clone();
+            let sel_label = if page.selected_c2_profile.is_empty() {
+                "选择流量配置".to_string()
+            } else {
+                page.selected_c2_profile.clone()
+            };
+            egui::ComboBox::from_id_salt("gen_c2_profile_combo")
+                .selected_text(RichText::new(sel_label).monospace().size(metrics::FONT_SM))
                 .width(field_w)
-                .show_ui(ui, |_| {});
-        });
-    } else {
-        let prev_codec = page.selected_codec.clone();
-        let codec_disp = if page.selected_codec.trim().is_empty() {
-            "选择解码器"
-        } else {
-            page.selected_codec.trim()
-        };
-        egui::ComboBox::from_id_salt("gen_codec_combo")
-            .selected_text(RichText::new(codec_disp).monospace().size(metrics::FONT_SM))
-            .width(field_w)
-            .show_ui(ui, |ui| {
-                for codec in &available_codecs {
-                    ui.selectable_value(
-                        &mut page.selected_codec,
-                        codec.clone(),
-                        RichText::new(codec).monospace().size(metrics::FONT_SM),
-                    );
-                }
-            });
-        if page.selected_codec != prev_codec {
-            fetch_decode_source(state, page);
-            page.mark_params_dirty();
-        }
-    }
-
-    ui.add_space(5.0);
-
-    // 流量配置
-    field_label(ui, palette, "流量配置", false, false);
-    let profiles = page
-        .catalog
-        .as_ref()
-        .map(|c| c.c2_profiles.clone())
-        .unwrap_or_default();
-    if profiles.is_empty() {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(
-                RichText::new("暂无 C2Profile，请先配置")
-                    .size(metrics::FONT_SM)
-                    .color(palette.text_muted),
-            );
-            if secondary_button(ui, palette, "去配置")
-                .on_hover_text("打开「流量配置」窗口新建或保存流量配置")
-                .clicked()
-            {
-                state.emit_event(UiEvent::OpenTool(ToolWindowKind::Profiles));
-            }
-        });
-    } else {
-        let prev_profile = page.selected_c2_profile.clone();
-        let sel_label = if page.selected_c2_profile.is_empty() {
-            "选择流量配置".to_string()
-        } else {
-            page.selected_c2_profile.clone()
-        };
-        egui::ComboBox::from_id_salt("gen_c2_profile_combo")
-            .selected_text(RichText::new(sel_label).monospace().size(metrics::FONT_SM))
-            .width(field_w)
-            .show_ui(ui, |ui| {
-                for name in profiles {
-                    ui.selectable_value(&mut page.selected_c2_profile, name.clone(), name);
-                }
-            });
-        if page.selected_c2_profile != prev_profile {
-            page.mark_params_dirty();
-        }
-    }
-
-    ui.add_space(10.0);
-
-    // Section 2: 认证凭据
-    flat_section_header(ui, palette, "认证凭据");
-    ui.add_space(5.0);
-
-    field_label(
-        ui,
-        palette,
-        "连接密码 (pass)",
-        true,
-        page.var_pass.trim().is_empty(),
-    );
-    ui.allocate_ui_with_layout(
-        egui::vec2(field_w, metrics::CONTROL_H),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if fixed_rand_button(ui, palette)
-                .on_hover_text("随机生成连接密码")
-                .clicked()
-            {
-                page.var_pass = rand_alnum(10);
-                page.mark_params_dirty();
-            }
-            if ui
-                .add_sized(
-                    [ui.available_width().max(80.0), metrics::CONTROL_H],
-                    egui::TextEdit::singleline(&mut page.var_pass).vertical_align(Align::Center),
-                )
-                .changed()
-            {
-                page.mark_params_dirty();
-            }
-        },
-    );
-
-    ui.add_space(5.0);
-
-    field_label(
-        ui,
-        palette,
-        "通信密钥 (key)",
-        true,
-        page.var_key.trim().is_empty(),
-    );
-    ui.allocate_ui_with_layout(
-        egui::vec2(field_w, metrics::CONTROL_H),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if fixed_rand_button(ui, palette)
-                .on_hover_text("随机生成 16 位十六进制密钥")
-                .clicked()
-            {
-                page.var_key = rand_hex_16();
-                page.mark_params_dirty();
-            }
-            if ui
-                .add_sized(
-                    [ui.available_width().max(80.0), metrics::CONTROL_H],
-                    egui::TextEdit::singleline(&mut page.var_key).vertical_align(Align::Center),
-                )
-                .changed()
-            {
-                page.mark_params_dirty();
-            }
-        },
-    );
-
-    ui.add_space(10.0);
-
-    // Section 3: 输出与后缀
-    flat_section_header(ui, palette, "输出与后缀");
-    ui.add_space(5.0);
-
-    field_label(ui, palette, "文件类型", false, false);
-    let type_lang = template_language(&page.selected_template).unwrap_or(page.language);
-    let file_type_options = type_lang.file_types();
-    let prev_type = page.file_type.clone();
-    egui::ComboBox::from_id_salt("gen_file_type_combo")
-        .selected_text(
-            RichText::new(&page.file_type)
-                .monospace()
-                .size(metrics::FONT_SM),
-        )
-        .width(field_w)
-        .show_ui(ui, |ui| {
-            for ext in file_type_options {
-                ui.selectable_value(&mut page.file_type, (*ext).to_string(), *ext);
-            }
-        });
-    if page.file_type != prev_type {
-        let stem = page
-            .output_filename
-            .rsplit_once('.')
-            .map(|(s, _)| s.to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "server".to_string());
-        page.output_filename = format!("{stem}.{}", page.file_type);
-        sync_processors_for_filename(state, page);
-        page.mark_params_dirty();
-    }
-
-    ui.add_space(6.0);
-
-    field_label(
-        ui,
-        palette,
-        "输出文件名",
-        true,
-        page.output_filename.trim().is_empty(),
-    );
-    let prev_ext = filename_extension(&page.output_filename);
-    let fname_hint = format!("server.{}", page.file_type);
-    let mut fname_edited = false;
-    ui.allocate_ui_with_layout(
-        egui::vec2(field_w, metrics::CONTROL_H),
-        Layout::right_to_left(Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if fixed_rand_button(ui, palette)
-                .on_hover_text("随机生成输出文件名")
-                .clicked()
-            {
-                let ext = filename_extension(&page.output_filename).unwrap_or_else(|| {
-                    if page.file_type.trim().is_empty() {
-                        "jsp".to_string()
-                    } else {
-                        page.file_type.trim().to_string()
+                .show_ui(ui, |ui| {
+                    for name in profiles {
+                        ui.selectable_value(&mut page.selected_c2_profile, name.clone(), name);
                     }
                 });
-                page.output_filename = format!("{}.{}", rand_alnum(8).to_ascii_lowercase(), ext);
+            if page.selected_c2_profile != prev_profile {
                 page.mark_params_dirty();
             }
-            if ui
-                .add_sized(
-                    [ui.available_width().max(80.0), metrics::CONTROL_H],
-                    egui::TextEdit::singleline(&mut page.output_filename)
-                        .hint_text(fname_hint)
-                        .vertical_align(Align::Center),
-                )
-                .changed()
-            {
-                fname_edited = true;
-            }
-        },
-    );
-    if fname_edited {
-        let new_ext = filename_extension(&page.output_filename);
-        if new_ext != prev_ext {
-            if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap")) =
-                new_ext.as_deref()
-            {
-                page.file_type = ext.to_string();
-            }
-            sync_processors_for_filename(state, page);
         }
-        page.mark_params_dirty();
+    });
+    if is_memshell {
+        ui.add_space(10.0);
+        generator_card(ui, palette, |ui| {
+            generator_section_header(
+                ui,
+                palette,
+                "内存马参数",
+                Some("中间件 / 组件 / 请求路径 / 触发头"),
+            );
+            ui.add_space(7.0);
+            render_memshell_params(ui, palette, page);
+        });
     }
-
     ui.add_space(10.0);
 
-    // Section 4: 混淆与后处理
-    flat_section_header(ui, palette, "混淆与后处理");
-    ui.add_space(5.0);
+    generator_card(ui, palette, |ui| {
+        let field_w = (ui.available_width() - 4.0).max(180.0);
+        generator_section_header(ui, palette, "认证凭据", Some("连接鉴权密码与通信密钥"));
+        ui.add_space(7.0);
 
-    if type_lang == TemplateLanguage::CSharp {
-        let mut obf_changed = false;
-        if ui
-            .checkbox(&mut page.obfuscate, "C# 代码混淆（默认开启）")
-            .changed()
-        {
-            obf_changed = true;
-        }
-        if page.obfuscate {
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .checkbox(&mut page.csharp_strings, "字符串混淆")
-                    .changed()
+        field_label(
+            ui,
+            palette,
+            "连接密码 (pass)",
+            true,
+            page.var_pass.trim().is_empty(),
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(field_w, metrics::CONTROL_H),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if fixed_rand_button(ui, palette)
+                    .on_hover_text("随机生成连接密码")
+                    .clicked()
                 {
-                    obf_changed = true;
-                }
-                if ui
-                    .checkbox(&mut page.csharp_identifiers, "标识符 Unicode")
-                    .changed()
-                {
-                    obf_changed = true;
+                    page.var_pass = rand_alnum(10);
+                    page.mark_params_dirty();
                 }
                 if ui
-                    .checkbox(&mut page.csharp_invisible, "插入空白 Unicode")
+                    .add_sized(
+                        [ui.available_width().max(80.0), metrics::CONTROL_H],
+                        egui::TextEdit::singleline(&mut page.var_pass)
+                            .vertical_align(Align::Center),
+                    )
                     .changed()
                 {
-                    obf_changed = true;
+                    page.mark_params_dirty();
                 }
-                if ui.checkbox(&mut page.csharp_comments, "随机注释").changed() {
-                    obf_changed = true;
+            },
+        );
+
+        ui.add_space(5.0);
+
+        field_label(
+            ui,
+            palette,
+            "通信密钥 (key)",
+            true,
+            page.var_key.trim().is_empty(),
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(field_w, metrics::CONTROL_H),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if fixed_rand_button(ui, palette)
+                    .on_hover_text("随机生成 16 位十六进制密钥")
+                    .clicked()
+                {
+                    page.var_key = rand_hex_16();
+                    page.mark_params_dirty();
                 }
-            });
-            ui.add_space(4.0);
-            field_label(ui, palette, "Unicode 大小写", false, false);
-            let prev_case = page.csharp_unicode_case;
-            egui::ComboBox::from_id_salt("gen_csharp_case_combo")
+                if ui
+                    .add_sized(
+                        [ui.available_width().max(80.0), metrics::CONTROL_H],
+                        egui::TextEdit::singleline(&mut page.var_key).vertical_align(Align::Center),
+                    )
+                    .changed()
+                {
+                    page.mark_params_dirty();
+                }
+            },
+        );
+    });
+    ui.add_space(10.0);
+
+    generator_card(ui, palette, |ui| {
+        let field_w = (ui.available_width() - 4.0).max(180.0);
+        generator_section_header(
+            ui,
+            palette,
+            "输出与后缀",
+            Some("输出格式 / 文件名 / 后缀联动"),
+        );
+        ui.add_space(7.0);
+        if is_memshell {
+            field_label(ui, palette, "输出格式", false, false);
+            let prev_fmt = page.memshell_output_format.clone();
+            let fmt_label = if page.memshell_output_format == "base64" {
+                "BASE64 (.txt)"
+            } else {
+                "Class (.class)"
+            };
+            egui::ComboBox::from_id_salt("gen_ms_format_combo")
+                .selected_text(RichText::new(fmt_label).size(metrics::FONT_SM))
+                .width(field_w)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut page.memshell_output_format,
+                        "class".to_string(),
+                        "Class (.class)",
+                    );
+                    ui.selectable_value(
+                        &mut page.memshell_output_format,
+                        "base64".to_string(),
+                        "BASE64 (.txt)",
+                    );
+                });
+            if page.memshell_output_format != prev_fmt {
+                sync_memshell_output(page);
+                page.mark_params_dirty();
+            }
+        } else {
+            field_label(ui, palette, "文件类型", false, false);
+            let file_type_options = type_lang.file_types();
+            let prev_type = page.file_type.clone();
+            egui::ComboBox::from_id_salt("gen_file_type_combo")
                 .selected_text(
-                    RichText::new(page.csharp_unicode_case.label()).size(metrics::FONT_SM),
+                    RichText::new(&page.file_type)
+                        .monospace()
+                        .size(metrics::FONT_SM),
                 )
                 .width(field_w)
                 .show_ui(ui, |ui| {
-                    for case in [
-                        CSharpUnicodeCase::Mixed,
-                        CSharpUnicodeCase::Upper,
-                        CSharpUnicodeCase::Lower,
-                    ] {
-                        ui.selectable_value(&mut page.csharp_unicode_case, case, case.label());
+                    for ext in file_type_options {
+                        ui.selectable_value(&mut page.file_type, ext.to_string(), ext);
                     }
                 });
-            if page.csharp_unicode_case != prev_case {
+            if page.file_type != prev_type {
+                let stem = page
+                    .output_filename
+                    .rsplit_once('.')
+                    .map(|(s, _)| s.to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "server".to_string());
+                page.output_filename = format!("{stem}.{}", page.file_type);
+                sync_processors_for_filename(state, page);
+                page.mark_params_dirty();
+            }
+        }
+
+        ui.add_space(6.0);
+
+        field_label(
+            ui,
+            palette,
+            "输出文件名",
+            true,
+            page.output_filename.trim().is_empty(),
+        );
+        let prev_ext = filename_extension(&page.output_filename);
+        let fname_hint = if is_memshell {
+            format!(
+                "{}_{}.{}",
+                page.memshell_container.trim().to_ascii_lowercase(),
+                page.memshell_component.trim().to_ascii_lowercase(),
+                page.file_type
+            )
+        } else {
+            format!("server.{}", page.file_type)
+        };
+        let mut fname_edited = false;
+        ui.allocate_ui_with_layout(
+            egui::vec2(field_w, metrics::CONTROL_H),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if fixed_rand_button(ui, palette)
+                    .on_hover_text("随机生成输出文件名")
+                    .clicked()
+                {
+                    let ext = filename_extension(&page.output_filename).unwrap_or_else(|| {
+                        if page.file_type.trim().is_empty() {
+                            "jsp".to_string()
+                        } else {
+                            page.file_type.trim().to_string()
+                        }
+                    });
+                    page.output_filename =
+                        format!("{}.{}", rand_alnum(8).to_ascii_lowercase(), ext);
+                    page.mark_params_dirty();
+                }
+                if ui
+                    .add_sized(
+                        [ui.available_width().max(80.0), metrics::CONTROL_H],
+                        egui::TextEdit::singleline(&mut page.output_filename)
+                            .hint_text(fname_hint)
+                            .vertical_align(Align::Center),
+                    )
+                    .changed()
+                {
+                    fname_edited = true;
+                }
+            },
+        );
+        if fname_edited {
+            let new_ext = filename_extension(&page.output_filename);
+            if new_ext != prev_ext {
+                if let Some(ext @ ("jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap" | "cshtml")) =
+                    new_ext.as_deref()
+                {
+                    page.file_type = ext.to_string();
+                }
+                if is_memshell {
+                    match new_ext.as_deref() {
+                        Some("txt") => page.memshell_output_format = "base64".to_string(),
+                        Some("class") => page.memshell_output_format = "class".to_string(),
+                        _ => {}
+                    }
+                }
+                sync_processors_for_filename(state, page);
+            }
+            page.mark_params_dirty();
+        }
+    });
+    ui.add_space(10.0);
+
+    generator_card(ui, palette, |ui| {
+        let field_w = (ui.available_width() - 4.0).max(180.0);
+        generator_section_header(
+            ui,
+            palette,
+            "混淆与后处理",
+            Some("按模板语言自动切换混淆选项"),
+        );
+        ui.add_space(7.0);
+
+        if is_memshell {
+            ui.label(
+                RichText::new("Java 内存马由内嵌 Profile 处理器生成，不使用 JSP 混淆处理器。")
+                    .size(metrics::FONT_SM)
+                    .color(palette.text_muted),
+            );
+        } else if matches!(
+            type_lang,
+            TemplateLanguage::CSharp | TemplateLanguage::NetCore
+        ) {
+            let mut obf_changed = false;
+            let obf_label = if type_lang == TemplateLanguage::NetCore {
+                ".NET Core 代码混淆（默认开启）"
+            } else {
+                "C# 代码混淆（默认开启）"
+            };
+            if ui.checkbox(&mut page.obfuscate, obf_label).changed() {
                 obf_changed = true;
             }
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("字符串 Base64 解码 / 标识符 \\uXXXX 转义")
-                    .size(metrics::FONT_SM)
-                    .color(palette.text_muted),
-            );
-        }
-        if obf_changed {
-            page.mark_params_dirty();
-        }
-    } else {
-        field_label(ui, palette, "混淆 / 处理器", false, false);
-        let processor_options: Vec<String> = if page.filtered_processors.is_empty() {
-            JSP_OBFUSCATION_OPTIONS
-                .iter()
-                .map(|(_, id)| (*id).to_string())
-                .collect()
-        } else {
-            page.filtered_processors.clone()
-        };
-        let prev_proc = page.selected_processor.clone();
-        egui::ComboBox::from_id_salt("gen_proc_combo")
-            .selected_text(
-                RichText::new(obfuscation_label(&page.selected_processor)).size(metrics::FONT_SM),
-            )
-            .width(field_w)
-            .icon(|ui, rect, visuals, is_open, _above_or_below| {
-                let tri = egui::Rect::from_center_size(
-                    rect.center(),
-                    egui::vec2(rect.width() * 0.7, rect.height() * 0.45),
-                );
-                let points = if is_open {
-                    vec![tri.left_bottom(), tri.right_bottom(), tri.center_top()]
-                } else {
-                    vec![tri.left_top(), tri.right_top(), tri.center_bottom()]
-                };
-                ui.painter().add(egui::epaint::PathShape::convex_polygon(
-                    points,
-                    visuals.fg_stroke.color,
-                    Stroke::NONE,
-                ));
-            })
-            .show_ui(ui, |ui| {
-                for proc_id in &processor_options {
-                    ui.selectable_value(
-                        &mut page.selected_processor,
-                        proc_id.clone(),
-                        obfuscation_label(proc_id),
-                    );
+            if page.obfuscate {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .checkbox(&mut page.csharp_strings, "字符串混淆")
+                        .changed()
+                    {
+                        obf_changed = true;
+                    }
+                    if ui
+                        .checkbox(&mut page.csharp_identifiers, "标识符 Unicode")
+                        .changed()
+                    {
+                        obf_changed = true;
+                    }
+                    if ui
+                        .checkbox(&mut page.csharp_invisible, "插入空白 Unicode")
+                        .changed()
+                    {
+                        obf_changed = true;
+                    }
+                    if ui.checkbox(&mut page.csharp_comments, "随机注释").changed() {
+                        obf_changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+                field_label(ui, palette, "Unicode 大小写", false, false);
+                let prev_case = page.csharp_unicode_case;
+                egui::ComboBox::from_id_salt("gen_csharp_case_combo")
+                    .selected_text(
+                        RichText::new(page.csharp_unicode_case.label()).size(metrics::FONT_SM),
+                    )
+                    .width(field_w)
+                    .show_ui(ui, |ui| {
+                        for case in [
+                            CSharpUnicodeCase::Mixed,
+                            CSharpUnicodeCase::Upper,
+                            CSharpUnicodeCase::Lower,
+                        ] {
+                            ui.selectable_value(&mut page.csharp_unicode_case, case, case.label());
+                        }
+                    });
+                if page.csharp_unicode_case != prev_case {
+                    obf_changed = true;
                 }
-            });
-        if page.selected_processor != prev_proc {
-            page.mark_params_dirty();
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("字符串 Base64 解码 / 标识符 \\uXXXX 转义")
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                );
+            }
+            if obf_changed {
+                page.mark_params_dirty();
+            }
+        } else {
+            field_label(ui, palette, "混淆 / 处理器", false, false);
+            let processor_options: Vec<String> = if page.filtered_processors.is_empty() {
+                JSP_OBFUSCATION_OPTIONS
+                    .iter()
+                    .map(|(_, id)| (*id).to_string())
+                    .collect()
+            } else {
+                page.filtered_processors.clone()
+            };
+            let prev_proc = page.selected_processor.clone();
+            egui::ComboBox::from_id_salt("gen_proc_combo")
+                .selected_text(
+                    RichText::new(obfuscation_label(&page.selected_processor))
+                        .size(metrics::FONT_SM),
+                )
+                .width(field_w)
+                .icon(|ui, rect, visuals, is_open, _above_or_below| {
+                    let tri = egui::Rect::from_center_size(
+                        rect.center(),
+                        egui::vec2(rect.width() * 0.7, rect.height() * 0.45),
+                    );
+                    let points = if is_open {
+                        vec![tri.left_bottom(), tri.right_bottom(), tri.center_top()]
+                    } else {
+                        vec![tri.left_top(), tri.right_top(), tri.center_bottom()]
+                    };
+                    ui.painter().add(egui::epaint::PathShape::convex_polygon(
+                        points,
+                        visuals.fg_stroke.color,
+                        Stroke::NONE,
+                    ));
+                })
+                .show_ui(ui, |ui| {
+                    for proc_id in &processor_options {
+                        ui.selectable_value(
+                            &mut page.selected_processor,
+                            proc_id.clone(),
+                            obfuscation_label(proc_id),
+                        );
+                    }
+                });
+            if page.selected_processor != prev_proc {
+                page.mark_params_dirty();
+            }
+            ui.add_space(4.0);
+            if ui
+                .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
+                .changed()
+            {
+                page.mark_params_dirty();
+            }
+            if processor_options.len() == 1 && processor_options[0] == "none" {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("当前后缀无可用混淆处理器")
+                        .size(metrics::FONT_SM)
+                        .color(palette.text_muted),
+                );
+            }
         }
-        ui.add_space(4.0);
-        if ui
-            .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
-            .changed()
-        {
-            page.mark_params_dirty();
-        }
-        if processor_options.len() == 1 && processor_options[0] == "none" {
-            ui.add_space(2.0);
-            ui.label(
-                RichText::new("当前后缀无可用混淆处理器")
-                    .size(metrics::FONT_SM)
-                    .color(palette.text_muted),
-            );
-        }
-    }
-
-    ui.add_space(6.0);
+    });
+    ui.add_space(2.0);
 }
 
 fn render_generator_params_footer(
@@ -1653,6 +2063,133 @@ fn render_code_empty_panel(
     clicked
 }
 
+/// Clear the cached generated result/info for the generator page (called when the
+/// generator tool window is freshly opened, so stale results are not shown again).
+pub(crate) fn clear_generation_result(state: &mut DesktopAppState) {
+    let page = state
+        .pages_store
+        .get_or_default::<GeneratorPageState>(STATE_KEY);
+    page.clear_generation();
+}
+
+fn render_generation_info_panel(
+    ui: &mut Ui,
+    palette: &Palette,
+    state: &mut DesktopAppState,
+    entries: &[GenerateInfoEntry],
+    is_memshell: bool,
+) -> bool {
+    let mut copy_clicked = false;
+    let mut clear_clicked = false;
+    Frame::NONE
+        .fill(palette.bg_elevated)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_WIN))
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(if is_memshell {
+                        "内存马生成信息"
+                    } else {
+                        "生成信息"
+                    })
+                    .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                    .color(palette.text_primary),
+                );
+                ui.label(
+                    RichText::new(format!("{} 项", entries.len()))
+                        .size(metrics::FONT_XS)
+                        .color(palette.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if secondary_button(ui, palette, "清除结果")
+                        .on_hover_text("清除当前生成结果与生成信息")
+                        .clicked()
+                    {
+                        clear_clicked = true;
+                    }
+                    if secondary_button(ui, palette, "复制信息")
+                        .on_hover_text("复制全部生成信息到剪贴板")
+                        .clicked()
+                    {
+                        copy_clicked = true;
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            hline(ui, palette);
+            ui.add_space(5.0);
+
+            let avail = ui.available_width();
+            let pairs_per_row = if avail >= 560.0 { 2 } else { 1 };
+            let label_w = 78.0;
+            let pair_gap = 14.0;
+            let col_w = if pairs_per_row == 2 {
+                ((avail - pair_gap) * 0.5).floor()
+            } else {
+                avail
+            };
+            let value_w = (col_w - label_w - 6.0).max(80.0);
+            egui::Grid::new("gen_info_grid")
+                .num_columns(pairs_per_row * 2)
+                .spacing([6.0, 5.0])
+                .show(ui, |ui| {
+                    for chunk in entries.chunks(pairs_per_row) {
+                        for entry in chunk {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(label_w, 22.0),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&entry.label)
+                                                .size(metrics::FONT_SM)
+                                                .color(palette.text_muted),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&entry.label);
+                                },
+                            );
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(value_w, 22.0),
+                                Layout::left_to_right(Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&entry.value)
+                                                .font(egui::FontId::monospace(metrics::FONT_SM))
+                                                .color(palette.text_primary),
+                                        )
+                                        .truncate()
+                                        .selectable(true),
+                                    )
+                                    .on_hover_text(&entry.value);
+                                },
+                            );
+                        }
+                        for _ in chunk.len()..pairs_per_row {
+                            ui.label("");
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    if copy_clicked {
+        let text = entries
+            .iter()
+            .map(|e| format!("{}: {}", e.label, e.value))
+            .collect::<Vec<_>>()
+            .join("\n");
+        copy_with_toast(state, text);
+    }
+    clear_clicked
+}
+
 fn render_generator_preview(
     ui: &mut Ui,
     palette: &Palette,
@@ -1660,6 +2197,10 @@ fn render_generator_preview(
     page: &mut GeneratorPageState,
     explicit_code_h: Option<f32>,
 ) {
+    let available_tabs = preview_tabs_for(page);
+    if !available_tabs.contains(&page.preview_tab) {
+        page.preview_tab = PreviewTab::Output;
+    }
     let active_tab = page.preview_tab;
     let copy_payload = match active_tab {
         PreviewTab::Output => payload_text_to_copy(page),
@@ -1694,6 +2235,7 @@ fn render_generator_preview(
     };
 
     let can_save = page.last_output.is_some() && page.pending_save_file.is_none();
+    let can_clear = page.last_output.is_some();
     let can_copy = copy_payload.is_some();
     let show_restore = active_tab == PreviewTab::Output && page.preview_edited;
     let copy_hint = if active_tab == PreviewTab::Output
@@ -1708,19 +2250,16 @@ fn render_generator_preview(
     let mut do_save = false;
     let mut do_copy = false;
     let mut do_restore = false;
+    let mut do_clear = false;
     let mut do_toggle_wrap = false;
 
     // Single TOOLBAR_H(30) inspector header (numbered_code_area gets title: "" & show_copy: false)
     toolbar_strip(ui, palette, metrics::TOOLBAR_H, |ui| {
         let wide = ui.available_width() >= 540.0;
         let render_tabs_and_meta = |ui: &mut Ui, page: &mut GeneratorPageState| {
-            for tab in [
-                PreviewTab::Output,
-                PreviewTab::TemplateSource,
-                PreviewTab::DecodeSource,
-            ] {
-                if underline_tab(ui, palette, tab.label(), page.preview_tab == tab).clicked() {
-                    page.preview_tab = tab;
+            for tab in &available_tabs {
+                if underline_tab(ui, palette, tab.label(), page.preview_tab == *tab).clicked() {
+                    page.preview_tab = *tab;
                 }
             }
             if let Some(ref meta) = meta_text {
@@ -1753,6 +2292,14 @@ fn render_generator_preview(
                         do_save = true;
                     }
                     if ui
+                        .add_enabled_ui(can_clear, |ui| secondary_button(ui, palette, "清除结果"))
+                        .inner
+                        .on_hover_text("清除当前生成结果与生成信息")
+                        .clicked()
+                    {
+                        do_clear = true;
+                    }
+                    if ui
                         .add_enabled_ui(can_copy, |ui| secondary_button(ui, palette, "复制"))
                         .inner
                         .on_hover_text(copy_hint)
@@ -1779,6 +2326,14 @@ fn render_generator_preview(
             ui.vertical(|ui| {
                 ui.horizontal_wrapped(|ui| render_tabs_and_meta(ui, page));
                 ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled_ui(can_clear, |ui| secondary_button(ui, palette, "清除结果"))
+                        .inner
+                        .on_hover_text("清除当前生成结果与生成信息")
+                        .clicked()
+                    {
+                        do_clear = true;
+                    }
                     if show_restore
                         && secondary_button(ui, palette, "还原")
                             .on_hover_text("放弃手动修改，还原本次生成内容")
@@ -1813,6 +2368,9 @@ fn render_generator_preview(
         }
     });
 
+    if do_clear {
+        page.clear_generation();
+    }
     if do_toggle_wrap {
         page.wrap_lines = !page.wrap_lines;
     }
@@ -1841,6 +2399,33 @@ fn render_generator_preview(
         );
     }
 
+    if active_tab == PreviewTab::Output && !do_clear {
+        let info_clear = if let Some(out) = page.last_output.as_ref() {
+            if !out.generation_info.is_empty() {
+                render_generation_info_panel(
+                    ui,
+                    palette,
+                    state,
+                    &out.generation_info,
+                    is_memshell_template(&page.selected_template),
+                )
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if info_clear {
+            page.clear_generation();
+        } else if page
+            .last_output
+            .as_ref()
+            .is_some_and(|o| !o.generation_info.is_empty())
+        {
+            ui.add_space(6.0);
+        }
+    }
+
     ui.add_space(4.0);
     let code_h = explicit_code_h.unwrap_or_else(|| (ui.available_height() - 4.0).max(200.0));
 
@@ -1854,12 +2439,21 @@ fn render_generator_preview(
                 } else {
                     None
                 };
+                let is_ms = is_memshell_template(&page.selected_template);
                 if render_code_empty_panel(
                     ui,
                     palette,
                     code_h,
-                    "尚未生成载荷",
-                    "在左侧确认模板、流量配置与凭据后，点击「生成」或按 Ctrl+Enter。",
+                    if is_ms {
+                        "尚未生成内存马"
+                    } else {
+                        "尚未生成载荷"
+                    },
+                    if is_ms {
+                        "在左侧选择中间件/组件、流量配置并填写凭据后，点击「生成」或按 Ctrl+Enter。"
+                    } else {
+                        "在左侧确认模板、流量配置与凭据后，点击「生成」或按 Ctrl+Enter。"
+                    },
                     action_lbl,
                 ) {
                     trigger_generate(state, page);
@@ -2044,7 +2638,7 @@ mod tests {
             c2_profiles: vec!["default_json".to_string()],
         };
         assert_eq!(
-            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::All)
+            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::Java)
                 .as_deref(),
             Some(SELF_DEVELOPED_TEMPLATE)
         );
@@ -2064,6 +2658,14 @@ mod tests {
             template_language("custom/server.aspx"),
             Some(TemplateLanguage::CSharp)
         );
+        assert_eq!(
+            template_language("wsnext/net_core/payload.tpl"),
+            Some(TemplateLanguage::NetCore)
+        );
+        assert_eq!(
+            template_language("custom/Pages/Index.cshtml"),
+            Some(TemplateLanguage::NetCore)
+        );
         assert_eq!(template_language("custom/anything.tpl"), None);
 
         assert_eq!(TemplateLanguage::Java.file_types(), &["jsp", "jspx"]);
@@ -2071,15 +2673,20 @@ mod tests {
             TemplateLanguage::CSharp.file_types(),
             &["aspx", "ashx", "asmx", "soap"]
         );
+        assert_eq!(TemplateLanguage::NetCore.file_types(), &["cshtml"]);
         assert!(TemplateLanguage::CSharp.matches(SELF_DEVELOPED_CSHARP_TEMPLATE));
         assert!(!TemplateLanguage::CSharp.matches(SELF_DEVELOPED_TEMPLATE));
+        assert!(!TemplateLanguage::CSharp.matches(SELF_DEVELOPED_NETCORE_TEMPLATE));
         assert!(TemplateLanguage::Java.matches(SELF_DEVELOPED_TEMPLATE));
         assert!(!TemplateLanguage::Java.matches(SELF_DEVELOPED_CSHARP_TEMPLATE));
+        assert!(TemplateLanguage::NetCore.matches(SELF_DEVELOPED_NETCORE_TEMPLATE));
+        assert!(!TemplateLanguage::NetCore.matches(SELF_DEVELOPED_CSHARP_TEMPLATE));
 
         let cat = GeneratorCatalog {
             templates: vec![
                 SELF_DEVELOPED_TEMPLATE.to_string(),
                 SELF_DEVELOPED_CSHARP_TEMPLATE.to_string(),
+                SELF_DEVELOPED_NETCORE_TEMPLATE.to_string(),
             ],
             codecs: vec!["xor".to_string()],
             java_loader_codecs: vec![],
@@ -2095,6 +2702,11 @@ mod tests {
             first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::Java)
                 .as_deref(),
             Some(SELF_DEVELOPED_TEMPLATE)
+        );
+        assert_eq!(
+            first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::NetCore)
+                .as_deref(),
+            Some(SELF_DEVELOPED_NETCORE_TEMPLATE)
         );
 
         let backend = crate::backend::BackendHandle::new_in_memory().expect("in_memory");
@@ -2123,6 +2735,80 @@ mod tests {
         select_template(&mut state, &mut page, SELF_DEVELOPED_TEMPLATE.to_string());
         assert_eq!(page.file_type, "jsp");
         assert_eq!(page.output_filename, "server.jsp");
+
+        select_template(
+            &mut state,
+            &mut page,
+            SELF_DEVELOPED_NETCORE_TEMPLATE.to_string(),
+        );
+        assert_eq!(page.file_type, "cshtml");
+        assert_eq!(page.output_filename, "server.cshtml");
+    }
+
+    #[test]
+    fn clear_generation_result_removes_stale_output_and_info() {
+        let backend = crate::backend::BackendHandle::new_in_memory().expect("in_memory");
+        let mut state = DesktopAppState::new(backend);
+        {
+            let page = state
+                .pages_store
+                .get_or_default::<GeneratorPageState>(STATE_KEY);
+            page.apply_generated_output(GeneratePayloadResponse {
+                filename: "tomcat_filter.class".to_string(),
+                size: 4,
+                warnings: Vec::new(),
+                data: vec![0xCA, 0xFE, 0xBA, 0xBE],
+                preview: None,
+                generation_info: vec![GenerateInfoEntry {
+                    label: "请求路径".to_string(),
+                    value: "/api/test".to_string(),
+                }],
+            });
+            assert!(page.last_output.is_some());
+        }
+        clear_generation_result(&mut state);
+        let page = state
+            .pages_store
+            .get::<GeneratorPageState>(STATE_KEY)
+            .expect("page state");
+        assert!(page.last_output.is_none());
+        assert!(page.preview_text.is_empty());
+        assert!(!page.params_dirty);
+        assert_eq!(page.preview_tab, PreviewTab::Output);
+    }
+
+    #[test]
+    fn preview_tabs_follow_selected_template_kind() {
+        // Self-developed / memshell templates have no real source or decoder files.
+        let mut page = GeneratorPageState {
+            selected_template: SELF_DEVELOPED_TEMPLATE.to_string(),
+            ..Default::default()
+        };
+        assert_eq!(preview_tabs_for(&page), vec![PreviewTab::Output]);
+        page.selected_template = "wsnext/java/memshell/payload.tpl".to_string();
+        assert_eq!(preview_tabs_for(&page), vec![PreviewTab::Output]);
+
+        let cat = GeneratorCatalog {
+            templates: vec![
+                "wsnext/java/payload.tpl".to_string(),
+                "custom/java/server.tpl".to_string(),
+                "custom/java/decode/xor.template".to_string(),
+            ],
+            codecs: vec!["xor".to_string()],
+            java_loader_codecs: vec![],
+            processors: vec!["none".to_string()],
+            c2_profiles: Vec::new(),
+        };
+        page.catalog = Some(cat);
+        page.selected_template = "custom/java/server.tpl".to_string();
+        assert_eq!(
+            preview_tabs_for(&page),
+            vec![
+                PreviewTab::Output,
+                PreviewTab::TemplateSource,
+                PreviewTab::DecodeSource
+            ]
+        );
     }
 
     #[test]
@@ -2212,6 +2898,7 @@ mod tests {
             warnings: Vec::new(),
             data: full_payload.as_bytes().to_vec(),
             preview: Some(full_payload.clone()),
+            generation_info: Vec::new(),
         };
         page.apply_generated_output(out);
 
@@ -2240,6 +2927,7 @@ mod tests {
             warnings: Vec::new(),
             data: b"<% out(); %>".to_vec(),
             preview: Some("<% out(); %>".to_string()),
+            generation_info: Vec::new(),
         };
         page.apply_generated_output(small_out);
         assert!(!page.preview_view_truncated);

@@ -8,6 +8,7 @@ ws-core = { workspace = true }
 ws-protocol = { workspace = true }
 ws-traffic = { workspace = true }
 ws-transport = { workspace = true }
+ws-family = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 async-trait = { workspace = true }

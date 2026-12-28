@@ -6,7 +6,10 @@ use ws_plugin::{AccessMode, PluginMeta, TaskPage, TaskStatus};
 
 use crate::backend::auth::{require_auth, require_write};
 use crate::backend::bridge::BackendCore;
-use crate::backend::types::{BackendError, BackendEvent, BackendResult, PluginExecuteResponse};
+use crate::backend::types::{
+    BackendError, BackendEvent, BackendResult, ExternalPluginEntry, ExternalPluginsSnapshot,
+    ExternalToolEntry, PluginExecuteResponse,
+};
 
 pub(crate) fn list_plugins(core: &BackendCore) -> BackendResult<Vec<PluginMeta>> {
     let _ = require_auth(core)?;
@@ -118,4 +121,162 @@ pub(crate) fn evict_tasks(core: &BackendCore) -> BackendResult<usize> {
     let count = core.tasks.evict_expired();
     core.audit(&actor.username, None, "task.evict", None, "ok", None);
     Ok(count)
+}
+
+/// Snapshot of the external plugin host: loaded plugins, load errors and contributed tools.
+pub(crate) fn external_snapshot(core: &BackendCore) -> BackendResult<ExternalPluginsSnapshot> {
+    let _ = require_auth(core)?;
+    Ok(build_external_snapshot(core))
+}
+
+fn build_external_snapshot(core: &BackendCore) -> ExternalPluginsSnapshot {
+    let host = &core.plugin_host;
+    let (plugins, _errors) = host.list_plugins();
+    let snapshot = host.snapshot();
+    let plugins = plugins
+        .into_iter()
+        .map(|p| ExternalPluginEntry {
+            id: p.id,
+            name: p.name,
+            version: p.version,
+            api_version: p.api_version,
+            kind: p.kind,
+            families: p.families,
+            source_dir: p.source_dir,
+            enabled: p.enabled,
+            status: p.status,
+            error: p.error,
+            tool_count: p.tool_count,
+            generation: p.generation,
+        })
+        .collect();
+    let tools = host
+        .all_tools()
+        .into_iter()
+        .map(|(plugin, t)| ExternalToolEntry {
+            id: t.id,
+            name: t.name,
+            category: t.category,
+            description: t.description,
+            families: if t.families.is_empty() {
+                plugin.families.clone()
+            } else {
+                t.families.clone()
+            },
+            access_mode: match t.access_mode {
+                AccessMode::ReadOnly => "read_only".to_string(),
+                AccessMode::Mutating => "mutating".to_string(),
+            },
+            schema: t.schema,
+            order: t.order,
+            plugin_id: plugin.id.clone(),
+        })
+        .collect();
+    ExternalPluginsSnapshot {
+        dir: host.dir().display().to_string(),
+        generation: snapshot.generation,
+        plugins,
+        tools,
+    }
+}
+
+/// Force a rescan of the plugins directory (hot reload).
+pub(crate) fn external_reload(core: &BackendCore) -> BackendResult<ExternalPluginsSnapshot> {
+    let actor = require_auth(core)?;
+    core.plugin_host.refresh();
+    core.audit(
+        &actor.username,
+        None,
+        "plugin.external.reload",
+        None,
+        "ok",
+        None,
+    );
+    Ok(build_external_snapshot(core))
+}
+
+/// Enable or disable one external plugin (persisted).
+pub(crate) fn external_set_enabled(
+    core: &BackendCore,
+    plugin_id: &str,
+    enabled: bool,
+) -> BackendResult<ExternalPluginsSnapshot> {
+    let actor = require_write(core)?;
+    core.plugin_host
+        .set_enabled(plugin_id, enabled)
+        .map_err(BackendError::from)?;
+    core.audit(
+        &actor.username,
+        None,
+        "plugin.external.toggle",
+        None,
+        "ok",
+        Some(&format!("{plugin_id}={enabled}")),
+    );
+    Ok(build_external_snapshot(core))
+}
+
+/// Invoke an external tool through its plugin backend (sidecar / native).
+pub(crate) fn external_invoke(
+    core: &BackendCore,
+    tool_id: &str,
+    args: Value,
+    context: Value,
+) -> BackendResult<Value> {
+    let (_, tool) = core
+        .plugin_host
+        .find_tool(tool_id)
+        .ok_or_else(|| BackendError::NotFound(format!("external tool not found: {tool_id}")))?;
+    let actor = if tool.access_mode == AccessMode::Mutating {
+        require_write(core)?
+    } else {
+        require_auth(core)?
+    };
+    let res = core
+        .plugin_host
+        .invoke_tool(tool_id, args, context)
+        .map_err(BackendError::from);
+    core.audit(
+        &actor.username,
+        None,
+        "plugin.external.invoke",
+        None,
+        if res.is_ok() { "ok" } else { "error" },
+        Some(tool_id),
+    );
+    res
+}
+
+/// Open the external plugins directory in the OS file manager.
+pub(crate) fn external_open_dir(core: &BackendCore) -> BackendResult<String> {
+    let _ = require_auth(core)?;
+    let dir = core.plugin_host.dir().to_path_buf();
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        BackendError::Internal(format!(
+            "failed to create plugins dir {}: {e}",
+            dir.display()
+        ))
+    })?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| BackendError::Internal(format!("failed to open plugins dir: {e}")))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| BackendError::Internal(format!("failed to open plugins dir: {e}")))?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| BackendError::Internal(format!("failed to open plugins dir: {e}")))?;
+    }
+    Ok(dir.display().to_string())
 }

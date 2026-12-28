@@ -119,15 +119,15 @@ fn coff_pe_header_and_task_id_detection() {
 
 #[test]
 fn all_20_workbench_tabs_are_grouped_and_domain_mapped_without_duplication() {
-    assert_eq!(WorkbenchTab::ALL.len(), 25);
+    assert_eq!(WorkbenchTab::ALL.len(), 26);
     assert_eq!(WorkbenchDomain::ALL.len(), 5);
     let domain_count: usize = WorkbenchDomain::ALL.iter().map(|d| d.tabs().len()).sum();
-    assert_eq!(domain_count, 25);
+    assert_eq!(domain_count, 26);
     let grouped_count: usize = WorkbenchTab::GROUPS
         .iter()
         .map(|(_, tabs)| tabs.len())
         .sum();
-    assert_eq!(grouped_count, 25);
+    assert_eq!(grouped_count, 26);
     let mut seen = std::collections::HashSet::new();
     for &t in WorkbenchTab::ALL {
         assert!(seen.insert(t), "duplicate tab in ALL: {:?}", t);

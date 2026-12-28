@@ -5,8 +5,8 @@ use egui::{Align, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, 
 
 use crate::backend::{C2ProfileDoc, C2ProfileSummary, PendingResult};
 use crate::ui::components::{
-    danger_button, error_banner, flat_section_header, ghost_button, primary_button,
-    secondary_button, underline_tab,
+    danger_button, error_banner, ghost_button, primary_button, secondary_button, status_badge,
+    underline_tab, BadgeTone,
 };
 use crate::ui::pages::{
     compact_toolbar, copy_with_toast, ctrl_f_pressed, hline, numbered_code_area, responsive_bar,
@@ -1429,9 +1429,9 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
         let orig_spacing = ui.spacing().item_spacing;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
-            let left_w = (avail_w * 0.20)
-                .clamp(188.0, 236.0)
-                .min((avail_w - 360.0).max(160.0));
+            let left_w = (avail_w * 0.23)
+                .clamp(224.0, 276.0)
+                .min((avail_w - 380.0).max(180.0));
             ui.allocate_ui_with_layout(
                 egui::vec2(left_w, avail_h),
                 Layout::top_down(Align::LEFT),
@@ -1633,12 +1633,17 @@ fn render_left_sidebar(
                             .color(palette.text_primary),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if secondary_button(ui, palette, "刷新").clicked()
+                        if secondary_button(ui, palette, "刷新")
+                            .on_hover_text("重新加载已保存的流量配置")
+                            .clicked()
                             && page.pending_list.is_none()
                         {
                             page.pending_list = Some(state.backend.list_c2_profiles());
                         }
-                        if secondary_button(ui, palette, "新建").clicked() {
+                        if primary_button(ui, palette, "新建")
+                            .on_hover_text("新建空白流量配置")
+                            .clicked()
+                        {
                             page.request_switch(PendingSwitch::NewBlank, state);
                         }
                     });
@@ -1686,6 +1691,7 @@ fn render_left_sidebar(
         }
         let filtered_samples: Vec<C2ProfileDoc> = all_samples
             .into_iter()
+            .filter(|s| !page.profiles.iter().any(|n| n == &s.name))
             .filter(|s| q.is_empty() || s.name.to_ascii_lowercase().contains(&q))
             .collect();
 
@@ -1697,20 +1703,7 @@ fn render_left_sidebar(
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 let item_w = ui.available_width().max(96.0);
-                Frame::NONE
-                    .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 2,
-                        bottom: 4,
-                    })
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("已保存配置 ({})", filtered_saved.len()))
-                                .font(theme::semibold_font_for(ui, metrics::FONT_SM))
-                                .color(palette.text_muted),
-                        );
-                    });
+                profile_sidebar_section_header(ui, palette, "已保存配置", filtered_saved.len());
 
                 if filtered_saved.is_empty() {
                     let empty_msg = if q.is_empty() {
@@ -1719,7 +1712,12 @@ fn render_left_sidebar(
                         "无匹配已保存配置"
                     };
                     Frame::NONE
-                        .inner_margin(Margin::symmetric(12, 4))
+                        .inner_margin(Margin {
+                            left: 16,
+                            right: 12,
+                            top: 4,
+                            bottom: 6,
+                        })
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(empty_msg)
@@ -1790,26 +1788,23 @@ fn render_left_sidebar(
                     }
                 }
 
-                ui.add_space(6.0);
-                hline(ui, palette);
+                ui.add_space(10.0);
                 Frame::NONE
-                    .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
-                        top: 8,
-                        bottom: 4,
-                    })
+                    .inner_margin(Margin::symmetric(16, 0))
                     .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("内置预设模板 ({})", filtered_samples.len()))
-                                .font(theme::semibold_font_for(ui, metrics::FONT_SM))
-                                .color(palette.text_muted),
-                        );
+                        hline(ui, palette);
                     });
+                ui.add_space(6.0);
+                profile_sidebar_section_header(ui, palette, "内置预设模板", filtered_samples.len());
 
                 if filtered_samples.is_empty() {
                     Frame::NONE
-                        .inner_margin(Margin::symmetric(12, 4))
+                        .inner_margin(Margin {
+                            left: 16,
+                            right: 12,
+                            top: 4,
+                            bottom: 6,
+                        })
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new("无匹配预设模板")
@@ -1911,6 +1906,31 @@ fn layout_truncated_single_line(
     ui.fonts(|f| f.layout_no_wrap(truncated, font, color))
 }
 
+fn profile_sidebar_section_header(ui: &mut Ui, palette: &Palette, title: &str, count: usize) {
+    Frame::NONE
+        .inner_margin(Margin {
+            left: 12,
+            right: 10,
+            top: 3,
+            bottom: 3,
+        })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold_font_for(ui, metrics::FONT_XS))
+                        .color(palette.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    status_badge(ui, palette, &count.to_string(), BadgeTone::Neutral);
+                });
+            });
+        });
+    ui.add_space(3.0);
+}
+
 fn sidebar_profile_item(
     ui: &mut Ui,
     palette: &Palette,
@@ -1919,10 +1939,11 @@ fn sidebar_profile_item(
     selected: bool,
     is_dirty: bool,
 ) -> egui::Response {
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(width, metrics::TAB_H_SUB), Sense::click());
+    let row_h = metrics::TAB_H_SUB + 4.0;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, row_h), Sense::click());
     if ui.is_rect_visible(rect) {
         let hovered = resp.hovered();
+        let inner = rect.shrink2(egui::vec2(6.0, 2.0));
         let bg = if selected {
             palette.bg_selected
         } else if hovered {
@@ -1931,31 +1952,35 @@ fn sidebar_profile_item(
             egui::Color32::TRANSPARENT
         };
         if bg != egui::Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::ZERO, bg);
+            ui.painter()
+                .rect_filled(inner, CornerRadius::same(metrics::RADIUS_CTRL), bg);
         }
         if selected {
-            let bar = egui::Rect::from_min_max(rect.min, egui::pos2(rect.min.x + 2.0, rect.max.y));
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(inner.left(), inner.top() + 3.0),
+                egui::pos2(inner.left() + 2.5, inner.bottom() - 3.0),
+            );
             ui.painter()
-                .rect_filled(bar, CornerRadius::ZERO, palette.accent);
+                .rect_filled(bar, CornerRadius::same(1), palette.accent);
         }
 
-        let left_pad = 12.0;
+        let left_pad = 10.0;
         let right_pad = if is_dirty { 18.0 } else { 10.0 };
-        let text_max_w = (rect.width() - left_pad - right_pad).max(16.0);
+        let text_max_w = (inner.width() - left_pad - right_pad).max(16.0);
         let font = egui::FontId::monospace(metrics::FONT_SM);
         let fg = if selected || hovered {
             palette.text_primary
         } else {
-            palette.text_muted
+            palette.status_fg
         };
         let galley = layout_truncated_single_line(ui, label, font, fg, text_max_w);
-        let text_y = rect.center().y - galley.size().y * 0.5;
+        let text_y = inner.center().y - galley.size().y * 0.5;
         ui.painter()
-            .galley(egui::pos2(rect.left() + left_pad, text_y), galley, fg);
+            .galley(egui::pos2(inner.left() + left_pad, text_y), galley, fg);
 
         if is_dirty {
             ui.painter().circle_filled(
-                egui::pos2(rect.right() - 10.0, rect.center().y),
+                egui::pos2(inner.right() - 9.0, inner.center().y),
                 3.0,
                 palette.warning,
             );
@@ -2138,7 +2163,7 @@ fn render_editor_pane(
                                         sum.method, sum.response_channel, req_c, resp_c
                                     )
                                 };
-                                let max_detail_w = (ui.available_width() - 86.0).max(0.0);
+                                let max_detail_w = (ui.available_width() - 98.0).max(0.0);
                                 if max_detail_w >= 48.0 {
                                     let detail_w = ui
                                         .fonts(|f| {
@@ -2169,14 +2194,9 @@ fn render_editor_pane(
                                         },
                                     );
                                 }
-                                status_dot_label(
-                                    ui,
-                                    palette.success,
-                                    "校验通过",
-                                    palette.text_muted,
-                                );
+                                status_badge(ui, palette, "校验通过", BadgeTone::Success);
                             } else {
-                                status_dot_label(ui, palette.danger, "校验失败", palette.danger);
+                                status_badge(ui, palette, "校验失败", BadgeTone::Danger);
                             }
                         } else if page.pending_validate.is_some() {
                             ui.label(
@@ -2242,6 +2262,52 @@ fn render_editor_pane(
             EditorTab::Form => render_form_tab(ui, palette, page, editor_h),
             EditorTab::Yaml => render_yaml_tab(ui, palette, state, page, editor_h),
         }
+    });
+}
+
+/// Elevated card frame for a form section (restrained border, consistent padding).
+fn profile_card<R>(ui: &mut Ui, palette: &Palette, add_contents: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::NONE
+        .fill(palette.bg_elevated)
+        .stroke(Stroke::new(metrics::STROKE_UI, palette.border))
+        .corner_radius(CornerRadius::same(metrics::RADIUS_WIN))
+        .inner_margin(Margin {
+            left: 12,
+            right: 12,
+            top: 10,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+            add_contents(ui)
+        })
+        .inner
+}
+
+/// Section title row inside a card: semibold title, optional muted hint, hairline divider.
+fn profile_section_header(ui: &mut Ui, palette: &Palette, title: &str, hint: Option<&str>) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new(title)
+                    .font(theme::semibold_font_for(ui, metrics::FONT_MD))
+                    .color(palette.text_primary),
+            );
+            if let Some(hint) = hint {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(hint)
+                            .size(metrics::FONT_XS)
+                            .color(palette.text_muted),
+                    )
+                    .truncate(),
+                );
+            }
+        });
+        hline(ui, palette);
     });
 }
 
@@ -2318,22 +2384,31 @@ fn render_form_tab(ui: &mut Ui, palette: &Palette, page: &mut ProfilesPageState,
         .show(ui, |ui| {
             Frame::NONE
                 .inner_margin(Margin {
-                    left: 16,
-                    right: 16,
+                    left: 14,
+                    right: 14,
                     top: 10,
-                    bottom: 14,
+                    bottom: 16,
                 })
                 .show(ui, |ui| {
-                    changed |= render_basic_section(ui, palette, &mut form);
-                    ui.add_space(12.0);
-                    changed |= render_chain_section(ui, palette, &mut form);
-                    ui.add_space(12.0);
-                    changed |= render_keys_section(ui, palette, &mut form, &mut page.show_all_keys);
-                    ui.add_space(12.0);
+                    profile_card(ui, palette, |ui| {
+                        changed |= render_basic_section(ui, palette, &mut form);
+                    });
+                    ui.add_space(10.0);
+                    profile_card(ui, palette, |ui| {
+                        changed |= render_chain_section(ui, palette, &mut form);
+                    });
+                    ui.add_space(10.0);
+                    profile_card(ui, palette, |ui| {
+                        changed |=
+                            render_keys_section(ui, palette, &mut form, &mut page.show_all_keys);
+                    });
+                    ui.add_space(10.0);
                     changed |= render_channels_pair(ui, palette, &mut form);
-                    ui.add_space(12.0);
-                    changed |= render_advanced_section(ui, palette, &mut form);
-                    ui.add_space(14.0);
+                    ui.add_space(10.0);
+                    profile_card(ui, palette, |ui| {
+                        changed |= render_advanced_section(ui, palette, &mut form);
+                    });
+                    ui.add_space(6.0);
                 });
         });
 
@@ -2362,8 +2437,8 @@ fn render_yaml_tab(
     let body_h = (editor_h - 60.0).max(140.0);
     let changed = Frame::NONE
         .inner_margin(Margin {
-            left: 16,
-            right: 16,
+            left: 14,
+            right: 14,
             top: 10,
             bottom: 14,
         })
@@ -2422,7 +2497,7 @@ fn render_yaml_tab(
     }
 }
 
-const FORM_LABEL_W: f32 = 72.0;
+const FORM_LABEL_W: f32 = 80.0;
 const HTTP_METHODS: &[&str] = &["POST", "GET", "PUT", "PATCH"];
 
 fn status_dot_label(
@@ -2568,8 +2643,13 @@ fn render_method_combo(ui: &mut Ui, form: &mut ProfileForm, width: f32) -> bool 
 
 fn render_basic_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
     let mut changed = false;
-    flat_section_header(ui, palette, "基础配置");
-    ui.add_space(6.0);
+    profile_section_header(
+        ui,
+        palette,
+        "基础配置",
+        Some("载荷类型 · 请求方式 · 响应校验"),
+    );
+    ui.add_space(7.0);
 
     let avail_w = ui.available_width();
     if avail_w >= 632.0 {
@@ -2669,8 +2749,13 @@ fn render_ascii_warning_bar(
 
 fn render_chain_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
     let mut changed = false;
-    flat_section_header(ui, palette, "加密链");
-    ui.add_space(6.0);
+    profile_section_header(
+        ui,
+        palette,
+        "加密链",
+        Some("按顺序执行；非 Raw Body 信道链尾需输出 base64 / hex / url"),
+    );
+    ui.add_space(7.0);
 
     let avail_w = ui.available_width();
     if avail_w >= 640.0 {
@@ -3107,6 +3192,11 @@ fn render_keys_section(
                     .color(palette.text_primary),
             )
             .on_hover_text("YAML 字段: staticVars");
+            ui.label(
+                RichText::new("按当前加密链显示所需密钥")
+                    .size(metrics::FONT_XS)
+                    .color(palette.text_muted),
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let toggle_lbl = if *show_all_keys {
                     format!(
@@ -3181,18 +3271,20 @@ fn render_keys_section(
 fn render_channels_pair(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
     let mut changed = false;
     let avail_w = ui.available_width();
-    if avail_w >= 640.0 {
+    if avail_w >= 700.0 {
         let orig_spacing = ui.spacing().item_spacing;
-        let col_w = ((avail_w - 16.0) * 0.5).floor().max(260.0);
+        let col_w = ((avail_w - 10.0) * 0.5).floor().max(280.0);
         ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.spacing_mut().item_spacing.x = 10.0;
             ui.allocate_ui_with_layout(
                 egui::vec2(col_w, 0.0),
                 Layout::top_down(Align::LEFT),
                 |ui| {
                     ui.set_width(col_w);
                     ui.spacing_mut().item_spacing = orig_spacing;
-                    changed |= render_request_section(ui, palette, form);
+                    profile_card(ui, palette, |ui| {
+                        changed |= render_request_section(ui, palette, form);
+                    });
                 },
             );
             ui.allocate_ui_with_layout(
@@ -3201,14 +3293,20 @@ fn render_channels_pair(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) 
                 |ui| {
                     ui.set_width(col_w);
                     ui.spacing_mut().item_spacing = orig_spacing;
-                    changed |= render_response_section(ui, palette, form);
+                    profile_card(ui, palette, |ui| {
+                        changed |= render_response_section(ui, palette, form);
+                    });
                 },
             );
         });
     } else {
-        changed |= render_request_section(ui, palette, form);
-        ui.add_space(12.0);
-        changed |= render_response_section(ui, palette, form);
+        profile_card(ui, palette, |ui| {
+            changed |= render_request_section(ui, palette, form);
+        });
+        ui.add_space(10.0);
+        profile_card(ui, palette, |ui| {
+            changed |= render_response_section(ui, palette, form);
+        });
     }
     changed
 }
@@ -3255,8 +3353,13 @@ fn render_template_row(
 
 fn render_request_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
     let mut changed = false;
-    flat_section_header(ui, palette, "请求信道");
-    ui.add_space(6.0);
+    profile_section_header(
+        ui,
+        palette,
+        "请求信道",
+        Some("请求体 / 参数 / 请求头 / Cookie"),
+    );
+    ui.add_space(7.0);
 
     let field_w = (ui.available_width() - FORM_LABEL_W - 12.0).clamp(150.0, 320.0);
     egui::Grid::new("profile_form_req")
@@ -3368,8 +3471,8 @@ fn render_request_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm
 
 fn render_response_section(ui: &mut Ui, palette: &Palette, form: &mut ProfileForm) -> bool {
     let mut changed = false;
-    flat_section_header(ui, palette, "响应信道");
-    ui.add_space(6.0);
+    profile_section_header(ui, palette, "响应信道", Some("响应体 / 响应头 / Cookie"));
+    ui.add_space(7.0);
 
     let field_w = (ui.available_width() - FORM_LABEL_W - 12.0).clamp(150.0, 320.0);
     egui::Grid::new("profile_form_resp")
@@ -3754,21 +3857,22 @@ fn render_profile_name_bar(
     );
     let changed = ui
         .add_sized(
-            [156.0, metrics::CONTROL_H],
+            [210.0, metrics::CONTROL_H],
             egui::TextEdit::singleline(active_name)
                 .hint_text("profile_name")
                 .vertical_align(Align::Center),
         )
         .changed();
     if dirty {
-        status_dot_label(ui, palette.warning, "未保存", palette.text_muted);
+        status_dot_label(ui, palette.warning, "未保存修改", palette.text_muted);
     } else if viewing_sample {
-        ui.label(
-            RichText::new("· 内置预设")
-                .size(metrics::FONT_SM)
-                .color(palette.text_muted),
-        )
-        .on_hover_text("内置预设不可覆写，修改后可点击「另存为」保存为自定义配置");
+        ui.scope(|ui| {
+            status_badge(ui, palette, "内置预设", BadgeTone::Neutral);
+        })
+        .response
+        .on_hover_text("内置预设可直接编辑；保存后写入数据库并覆盖内置默认内容");
+    } else if !active_name.trim().is_empty() {
+        status_dot_label(ui, palette.success, "已保存", palette.text_muted);
     }
     changed
 }
@@ -3797,9 +3901,9 @@ fn render_profile_actions_bar(
     state: &mut DesktopAppState,
     page: &mut ProfilesPageState,
 ) {
-    // Visual order (left-to-right): [删除(L2)] | [导入][导出][还原] | [校验] [保存/另存为(主)]
+    // Visual order (left-to-right): [删除(L2)] | [导入][导出][还原] | [校验] [保存(主)]
     // Inside responsive_bar wide mode (Layout::right_to_left), emit in reverse so primary
-    // Save / Save As anchors cleanly on the far right.
+    // Save anchors cleanly on the far right.
     #[derive(Clone, Copy)]
     enum ActionItem {
         Delete,
@@ -3835,7 +3939,11 @@ fn render_profile_actions_bar(
         };
         match item {
             ActionItem::Delete => {
-                if can_delete && danger_button(ui, palette, "删除").clicked() {
+                if can_delete
+                    && danger_button(ui, palette, "删除")
+                        .on_hover_text("删除当前已保存的流量配置")
+                        .clicked()
+                {
                     page.confirm_delete = Some(page.active_name.trim().to_string());
                 }
             }
@@ -3845,7 +3953,10 @@ fn render_profile_actions_bar(
                 }
             }
             ActionItem::Import => {
-                if secondary_button(ui, palette, "导入").clicked() {
+                if secondary_button(ui, palette, "导入")
+                    .on_hover_text("从 YAML 文件导入配置")
+                    .clicked()
+                {
                     if let Some(path) = rfd::FileDialog::new()
                         .set_title("导入 C2Profile YAML")
                         .add_filter("Profile / YAML", &["yaml", "yml", "profile", "txt"])
@@ -3909,7 +4020,10 @@ fn render_profile_actions_bar(
             ActionItem::Validate => {
                 let can_validate =
                     !page.yaml_body.trim().is_empty() && page.pending_validate.is_none();
-                if secondary_button_enabled(ui, palette, can_validate, "校验").clicked() {
+                if secondary_button_enabled(ui, palette, can_validate, "校验")
+                    .on_hover_text("校验当前 YAML 配置")
+                    .clicked()
+                {
                     let name = if page.active_name.trim().is_empty() {
                         "draft".to_string()
                     } else {
@@ -3930,8 +4044,6 @@ fn render_profile_actions_bar(
                     .add_enabled_ui(can_save, |ui| {
                         let save_lbl = if page.pending_save.is_some() {
                             "保存中..."
-                        } else if page.viewing_sample && !page.dirty {
-                            "另存为"
                         } else {
                             "保存"
                         };

@@ -1013,6 +1013,7 @@ pub fn detect_code_lang(hint: &str) -> CodeLang {
         || lower.ends_with(".cs")
         || lower.ends_with(".ashx")
         || lower.ends_with(".aspx")
+        || lower.ends_with(".cshtml")
         || lower.ends_with(".asmx")
         || lower.ends_with(".soap")
         || lower.ends_with(".asp")
@@ -1465,7 +1466,7 @@ pub fn highlight_code_layout_job(
         "yaml" | "yml" | "profile" => CodeLang::Yaml,
         "json" => CodeLang::Json,
         "java" | "jsp" | "jspx" | "php" | "cs" | "csharp" | "c#" | "ashx" | "aspx" | "asp"
-        | "js" | "mjs" | "ts" | "c" | "cpp" | "cstyle" | "template" | "tpl" | "sql" => {
+        | "cshtml" | "js" | "mjs" | "ts" | "c" | "cpp" | "cstyle" | "template" | "tpl" | "sql" => {
             CodeLang::CStyle
         }
         "" | "auto" => CodeLang::Auto,
@@ -1735,6 +1736,7 @@ pub fn tab_icon(tab: WorkbenchTab) -> IconKind {
         WorkbenchTab::Mimikatz => IconKind::Target,
         WorkbenchTab::NetRecon => IconKind::Network,
         WorkbenchTab::Useradd => IconKind::Layers,
+        WorkbenchTab::ExternalTools => IconKind::Plugin,
         WorkbenchTab::Audit => IconKind::Audit,
         WorkbenchTab::Note => IconKind::Note,
     }

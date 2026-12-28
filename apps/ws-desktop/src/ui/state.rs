@@ -2,11 +2,12 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::backend::{
-    BackendEvent, BackendHandle, BackendResult, BasicInfo, FileTransferRecord, HealthResponse,
-    PendingResult, PluginMeta, PublicShellProfile, TaskState, TaskStatus,
+    BackendEvent, BackendHandle, BackendResult, BasicInfo, ExternalPluginsSnapshot,
+    FileTransferRecord, HealthResponse, PendingResult, PluginMeta, PublicShellProfile, TaskState,
+    TaskStatus,
 };
 use crate::ui::fonts::FontLoadReport;
 use crate::ui::theme::{palette, Palette, ThemeMode};
@@ -63,7 +64,7 @@ impl WorkbenchDomain {
                 WorkbenchTab::PortForward,
                 WorkbenchTab::Repeater,
             ],
-            WorkbenchDomain::Plugins => &[WorkbenchTab::CodeRunner],
+            WorkbenchDomain::Plugins => &[WorkbenchTab::CodeRunner, WorkbenchTab::ExternalTools],
             WorkbenchDomain::Advanced => &[
                 WorkbenchTab::JavaTools,
                 WorkbenchTab::JvmChildProcess,
@@ -118,6 +119,7 @@ pub enum WorkbenchTab {
     Mimikatz,
     NetRecon,
     Useradd,
+    ExternalTools,
     Note,
 }
 
@@ -148,6 +150,7 @@ impl WorkbenchTab {
         WorkbenchTab::Mimikatz,
         WorkbenchTab::NetRecon,
         WorkbenchTab::Useradd,
+        WorkbenchTab::ExternalTools,
     ];
 
     /// 13 top-level horizontal tabs in Window 2 (`ShellManage`), where `CodeRunner` opens the
@@ -182,6 +185,7 @@ impl WorkbenchTab {
         WorkbenchTab::Mimikatz,
         WorkbenchTab::NetRecon,
         WorkbenchTab::Useradd,
+        WorkbenchTab::ExternalTools,
     ];
 
     /// Six high-frequency core workbench tools mapped to `Ctrl+1..6` in Window 2.
@@ -219,6 +223,7 @@ impl WorkbenchTab {
         WorkbenchTab::Mimikatz,
         WorkbenchTab::NetRecon,
         WorkbenchTab::Useradd,
+        WorkbenchTab::ExternalTools,
         WorkbenchTab::Audit,
         WorkbenchTab::Note,
     ];
@@ -264,6 +269,7 @@ impl WorkbenchTab {
                 WorkbenchTab::Mimikatz,
                 WorkbenchTab::NetRecon,
                 WorkbenchTab::Useradd,
+                WorkbenchTab::ExternalTools,
             ],
         ),
         ("记录", false, &[WorkbenchTab::Audit, WorkbenchTab::Note]),
@@ -308,6 +314,7 @@ impl WorkbenchTab {
                 WorkbenchTab::Mimikatz,
                 WorkbenchTab::NetRecon,
                 WorkbenchTab::Useradd,
+                WorkbenchTab::ExternalTools,
             ],
         ),
     ];
@@ -328,7 +335,7 @@ impl WorkbenchTab {
             | WorkbenchTab::Tunnels
             | WorkbenchTab::PortForward
             | WorkbenchTab::Repeater => WorkbenchDomain::NetProxy,
-            WorkbenchTab::CodeRunner => WorkbenchDomain::Plugins,
+            WorkbenchTab::CodeRunner | WorkbenchTab::ExternalTools => WorkbenchDomain::Plugins,
             WorkbenchTab::JavaTools
             | WorkbenchTab::JvmChildProcess
             | WorkbenchTab::CSharpTools
@@ -372,6 +379,7 @@ impl WorkbenchTab {
             WorkbenchTab::Mimikatz => "mimikatz",
             WorkbenchTab::NetRecon => "net-recon",
             WorkbenchTab::Useradd => "useradd",
+            WorkbenchTab::ExternalTools => "external-tools",
         }
     }
 
@@ -402,6 +410,7 @@ impl WorkbenchTab {
             WorkbenchTab::Mimikatz => "Mimikatz",
             WorkbenchTab::NetRecon => "内网信息获取",
             WorkbenchTab::Useradd => "useradd",
+            WorkbenchTab::ExternalTools => "外部插件",
         }
     }
 
@@ -450,7 +459,8 @@ impl WorkbenchTab {
             | WorkbenchTab::PotatoTool
             | WorkbenchTab::Mimikatz
             | WorkbenchTab::NetRecon
-            | WorkbenchTab::Useradd => "后渗透与执行",
+            | WorkbenchTab::Useradd
+            | WorkbenchTab::ExternalTools => "后渗透与执行",
         }
     }
 
@@ -492,6 +502,9 @@ impl WorkbenchTab {
                 Some(WorkbenchTab::NetRecon)
             }
             "useradd" | "adduser" | "用户添加" => Some(WorkbenchTab::Useradd),
+            "external" | "external-tools" | "external-plugins" | "外部插件" => {
+                Some(WorkbenchTab::ExternalTools)
+            }
             "postex" | "post-ex" => Some(WorkbenchTab::CodeRunner),
             "notes" | "memo" => Some(WorkbenchTab::Note),
             _ => None,
@@ -506,6 +519,7 @@ pub enum PageKind {
     Generator,
     Profiles,
     Mcp,
+    Plugins,
     AuditTasks,
     Settings,
     About,
@@ -518,6 +532,7 @@ impl PageKind {
             PageKind::Generator => "page:generator",
             PageKind::Profiles => "page:profiles",
             PageKind::Mcp => "page:mcp",
+            PageKind::Plugins => "page:plugins",
             PageKind::AuditTasks => "page:audit-tasks",
             PageKind::Settings => "page:settings",
             PageKind::About => "page:about",
@@ -530,6 +545,7 @@ impl PageKind {
             PageKind::Generator => "载荷生成",
             PageKind::Profiles => "流量配置",
             PageKind::Mcp => "MCP 服务",
+            PageKind::Plugins => "插件管理",
             PageKind::AuditTasks => "审计与任务",
             PageKind::Settings => "系统设置",
             PageKind::About => "关于",
@@ -542,6 +558,7 @@ impl PageKind {
             "generator" | "gen" => Some(PageKind::Generator),
             "profiles" | "profile" | "c2" | "c2profile" => Some(PageKind::Profiles),
             "mcp" => Some(PageKind::Mcp),
+            "plugins" | "plugin" => Some(PageKind::Plugins),
             "audit" | "tasks" | "audit-tasks" => Some(PageKind::AuditTasks),
             "settings" | "setting" => Some(PageKind::Settings),
             "about" => Some(PageKind::About),
@@ -556,6 +573,7 @@ pub enum ToolWindowKind {
     Generator,
     Profiles,
     Mcp,
+    Plugins,
     AuditTasks,
     Tasks,
     Settings,
@@ -567,6 +585,7 @@ impl ToolWindowKind {
         ToolWindowKind::Generator,
         ToolWindowKind::Profiles,
         ToolWindowKind::Mcp,
+        ToolWindowKind::Plugins,
         ToolWindowKind::AuditTasks,
         ToolWindowKind::Tasks,
         ToolWindowKind::Settings,
@@ -578,6 +597,7 @@ impl ToolWindowKind {
             ToolWindowKind::Generator => "tool:generator",
             ToolWindowKind::Profiles => "tool:profiles",
             ToolWindowKind::Mcp => "tool:mcp",
+            ToolWindowKind::Plugins => "tool:plugins",
             ToolWindowKind::AuditTasks => "tool:audit-tasks",
             ToolWindowKind::Tasks => "tool:tasks",
             ToolWindowKind::Settings => "tool:settings",
@@ -590,6 +610,7 @@ impl ToolWindowKind {
             ToolWindowKind::Generator => "载荷生成",
             ToolWindowKind::Profiles => "流量配置",
             ToolWindowKind::Mcp => "MCP 服务",
+            ToolWindowKind::Plugins => "插件管理",
             ToolWindowKind::AuditTasks => "审计与任务",
             ToolWindowKind::Tasks => "任务与传输",
             ToolWindowKind::Settings => "系统设置",
@@ -606,6 +627,7 @@ impl ToolWindowKind {
             ToolWindowKind::Generator => [1080.0, 740.0],
             ToolWindowKind::Profiles => [1040.0, 700.0],
             ToolWindowKind::Mcp => [1040.0, 700.0],
+            ToolWindowKind::Plugins => [1040.0, 700.0],
             ToolWindowKind::AuditTasks => [1080.0, 720.0],
             ToolWindowKind::Tasks => [800.0, 480.0],
             ToolWindowKind::Settings => [880.0, 560.0],
@@ -618,6 +640,7 @@ impl ToolWindowKind {
             ToolWindowKind::Generator => [860.0, 560.0],
             ToolWindowKind::Profiles => [800.0, 520.0],
             ToolWindowKind::Mcp => [800.0, 520.0],
+            ToolWindowKind::Plugins => [760.0, 480.0],
             ToolWindowKind::AuditTasks => [840.0, 540.0],
             ToolWindowKind::Tasks => [680.0, 440.0],
             ToolWindowKind::Settings => [700.0, 520.0],
@@ -631,6 +654,7 @@ impl ToolWindowKind {
             PageKind::Generator => Some(ToolWindowKind::Generator),
             PageKind::Profiles => Some(ToolWindowKind::Profiles),
             PageKind::Mcp => Some(ToolWindowKind::Mcp),
+            PageKind::Plugins => Some(ToolWindowKind::Plugins),
             PageKind::AuditTasks => Some(ToolWindowKind::AuditTasks),
             PageKind::Settings => Some(ToolWindowKind::Settings),
             PageKind::About => Some(ToolWindowKind::About),
@@ -642,6 +666,7 @@ impl ToolWindowKind {
             ToolWindowKind::Generator => Some(PageKind::Generator),
             ToolWindowKind::Profiles => Some(PageKind::Profiles),
             ToolWindowKind::Mcp => Some(PageKind::Mcp),
+            ToolWindowKind::Plugins => Some(PageKind::Plugins),
             ToolWindowKind::AuditTasks => Some(PageKind::AuditTasks),
             ToolWindowKind::Tasks => None,
             ToolWindowKind::Settings => Some(PageKind::Settings),
@@ -654,6 +679,7 @@ impl ToolWindowKind {
             "generator" | "gen" => Some(ToolWindowKind::Generator),
             "profiles" | "profile" | "c2" | "c2profile" => Some(ToolWindowKind::Profiles),
             "mcp" => Some(ToolWindowKind::Mcp),
+            "plugins" | "plugin" => Some(ToolWindowKind::Plugins),
             "audit" | "audit-tasks" => Some(ToolWindowKind::AuditTasks),
             "tasks" | "transfers" | "task" | "drawer" => Some(ToolWindowKind::Tasks),
             "settings" | "setting" => Some(ToolWindowKind::Settings),
@@ -823,6 +849,8 @@ pub enum UiEvent {
         tab: Option<WorkbenchTab>,
     },
     CloseTab(String),
+    CopyShellLink(String),
+    ImportShellLink(String),
     CloseTargetWindow(String),
     CloseToolWindow(ToolWindowKind),
     FocusTargetWindow(String),
@@ -972,6 +1000,9 @@ pub struct DesktopAppState {
     pub health: Option<HealthResponse>,
     pub c2_profiles: Vec<String>,
     pub plugins: Vec<PluginMeta>,
+    /// Latest snapshot of externally loaded plugins (hot-reloaded; drives the
+    /// "外部插件" workbench tab for the active target runtime family).
+    pub external_plugins: ExternalPluginsSnapshot,
 
     pub logs: VecDeque<UiLogLine>,
     pub log_panel_open: bool,
@@ -1002,6 +1033,8 @@ pub struct DesktopAppState {
     pub(crate) pending_health: Option<PendingResult<HealthResponse>>,
     pub(crate) pending_c2_profiles: Option<PendingResult<Vec<String>>>,
     pub(crate) pending_plugins: Option<PendingResult<Vec<PluginMeta>>>,
+    pub(crate) pending_external_plugins: Option<PendingResult<ExternalPluginsSnapshot>>,
+    external_plugins_refresh_at: Instant,
     pub(crate) pending_theme_load: Option<PendingResult<Option<String>>>,
 }
 
@@ -1021,7 +1054,7 @@ impl DesktopAppState {
             selected_shell_id: None,
             selected_shell_ids: BTreeSet::new(),
             batch_test_progress: None,
-            sidebar_open: false,
+            sidebar_open: true,
             target_nav_collapsed: false,
             global_search: String::new(),
             focus_search_requested: false,
@@ -1041,8 +1074,9 @@ impl DesktopAppState {
             health: None,
             c2_profiles: Vec::new(),
             plugins: Vec::new(),
+            external_plugins: ExternalPluginsSnapshot::default(),
             logs: VecDeque::new(),
-            log_panel_open: false,
+            log_panel_open: true,
             log_level_filter: None,
             log_panel_height: LOG_PANEL_DEFAULT_HEIGHT,
             log_search: String::new(),
@@ -1063,6 +1097,8 @@ impl DesktopAppState {
             pending_health: None,
             pending_c2_profiles: None,
             pending_plugins: None,
+            pending_external_plugins: None,
+            external_plugins_refresh_at: Instant::now(),
             pending_theme_load: None,
         }
     }
@@ -1479,10 +1515,13 @@ impl DesktopAppState {
             self.pending_health = Some(self.backend.health());
         }
         if self.pending_c2_profiles.is_none() {
-            self.pending_c2_profiles = Some(self.backend.list_c2_profiles());
+            self.pending_c2_profiles = Some(self.backend.list_available_c2_profiles());
         }
         if self.pending_plugins.is_none() {
             self.pending_plugins = Some(self.backend.list_plugins());
+        }
+        if self.pending_external_plugins.is_none() {
+            self.pending_external_plugins = Some(self.backend.external_plugins_list());
         }
     }
 
@@ -1532,6 +1571,18 @@ impl DesktopAppState {
 
         if let Some(Ok(list)) = PendingResult::poll_slot(&mut self.pending_plugins) {
             self.plugins = list;
+        }
+
+        if let Some(Ok(snap)) = PendingResult::poll_slot(&mut self.pending_external_plugins) {
+            self.external_plugins = snap;
+        }
+        // External plugins hot-reload from disk in the backend watcher; poll a light
+        // snapshot periodically so workbench sidebars pick up new plugins.
+        if self.pending_external_plugins.is_none()
+            && self.external_plugins_refresh_at.elapsed() >= Duration::from_secs(2)
+        {
+            self.external_plugins_refresh_at = Instant::now();
+            self.pending_external_plugins = Some(self.backend.external_plugins_list());
         }
 
         let events = self.backend.poll_events();
@@ -1677,17 +1728,17 @@ mod tests {
 
     #[test]
     fn workbench_tabs_cover_all_twenty_items_and_aliases() {
-        assert_eq!(WorkbenchTab::ALL.len(), 25);
+        assert_eq!(WorkbenchTab::ALL.len(), 26);
         assert_eq!(WorkbenchTab::CORE_SIX.len(), 6);
-        assert_eq!(WorkbenchTab::RAIL_ORDER.len(), 25);
+        assert_eq!(WorkbenchTab::RAIL_ORDER.len(), 26);
         let rail_sum: usize = WorkbenchTab::RAIL_GROUPS
             .iter()
             .map(|(_, _, tabs)| tabs.len())
             .sum();
-        assert_eq!(rail_sum, 25);
+        assert_eq!(rail_sum, 26);
         assert_eq!(WorkbenchDomain::ALL.len(), 5);
         let domain_sum: usize = WorkbenchDomain::ALL.iter().map(|d| d.tabs().len()).sum();
-        assert_eq!(domain_sum, 25);
+        assert_eq!(domain_sum, 26);
         for &tab in WorkbenchTab::ALL {
             assert!(tab.domain().tabs().contains(&tab));
         }
@@ -1700,12 +1751,12 @@ mod tests {
         assert_eq!(WorkbenchTab::CodeRunner.domain(), WorkbenchDomain::Plugins);
         assert_eq!(WorkbenchTab::Audit.domain(), WorkbenchDomain::Advanced);
         assert_eq!(WorkbenchTab::TOP_BAR_TABS.len(), 13);
-        assert_eq!(WorkbenchTab::POST_EX_TABS.len(), 13);
+        assert_eq!(WorkbenchTab::POST_EX_TABS.len(), 14);
         let group_count: usize = WorkbenchTab::GROUPS
             .iter()
             .map(|(_, list)| list.len())
             .sum();
-        assert_eq!(group_count, 25);
+        assert_eq!(group_count, 26);
         assert_eq!(
             WorkbenchTab::from_str_lossy("shellcode-loader"),
             Some(WorkbenchTab::ShellcodeLoader)
@@ -1932,7 +1983,8 @@ mod tests {
         let backend = BackendHandle::new_in_memory().expect("in-memory");
         let mut state = DesktopAppState::new(backend);
 
-        assert!(!state.sidebar_open);
+        assert!(state.sidebar_open);
+        assert!(state.log_panel_open);
         assert!((state.log_panel_height - 156.0).abs() < 1e-6);
         assert!(state.log_auto_scroll);
         assert_eq!(state.unread_error_logs, 0);
@@ -1943,6 +1995,8 @@ mod tests {
         assert!((state.log_panel_height - 240.0).abs() < 1e-6);
 
         // Collapsed log panel counts Error logs only.
+        state.set_log_panel_open(false);
+        assert!(!state.log_panel_open);
         state.push_log(LogLevel::Info, "启动完成");
         state.push_log(LogLevel::Warn, "连接较慢");
         assert_eq!(state.unread_error_logs, 0);

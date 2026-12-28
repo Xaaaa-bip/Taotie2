@@ -8,7 +8,7 @@ pub mod registry;
 pub mod traits;
 pub mod wsnp;
 
-pub use dotnet::DotnetWsDriver;
+pub use dotnet::{DotnetFlavor, DotnetWsDriver};
 pub use json_driver::JsonDriver;
 pub use operation::{BasicInfo, FileEntry, Operation, OperationResult};
 pub use registry::{

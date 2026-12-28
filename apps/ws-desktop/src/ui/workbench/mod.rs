@@ -125,7 +125,8 @@ impl TopWorkbenchGroup {
             | WorkbenchTab::PotatoTool
             | WorkbenchTab::Mimikatz
             | WorkbenchTab::NetRecon
-            | WorkbenchTab::Useradd => Self::PostExHub,
+            | WorkbenchTab::Useradd
+            | WorkbenchTab::ExternalTools => Self::PostExHub,
             WorkbenchTab::Audit | WorkbenchTab::Note => Self::AuditAndNote,
         }
     }
@@ -143,54 +144,6 @@ const AUDIT_NOTE_SUB_TABS: &[(WorkbenchTab, &str)] = &[
     (WorkbenchTab::Note, "目标笔记"),
 ];
 
-const POSTEX_JAVA_ORDER: &[(WorkbenchTab, &str)] = &[
-    (WorkbenchTab::CodeRunner, "代码执行"),
-    (WorkbenchTab::JavaTools, "Java 工具"),
-    (WorkbenchTab::JvmChildProcess, "JVM 子进程"),
-    (WorkbenchTab::MemshellInjector, "内存马注入"),
-    (WorkbenchTab::MemorySpider, "内存凭据"),
-    (WorkbenchTab::CSharpTools, "C# 工具"),
-    (WorkbenchTab::BofLoader, "BOF 加载"),
-    (WorkbenchTab::ReflectiveDll, "反射 DLL"),
-    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
-    (WorkbenchTab::PotatoTool, "土豆提权"),
-    (WorkbenchTab::Mimikatz, "Mimikatz"),
-    (WorkbenchTab::NetRecon, "内网信息获取"),
-    (WorkbenchTab::Useradd, "useradd"),
-];
-
-const POSTEX_DOTNET_ORDER: &[(WorkbenchTab, &str)] = &[
-    (WorkbenchTab::CSharpTools, "C# 工具"),
-    (WorkbenchTab::CodeRunner, "代码执行"),
-    (WorkbenchTab::BofLoader, "BOF 加载"),
-    (WorkbenchTab::ReflectiveDll, "反射 DLL"),
-    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
-    (WorkbenchTab::MemorySpider, "内存凭据"),
-    (WorkbenchTab::MemshellInjector, "内存马注入"),
-    (WorkbenchTab::JavaTools, "Java 工具"),
-    (WorkbenchTab::JvmChildProcess, "JVM 子进程"),
-    (WorkbenchTab::PotatoTool, "土豆提权"),
-    (WorkbenchTab::Mimikatz, "Mimikatz"),
-    (WorkbenchTab::NetRecon, "内网信息获取"),
-    (WorkbenchTab::Useradd, "useradd"),
-];
-
-const POSTEX_DEFAULT_ORDER: &[(WorkbenchTab, &str)] = &[
-    (WorkbenchTab::CodeRunner, "代码执行"),
-    (WorkbenchTab::BofLoader, "BOF 加载"),
-    (WorkbenchTab::ReflectiveDll, "反射 DLL"),
-    (WorkbenchTab::ShellcodeLoader, "Shellcode 加载"),
-    (WorkbenchTab::MemshellInjector, "内存马注入"),
-    (WorkbenchTab::MemorySpider, "内存凭据"),
-    (WorkbenchTab::JavaTools, "Java 工具"),
-    (WorkbenchTab::JvmChildProcess, "JVM 子进程"),
-    (WorkbenchTab::CSharpTools, "C# 工具"),
-    (WorkbenchTab::PotatoTool, "土豆提权"),
-    (WorkbenchTab::Mimikatz, "Mimikatz"),
-    (WorkbenchTab::NetRecon, "内网信息获取"),
-    (WorkbenchTab::Useradd, "useradd"),
-];
-
 const GROUP_SHORTCUT_KEYS: [(Key, TopWorkbenchGroup); 9] = [
     (Key::Num1, TopWorkbenchGroup::BaseInfo),
     (Key::Num2, TopWorkbenchGroup::CmdExec),
@@ -203,32 +156,14 @@ const GROUP_SHORTCUT_KEYS: [(Key, TopWorkbenchGroup); 9] = [
     (Key::Num9, TopWorkbenchGroup::AuditAndNote),
 ];
 
+/// Post-exploitation tools for the runtime, derived from the family plugin registry
+/// (`ws_family` capabilities + `ui::plugins` render plugs). Unsupported tools are not
+/// part of this list at all.
 fn postex_items_for_runtime(runtime_lower: &str) -> Vec<(WorkbenchTab, &'static str)> {
-    if runtime_lower.contains("java") || runtime_lower.contains("jsp") {
-        POSTEX_JAVA_ORDER.to_vec()
-    } else if runtime_lower.contains("dotnet")
-        || runtime_lower.contains("net_framework")
-        || runtime_lower.contains("netframework")
-        || runtime_lower.contains("csharp")
-        || runtime_lower.contains("aspx")
-    {
-        // .NET targets use the C# runtime modules; JVM-only tools (classloader / jvm child
-        // process) do not apply there. The memshell tab is runtime-aware (Java Filter vs .NET VPP).
-        POSTEX_DOTNET_ORDER
-            .iter()
-            .copied()
-            .filter(|(tab, _)| !matches!(tab, WorkbenchTab::JvmChildProcess))
-            .map(|(tab, label)| {
-                if tab == WorkbenchTab::JavaTools {
-                    (tab, "屏幕/杀软")
-                } else {
-                    (tab, label)
-                }
-            })
-            .collect()
-    } else {
-        POSTEX_DEFAULT_ORDER.to_vec()
-    }
+    crate::ui::plugins::tools_for_runtime(runtime_lower)
+        .into_iter()
+        .map(|tool| (tool.tab, tool.title))
+        .collect()
 }
 
 fn consume_primary_shortcut(input: &mut egui::InputState, with_shift: bool, key: Key) -> bool {
@@ -824,7 +759,10 @@ fn render_postex_hub(
     state: &mut DesktopAppState,
 ) {
     let palette = state.palette();
-    let items = postex_items_for_runtime(runtime_lower);
+    let mut items = postex_items_for_runtime(runtime_lower);
+    if crate::ui::plugins::external::available_for_target(state, shell_id) {
+        items.push((WorkbenchTab::ExternalTools, "外部插件"));
+    }
     let primary_count = 6usize.min(items.len());
 
     let avail_w = ui.available_width();
@@ -949,20 +887,18 @@ fn render_active_module(
         WorkbenchTab::Tunnels => tunnels::render(ui, shell_id, state),
         WorkbenchTab::PortForward => port_forward::render(ui, shell_id, state),
         WorkbenchTab::Repeater => repeater::render(ui, shell_id, state),
-        WorkbenchTab::CodeRunner => code_runner::render(ui, shell_id, state),
-        WorkbenchTab::JavaTools => runtime_tools::render_java(ui, shell_id, state),
-        WorkbenchTab::JvmChildProcess => runtime_tools::render_jvm_process(ui, shell_id, state),
-        WorkbenchTab::CSharpTools => runtime_tools::render_csharp(ui, shell_id, state),
-        WorkbenchTab::BofLoader => post_ex::render_bof(ui, shell_id, state),
-        WorkbenchTab::ReflectiveDll => post_ex::render_reflective_dll(ui, shell_id, state),
-        WorkbenchTab::ShellcodeLoader => post_ex::render_shellcode(ui, shell_id, state),
-        WorkbenchTab::MemshellInjector => post_ex::render_memshell_injector(ui, shell_id, state),
-        WorkbenchTab::MemorySpider => post_ex::render_memory_spider(ui, shell_id, state),
-        WorkbenchTab::PotatoTool => post_ex::render_potato(ui, shell_id, state),
-        WorkbenchTab::Mimikatz => post_ex::render_mimikatz(ui, shell_id, state),
-        WorkbenchTab::NetRecon => post_ex::render_netrecon(ui, shell_id, state),
-        WorkbenchTab::Useradd => post_ex::render_useradd(ui, shell_id, state),
         WorkbenchTab::Audit => audit::render(ui, shell_id, state),
+        WorkbenchTab::ExternalTools => crate::ui::plugins::external::render(ui, shell_id, state),
+        // Post-exploitation tool tabs are owned by `ui::plugins` family UI plugins.
+        other => {
+            if !crate::ui::plugins::render_tool(ui, shell_id, other, state) {
+                ui.label(
+                    RichText::new("当前运行时未注册该插件")
+                        .size(metrics::FONT_SM)
+                        .color(state.palette().text_muted),
+                );
+            }
+        }
     }
 }
 

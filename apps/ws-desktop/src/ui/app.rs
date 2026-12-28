@@ -108,6 +108,17 @@ impl CliLaunchArgs {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellFormLoadKind {
+    Edit,
+    Clone,
+}
+
+struct ShellFormLoad {
+    kind: ShellFormLoadKind,
+    rx: PendingResult<ShellProfile>,
+}
+
 struct PendingInlineTest {
     shell_id: String,
     origin: ModalOwner,
@@ -123,10 +134,10 @@ pub struct DesktopApp {
     window_icon: Option<Arc<egui::IconData>>,
     viewport_positions: HashMap<egui::ViewportId, egui::Pos2>,
     viewport_themes: HashMap<egui::ViewportId, ThemeMode>,
+    root_hwnd: Option<isize>,
 
     shell_form_modal: Option<ShellFormModal>,
     shell_form_focus_requested: bool,
-    shell_form_cascade: usize,
     test_modal: Option<TestModalState>,
     delete_modal: Option<DeleteConfirmModal>,
     zip_modal: Option<ZipModalState>,
@@ -139,6 +150,9 @@ pub struct DesktopApp {
     pending_close_shell: Option<(String, ModalOwner, PendingResult<bool>)>,
     pending_theme_save: Option<PendingResult<()>>,
     pending_imports: Vec<PendingResult<PublicShellProfile>>,
+    pending_shell_form_load: Option<ShellFormLoad>,
+    pending_share_link: Option<PendingResult<String>>,
+    pending_import_link: Option<PendingResult<ShellProfile>>,
 }
 
 impl DesktopApp {
@@ -203,9 +217,9 @@ impl DesktopApp {
             window_icon,
             viewport_positions: HashMap::new(),
             viewport_themes: HashMap::new(),
+            root_hwnd: None,
             shell_form_modal,
             shell_form_focus_requested,
-            shell_form_cascade: 0,
             test_modal: None,
             delete_modal: None,
             zip_modal: None,
@@ -217,6 +231,9 @@ impl DesktopApp {
             pending_close_shell: None,
             pending_theme_save: None,
             pending_imports: Vec::new(),
+            pending_shell_form_load: None,
+            pending_share_link: None,
+            pending_import_link: None,
         }
     }
 
@@ -323,21 +340,34 @@ impl DesktopApp {
         }
     }
 
-    fn cascade_position_for(
+    fn centered_position_for(
         &mut self,
         root_ctx: &egui::Context,
         vp_id: egui::ViewportId,
-        cascade_index: usize,
+        size: [f32; 2],
     ) -> egui::Pos2 {
         if let Some(pos) = self.viewport_positions.get(&vp_id).copied() {
             return pos;
         }
-        let base = root_ctx
-            .input(|i| i.viewport().outer_rect)
-            .map(|r| r.min)
-            .unwrap_or(egui::pos2(96.0, 56.0));
-        let step = (cascade_index % 6) as f32;
-        let pos = egui::pos2(base.x + 48.0 + step * 32.0, base.y + 36.0 + step * 28.0);
+        let (outer, monitor) = root_ctx.input(|i| {
+            let vp = i.viewport();
+            (vp.outer_rect, vp.monitor_size)
+        });
+        let center = outer
+            .map(|r| r.center())
+            .unwrap_or_else(|| root_ctx.screen_rect().center());
+        let mut pos = egui::pos2(center.x - size[0] * 0.5, center.y - size[1] * 0.5);
+        if let Some(mon) = monitor {
+            let main_visible = outer
+                .map(|r| r.min.x >= 0.0 && r.min.y >= 0.0 && center.x >= 0.0 && center.y >= 0.0)
+                .unwrap_or(true);
+            if main_visible {
+                let max_x = (mon.x - size[0]).max(0.0);
+                let max_y = (mon.y - size[1]).max(0.0);
+                pos.x = pos.x.clamp(0.0, max_x);
+                pos.y = pos.y.clamp(0.0, max_y);
+            }
+        }
         self.viewport_positions.insert(vp_id, pos);
         pos
     }
@@ -419,6 +449,53 @@ impl DesktopApp {
                     }
                     self.state.toast_error(msg);
                 }
+            }
+        }
+
+        if let Some(res) = PendingResult::poll_slot(&mut self.pending_share_link) {
+            match res {
+                Ok(link) => {
+                    ctx.copy_text(link.clone());
+                    let preview: String = link.chars().take(48).collect();
+                    self.state
+                        .toast_success(format!("已复制分享链接: {preview}..."));
+                    self.state
+                        .push_log(LogLevel::Info, "已生成并复制目标分享链接".to_string());
+                }
+                Err(e) => self.state.toast_error(format!("生成分享链接失败: {e}")),
+            }
+        }
+        if let Some(res) = PendingResult::poll_slot(&mut self.pending_import_link) {
+            match res {
+                Ok(profile) => {
+                    let mut modal = ShellFormModal::from_existing(&profile);
+                    modal.is_edit = false;
+                    modal.id.clear();
+                    if modal.remark.trim().is_empty() {
+                        modal.remark = "分享目标".to_string();
+                    }
+                    // A C2 profile embedded in the link may have been created; refresh list.
+                    self.state.pending_c2_profiles = None;
+                    self.open_new_shell_form(modal, ctx);
+                    self.state.toast_info("已解析分享链接，确认参数后保存目标");
+                }
+                Err(e) => self.state.toast_error(format!("导入分享链接失败: {e}")),
+            }
+        }
+
+        if let Some(mut load) = self.pending_shell_form_load.take() {
+            match load.rx.try_recv() {
+                Some(Ok(profile)) => {
+                    let modal = match load.kind {
+                        ShellFormLoadKind::Edit => ShellFormModal::from_existing(&profile),
+                        ShellFormLoadKind::Clone => ShellFormModal::from_clone(&profile),
+                    };
+                    self.shell_form_modal = Some(modal);
+                    self.shell_form_focus_requested = true;
+                    ctx.request_repaint();
+                }
+                Some(Err(e)) => self.state.toast_error(format!("加载目标配置失败: {e}")),
+                None => self.pending_shell_form_load = Some(load),
             }
         }
 
@@ -717,6 +794,10 @@ impl DesktopApp {
                     ctx.request_repaint();
                 }
                 UiEvent::OpenTool(kind) => {
+                    let was_open = self.state.is_tool_window_open(kind);
+                    if kind == ToolWindowKind::Generator && !was_open {
+                        crate::ui::pages::generator::clear_generation_result(&mut self.state);
+                    }
                     self.state.open_tool(kind);
                     match kind {
                         ToolWindowKind::AuditTasks => {
@@ -739,6 +820,14 @@ impl DesktopApp {
                 }
                 UiEvent::CloseTab(id) => {
                     self.state.close_tab(&id);
+                    ctx.request_repaint();
+                }
+                UiEvent::CopyShellLink(id) => {
+                    self.pending_share_link = Some(self.state.backend.share_shell_link(id.clone()));
+                    ctx.request_repaint();
+                }
+                UiEvent::ImportShellLink(link) => {
+                    self.pending_import_link = Some(self.state.backend.import_shell_link(link));
                     ctx.request_repaint();
                 }
                 UiEvent::CloseTargetWindow(shell_id) => {
@@ -803,12 +892,13 @@ impl DesktopApp {
                 UiEvent::OpenEditShellModal(id) => {
                     if self.state.pending_c2_profiles.is_none() {
                         self.state.pending_c2_profiles =
-                            Some(self.state.backend.list_c2_profiles());
+                            Some(self.state.backend.list_available_c2_profiles());
                     }
-                    if let Some(profile) = self.state.find_shell(&id).cloned() {
-                        self.shell_form_modal = Some(ShellFormModal::from_existing(&profile));
-                        self.shell_form_focus_requested = true;
-                        self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
+                    if self.state.find_shell(&id).is_some() {
+                        self.pending_shell_form_load = Some(ShellFormLoad {
+                            kind: ShellFormLoadKind::Edit,
+                            rx: self.state.backend.get_shell_full(id),
+                        });
                         ctx.request_repaint();
                     } else {
                         self.state.toast_warning("未找到目标配置");
@@ -817,12 +907,13 @@ impl DesktopApp {
                 UiEvent::OpenCloneShellModal(id) => {
                     if self.state.pending_c2_profiles.is_none() {
                         self.state.pending_c2_profiles =
-                            Some(self.state.backend.list_c2_profiles());
+                            Some(self.state.backend.list_available_c2_profiles());
                     }
-                    if let Some(profile) = self.state.find_shell(&id).cloned() {
-                        self.shell_form_modal = Some(ShellFormModal::from_clone(&profile));
-                        self.shell_form_focus_requested = true;
-                        self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
+                    if self.state.find_shell(&id).is_some() {
+                        self.pending_shell_form_load = Some(ShellFormLoad {
+                            kind: ShellFormLoadKind::Clone,
+                            rx: self.state.backend.get_shell_full(id),
+                        });
                         ctx.request_repaint();
                     } else {
                         self.state.toast_warning("未找到要复制的目标配置");
@@ -953,7 +1044,8 @@ impl DesktopApp {
                     self.state.pending_health = Some(self.state.backend.health());
                 }
                 UiEvent::RefreshC2Profiles => {
-                    self.state.pending_c2_profiles = Some(self.state.backend.list_c2_profiles());
+                    self.state.pending_c2_profiles =
+                        Some(self.state.backend.list_available_c2_profiles());
                 }
                 UiEvent::RefreshPlugins => {
                     self.state.pending_plugins = Some(self.state.backend.list_plugins());
@@ -975,7 +1067,7 @@ impl DesktopApp {
 
     fn open_new_shell_form(&mut self, mut modal: ShellFormModal, ctx: &egui::Context) {
         if self.state.pending_c2_profiles.is_none() {
-            self.state.pending_c2_profiles = Some(self.state.backend.list_c2_profiles());
+            self.state.pending_c2_profiles = Some(self.state.backend.list_available_c2_profiles());
         }
         if modal.c2_profile.is_empty() {
             if let Some(first) = self.state.c2_profiles.first() {
@@ -984,7 +1076,6 @@ impl DesktopApp {
         }
         self.shell_form_modal = Some(modal);
         self.shell_form_focus_requested = true;
-        self.shell_form_cascade = self.shell_form_cascade.wrapping_add(1);
         ctx.request_repaint();
     }
 
@@ -1233,6 +1324,29 @@ impl DesktopApp {
         if open_shortcuts {
             self.state.emit_event(UiEvent::OpenShortcutsModal);
         }
+
+        // Share links: Ctrl+C copies the selected target's wsnext://shell/... link,
+        // Ctrl+V (or pasting into the main window) imports one into the create dialog.
+        if !text_focused {
+            let (copy_event, pasted) = ctx.input(|i| {
+                let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+                let pasted = i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(text) => Some(text.clone()),
+                    _ => None,
+                });
+                (copy, pasted)
+            });
+            if copy_event {
+                if let Some(id) = self.state.selected_shell_id.clone() {
+                    self.state.emit_event(UiEvent::CopyShellLink(id));
+                }
+            }
+            if let Some(text) = pasted {
+                if text.contains("wsnext://shell/") {
+                    self.state.emit_event(UiEvent::ImportShellLink(text));
+                }
+            }
+        }
     }
 
     fn system_theme_for(mode: ThemeMode) -> egui::SystemTheme {
@@ -1336,7 +1450,7 @@ impl DesktopApp {
             };
             win_entry.title = self.state.target_window_title(&shell_id);
             let vp_id = egui::ViewportId::from_hash_of(("target_window", &shell_id));
-            let pos = self.cascade_position_for(root_ctx, vp_id, win_entry.cascade_index);
+            let pos = self.centered_position_for(root_ctx, vp_id, [1240.0, 820.0]);
             let mut builder = egui::ViewportBuilder::default()
                 .with_title(win_entry.title.clone())
                 .with_inner_size([1240.0, 820.0])
@@ -1593,11 +1707,11 @@ impl DesktopApp {
     fn render_tool_viewports(&mut self, root_ctx: &egui::Context) {
         let kinds: Vec<ToolWindowKind> = self.state.open_tool_windows.keys().copied().collect();
         for kind in kinds {
-            let Some(win_entry) = self.state.open_tool_windows.get(&kind).cloned() else {
+            let Some(_win_entry) = self.state.open_tool_windows.get(&kind).cloned() else {
                 continue;
             };
             let vp_id = egui::ViewportId::from_hash_of(("tool_window", kind));
-            let pos = self.cascade_position_for(root_ctx, vp_id, win_entry.cascade_index);
+            let pos = self.centered_position_for(root_ctx, vp_id, kind.default_size());
             let mut builder = egui::ViewportBuilder::default()
                 .with_title(kind.window_title())
                 .with_inner_size(kind.default_size())
@@ -1712,8 +1826,15 @@ impl DesktopApp {
 }
 
 impl eframe::App for DesktopApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.root_hwnd = crate::ui::window_chrome::root_hwnd(frame);
         self.render_ui(ctx);
+        if !self.state.open_target_windows.is_empty()
+            || !self.state.open_tool_windows.is_empty()
+            || self.shell_form_modal.is_some()
+        {
+            crate::ui::window_chrome::hide_secondary_windows_from_switcher(self.root_hwnd);
+        }
     }
 }
 
@@ -2010,11 +2131,11 @@ impl DesktopApp {
         } else {
             "Genshin Impact — 新建目标"
         };
-        let pos = self.cascade_position_for(root_ctx, vp_id, self.shell_form_cascade);
+        let pos = self.centered_position_for(root_ctx, vp_id, [580.0, 620.0]);
         let mut builder = egui::ViewportBuilder::default()
             .with_title(title)
-            .with_inner_size([560.0, 388.0])
-            .with_min_inner_size([500.0, 356.0])
+            .with_inner_size([580.0, 620.0])
+            .with_min_inner_size([520.0, 440.0])
             .with_resizable(true)
             .with_position(pos);
         if let Some(icon) = &self.window_icon {
@@ -2077,8 +2198,8 @@ impl DesktopApp {
                         .order(egui::Order::Middle)
                         .collapsible(false)
                         .resizable(true)
-                        .default_size([560.0, 388.0])
-                        .min_size([500.0, 356.0])
+                        .default_size([580.0, 600.0])
+                        .min_size([520.0, 440.0])
                         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                         .frame(
                             egui::Frame::window(&vp_ctx.style())
@@ -2164,7 +2285,7 @@ impl DesktopApp {
             submit_save = true;
         }
         if actions.refresh_c2_profiles {
-            self.state.pending_c2_profiles = Some(self.state.backend.list_c2_profiles());
+            self.state.pending_c2_profiles = Some(self.state.backend.list_available_c2_profiles());
             root_ctx.request_repaint();
         }
         if actions.open_profiles_tool {
@@ -2229,8 +2350,7 @@ impl DesktopApp {
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     for (tab, label) in [
-                        (ShellFormTab::Core, "核心连接"),
-                        (ShellFormTab::Network, "网络与传输"),
+                        (ShellFormTab::Core, "基础配置"),
                         (ShellFormTab::Extra, "请求与附加"),
                     ] {
                         let resp = underline_tab(ui, palette, label, modal.tab == tab);
@@ -2525,24 +2645,14 @@ impl DesktopApp {
                                         let pw_edit = ui.add_sized(
                                             egui::vec2(input_w, metrics::CONTROL_H),
                                             egui::TextEdit::singleline(&mut modal.password)
-                                                .password(!modal.show_secrets)
                                                 .vertical_align(egui::Align::Center)
-                                                .hint_text(if modal.has_password {
-                                                    "已存储，留空保持"
-                                                } else {
-                                                    "连接鉴权密码"
-                                                }),
+                                                .hint_text("连接鉴权密码"),
                                         );
                                         if pw_edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                         {
                                             actions.enter_in_singleline = true;
                                         }
-                                        secret_visibility_button(
-                                            ui,
-                                            palette,
-                                            &mut modal.show_secrets,
-                                        );
                                         if ui
                                             .add_sized(
                                                 egui::vec2(rand_w, metrics::CONTROL_H),
@@ -2571,24 +2681,14 @@ impl DesktopApp {
                                         let sk_edit = ui.add_sized(
                                             egui::vec2(input_w, metrics::CONTROL_H),
                                             egui::TextEdit::singleline(&mut modal.secret_key)
-                                                .password(!modal.show_secrets)
                                                 .vertical_align(egui::Align::Center)
-                                                .hint_text(if modal.has_secret_key {
-                                                    "已存储，留空保持"
-                                                } else {
-                                                    "16 字符密钥"
-                                                }),
+                                                .hint_text("16 字符密钥"),
                                         );
                                         if sk_edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                         {
                                             actions.enter_in_singleline = true;
                                         }
-                                        secret_visibility_button(
-                                            ui,
-                                            palette,
-                                            &mut modal.show_secrets,
-                                        );
                                         if ui
                                             .add_sized(
                                                 egui::vec2(rand_w, metrics::CONTROL_H),
@@ -2640,8 +2740,15 @@ impl DesktopApp {
                                 );
                                 ui.end_row();
                             });
-                    }
-                    ShellFormTab::Network => {
+
+                        ui.add_space(8.0);
+                        hline(ui, palette);
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("网络与传输")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
                         egui::Grid::new("shell_form_network_grid")
                             .num_columns(2)
                             .striped(false)
@@ -2741,19 +2848,10 @@ impl DesktopApp {
                                                 egui::TextEdit::singleline(
                                                     &mut modal.proxy_password,
                                                 )
-                                                .password(!modal.show_secrets)
                                                 .vertical_align(egui::Align::Center)
-                                                .hint_text(if modal.has_proxy_creds {
-                                                    "已存储，留空保持"
-                                                } else {
-                                                    "密码（可选）"
-                                                }),
+                                                .hint_text("密码（可选）"),
                                             );
-                                            secret_visibility_button(
-                                                ui,
-                                                palette,
-                                                &mut modal.show_secrets,
-                                            );
+
                                         },
                                     );
                                     ui.end_row();
@@ -3638,7 +3736,6 @@ impl DesktopApp {
 enum ShellFormTab {
     #[default]
     Core,
-    Network,
     Extra,
 }
 
@@ -3662,16 +3759,12 @@ struct ShellFormModal {
     c2_profile: String,
     password: String,
     secret_key: String,
-    has_password: bool,
-    has_secret_key: bool,
-    show_secrets: bool,
     proxy_kind: String,
     proxy_host: String,
     proxy_port: u16,
     proxy_username: String,
     proxy_password: String,
     proxy_error: Option<String>,
-    has_proxy_creds: bool,
     headers_text: String,
     connect_ms: u64,
     read_ms: u64,
@@ -3707,16 +3800,12 @@ impl ShellFormModal {
             c2_profile: def.c2_profile,
             password: String::new(),
             secret_key: String::new(),
-            has_password: false,
-            has_secret_key: false,
-            show_secrets: false,
             proxy_kind: def.proxy.kind,
             proxy_host: def.proxy.host,
             proxy_port: def.proxy.port,
             proxy_username: def.proxy.username,
             proxy_password: String::new(),
             proxy_error: None,
-            has_proxy_creds: false,
             headers_text: default_browser_headers_text(),
             connect_ms: 10_000,
             read_ms: 60_000,
@@ -3737,7 +3826,7 @@ impl ShellFormModal {
         }
     }
 
-    fn from_existing(p: &PublicShellProfile) -> Self {
+    fn from_existing(p: &ShellProfile) -> Self {
         let headers_text = if p.headers.is_empty() {
             default_browser_headers_text()
         } else {
@@ -3764,18 +3853,14 @@ impl ShellFormModal {
             runtime_touched: true,
             encoding: p.encoding,
             c2_profile: p.c2_profile.clone(),
-            password: String::new(),
-            secret_key: String::new(),
-            has_password: p.auth.has_password,
-            has_secret_key: p.auth.has_secret_key,
-            show_secrets: false,
+            password: p.auth.password.clone(),
+            secret_key: p.auth.secret_key.clone(),
             proxy_kind: p.proxy.kind.clone(),
             proxy_host: p.proxy.host.clone(),
             proxy_port: p.proxy.port,
             proxy_username: p.proxy.username.clone(),
-            proxy_password: String::new(),
+            proxy_password: p.proxy.password.clone(),
             proxy_error: None,
-            has_proxy_creds: p.proxy.has_credentials,
             headers_text,
             connect_ms: p.timeouts.connect_ms,
             read_ms: p.timeouts.read_ms,
@@ -3796,13 +3881,10 @@ impl ShellFormModal {
         }
     }
 
-    fn from_clone(p: &PublicShellProfile) -> Self {
+    fn from_clone(p: &ShellProfile) -> Self {
         let mut modal = Self::from_existing(p);
         modal.is_edit = false;
         modal.id.clear();
-        modal.has_password = false;
-        modal.has_secret_key = false;
-        modal.has_proxy_creds = false;
         let base = if !p.remark.trim().is_empty() {
             p.remark.trim()
         } else {
@@ -3839,8 +3921,9 @@ impl ShellFormModal {
 
     fn tab_has_error(&self, tab: ShellFormTab) -> bool {
         match tab {
-            ShellFormTab::Core => self.url_error.is_some() || self.c2_error.is_some(),
-            ShellFormTab::Network => self.proxy_error.is_some(),
+            ShellFormTab::Core => {
+                self.url_error.is_some() || self.c2_error.is_some() || self.proxy_error.is_some()
+            }
             ShellFormTab::Extra => false,
         }
     }
@@ -3869,10 +3952,8 @@ impl ShellFormModal {
     }
 
     fn first_invalid_tab(&self) -> ShellFormTab {
-        if self.url_error.is_some() || self.c2_error.is_some() {
+        if self.url_error.is_some() || self.c2_error.is_some() || self.proxy_error.is_some() {
             ShellFormTab::Core
-        } else if self.proxy_error.is_some() {
-            ShellFormTab::Network
         } else {
             self.tab
         }
@@ -4017,55 +4098,6 @@ fn apply_default_browser_headers(headers_text: &mut String) {
         .collect();
     out.append(&mut custom);
     *headers_text = out.join("\n");
-}
-
-fn secret_visibility_button(ui: &mut egui::Ui, palette: &Palette, visible: &mut bool) {
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::Vec2::splat(metrics::CONTROL_H), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        if resp.hovered() {
-            ui.painter().rect_filled(
-                rect,
-                egui::CornerRadius::same(metrics::RADIUS_CTRL),
-                palette.bg_hover,
-            );
-        }
-        let fg = if resp.hovered() || *visible {
-            palette.text_primary
-        } else {
-            palette.text_muted
-        };
-        let stroke = egui::Stroke::new(metrics::STROKE_ICON, fg);
-        let c = rect.center();
-        let rx = 6.0;
-        let ry = 3.6;
-        let left = egui::pos2(c.x - rx, c.y);
-        let right = egui::pos2(c.x + rx, c.y);
-        let top = egui::pos2(c.x, c.y - ry);
-        let bottom = egui::pos2(c.x, c.y + ry);
-        ui.painter().line_segment([left, top], stroke);
-        ui.painter().line_segment([top, right], stroke);
-        ui.painter().line_segment([left, bottom], stroke);
-        ui.painter().line_segment([bottom, right], stroke);
-        ui.painter().circle_filled(c, 1.8, fg);
-        if !*visible {
-            ui.painter().line_segment(
-                [
-                    egui::pos2(c.x - 5.2, c.y + 4.8),
-                    egui::pos2(c.x + 5.2, c.y - 4.8),
-                ],
-                stroke,
-            );
-        }
-    }
-    let tip = if *visible {
-        "隐藏密钥明文"
-    } else {
-        "显示密钥明文"
-    };
-    if resp.on_hover_text(tip).clicked() {
-        *visible = !*visible;
-    }
 }
 
 fn random_token(len: usize) -> String {
@@ -4395,27 +4427,34 @@ BAZ=qux"
 
         // 2. from_clone & new_prefilled
         let backend = BackendHandle::new_in_memory().expect("in-memory backend");
+        let full = ShellProfile {
+            url: "http://127.0.0.1:8080/demo.jsp".into(),
+            runtime: RuntimeKind::Java,
+            c2_profile: "default_json".into(),
+            remark: "prod-tomcat".into(),
+            auth: ShellAuth {
+                password: "p@ss".into(),
+                secret_key: "sec-0123456789ab".into(),
+                runtime_key: String::new(),
+            },
+            ..Default::default()
+        };
         let saved = backend
-            .save_shell(ShellProfile {
-                url: "http://127.0.0.1:8080/demo.jsp".into(),
-                runtime: RuntimeKind::Java,
-                c2_profile: "default_json".into(),
-                remark: "prod-tomcat".into(),
-                ..Default::default()
-            })
+            .save_shell(full.clone())
             .wait_blocking()
             .expect("save shell");
 
-        let cloned = ShellFormModal::from_clone(&saved);
+        let cloned = ShellFormModal::from_clone(&full);
         assert!(!cloned.is_edit);
         assert!(cloned.id.is_empty());
         assert_eq!(cloned.remark, "prod-tomcat (副本)");
         assert_eq!(cloned.url, saved.url);
         assert_eq!(cloned.runtime, RuntimeKind::Java);
-        assert!(!cloned.has_password);
-        assert!(!cloned.has_secret_key);
+        // Clone/edit forms show the real secrets (no blank + hidden placeholder).
+        assert_eq!(cloned.password, "p@ss");
+        assert_eq!(cloned.secret_key, "sec-0123456789ab");
 
-        let mut no_remark = saved.clone();
+        let mut no_remark = full.clone();
         no_remark.remark.clear();
         let cloned_no_remark = ShellFormModal::from_clone(&no_remark);
         assert_eq!(
@@ -4435,23 +4474,19 @@ BAZ=qux"
         assert_eq!(prefilled.runtime, RuntimeKind::Php);
         assert!(!prefilled.runtime_touched);
 
-        // 3. Headless render of all 3 tabs in Dark & Light at 560x500 with zero horizontal overflow
+        // 3. Headless render of both tabs in Dark & Light at 560x500 with zero horizontal overflow
         let c2_profiles = vec!["default_json".to_string(), "stealth_form".to_string()];
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let ctx = egui::Context::default();
             apply_theme(&ctx, mode);
             let palette = crate::ui::theme::palette(mode);
-            let mut modal = ShellFormModal::from_clone(&saved);
+            let mut modal = ShellFormModal::from_clone(&full);
             modal.proxy_kind = "socks5".to_string();
             modal.proxy_host = "127.0.0.1".to_string();
             modal.proxy_port = 1080;
             modal.headers_text = "User-Agent: custom\nInvalidHeaderLine".to_string();
 
-            for tab in [
-                ShellFormTab::Core,
-                ShellFormTab::Network,
-                ShellFormTab::Extra,
-            ] {
+            for tab in [ShellFormTab::Core, ShellFormTab::Extra] {
                 modal.tab = tab;
                 let mut max_right = 0.0_f32;
                 let input = egui::RawInput {

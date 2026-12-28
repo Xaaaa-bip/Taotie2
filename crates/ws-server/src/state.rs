@@ -315,7 +315,12 @@ mod tests {
         let names = generator.template_names();
         assert_eq!(
             names,
-            vec!["wsnext/csharp/payload.tpl", "wsnext/java/payload.tpl"]
+            vec![
+                "wsnext/csharp/payload.tpl",
+                "wsnext/java/memshell/payload.tpl",
+                "wsnext/java/payload.tpl",
+                "wsnext/net_core/payload.tpl"
+            ]
         );
     }
 }

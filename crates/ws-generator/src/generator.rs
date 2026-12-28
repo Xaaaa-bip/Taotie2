@@ -21,6 +21,9 @@ pub struct GenerateOutput {
     pub bytes: Vec<u8>,
     pub filename: String,
     pub warnings: Vec<String>,
+    /// Extra generation metadata shown in the UI (label, value), e.g. memshell
+    /// request path, component name, trigger header and runtime key.
+    pub info: Vec<(String, String)>,
 }
 
 /// Template registry + generation pipeline (`template -> binary patch -> output`).
@@ -73,6 +76,14 @@ impl GeneratorService {
         svc.register_template(
             "wsnext/csharp/payload.tpl",
             include_bytes!("../../../assets/templates/wsnext/csharp/payload.tpl").to_vec(),
+        );
+        svc.register_template(
+            "wsnext/net_core/payload.tpl",
+            include_bytes!("../../../assets/templates/wsnext/net_core/payload.tpl").to_vec(),
+        );
+        svc.register_template(
+            "wsnext/java/memshell/payload.tpl",
+            include_bytes!("../../../assets/templates/wsnext/java/memshell/payload.tpl").to_vec(),
         );
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -162,6 +173,17 @@ impl GeneratorService {
         csharp_obfuscate: Option<&crate::obfuscate::CSharpObfuscateOptions>,
         filename: Option<&str>,
     ) -> Result<GenerateOutput> {
+        if is_netcore_container(container) {
+            return crate::wsnext_netcore::render_netcore_payload(
+                None,
+                req_chain,
+                resp_chain,
+                key,
+                bind_key,
+                csharp_obfuscate,
+                filename,
+            );
+        }
         if is_csharp_container(container) {
             return crate::wsnext_csharp::render_csharp_payload_with_options(
                 container,
@@ -201,6 +223,17 @@ impl GeneratorService {
         csharp_obfuscate: Option<&crate::obfuscate::CSharpObfuscateOptions>,
         filename: Option<&str>,
     ) -> Result<GenerateOutput> {
+        if is_netcore_container(container) {
+            return crate::wsnext_netcore::render_netcore_payload(
+                Some(profile),
+                "",
+                "",
+                user_key,
+                user_bind_key,
+                csharp_obfuscate,
+                filename,
+            );
+        }
         if is_csharp_container(container) {
             return crate::wsnext_csharp::render_csharp_payload_with_options(
                 container,
@@ -271,6 +304,7 @@ impl GeneratorService {
             bytes,
             filename: out_name,
             warnings: Vec::new(),
+            info: Vec::new(),
         })
     }
 
@@ -317,6 +351,7 @@ impl GeneratorService {
             bytes,
             filename,
             warnings: Vec::new(),
+            info: Vec::new(),
         })
     }
 }
@@ -330,6 +365,13 @@ fn is_csharp_container(container: &str) -> bool {
             .as_str(),
         "aspx" | "ashx" | "asmx" | "soap"
     )
+}
+
+fn is_netcore_container(container: &str) -> bool {
+    container
+        .trim()
+        .trim_start_matches('.')
+        .eq_ignore_ascii_case("cshtml")
 }
 
 fn effective_runtime_key(runtime_key: &str) -> String {
@@ -419,7 +461,12 @@ mod tests {
         let names = svc.template_names();
         assert_eq!(
             names,
-            vec!["wsnext/csharp/payload.tpl", "wsnext/java/payload.tpl"]
+            vec![
+                "wsnext/csharp/payload.tpl",
+                "wsnext/java/memshell/payload.tpl",
+                "wsnext/java/payload.tpl",
+                "wsnext/net_core/payload.tpl"
+            ]
         );
         let vars = Vars::with_core_keys("0123456789abcdef", "bindpass", "RK_TEST")
             .set("globalCode", "// global")

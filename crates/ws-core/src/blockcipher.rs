@@ -3,7 +3,7 @@
 
 use aes::cipher::generic_array::GenericArray;
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
-use aes::{Aes128, Aes256};
+use aes::{Aes128, Aes192, Aes256};
 use md5::{Digest, Md5};
 
 use crate::{Result, WsError};
@@ -45,6 +45,7 @@ fn pkcs7_unpad(data: &[u8]) -> Result<Vec<u8>> {
 
 enum BlockCipher {
     A128(Box<Aes128>),
+    A192(Box<Aes192>),
     A256(Box<Aes256>),
 }
 
@@ -54,11 +55,14 @@ impl BlockCipher {
             16 => Ok(BlockCipher::A128(Box::new(
                 Aes128::new_from_slice(key).map_err(|e| WsError::Crypto(format!("{e:?}")))?,
             ))),
+            24 => Ok(BlockCipher::A192(Box::new(
+                Aes192::new_from_slice(key).map_err(|e| WsError::Crypto(format!("{e:?}")))?,
+            ))),
             32 => Ok(BlockCipher::A256(Box::new(
                 Aes256::new_from_slice(key).map_err(|e| WsError::Crypto(format!("{e:?}")))?,
             ))),
             n => Err(WsError::Crypto(format!(
-                "unsupported AES key length: {n} (need 16 or 32)"
+                "unsupported AES key length: {n} (need 16, 24 or 32)"
             ))),
         }
     }
@@ -67,6 +71,7 @@ impl BlockCipher {
         let ga = GenericArray::from_mut_slice(block);
         match self {
             BlockCipher::A128(c) => c.encrypt_block(ga),
+            BlockCipher::A192(c) => c.encrypt_block(ga),
             BlockCipher::A256(c) => c.encrypt_block(ga),
         }
     }
@@ -75,6 +80,7 @@ impl BlockCipher {
         let ga = GenericArray::from_mut_slice(block);
         match self {
             BlockCipher::A128(c) => c.decrypt_block(ga),
+            BlockCipher::A192(c) => c.decrypt_block(ga),
             BlockCipher::A256(c) => c.decrypt_block(ga),
         }
     }

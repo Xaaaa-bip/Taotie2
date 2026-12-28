@@ -148,6 +148,7 @@ pub struct Storage {
 impl Storage {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let conn = Connection::open(path).map_err(map_err)?;
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         let s = Self { conn };
         s.migrate()?;
         Ok(s)

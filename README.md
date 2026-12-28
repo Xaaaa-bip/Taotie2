@@ -10,8 +10,9 @@
   - `eframe` + `egui` 纯 Rust 界面，支持暗色 / 亮色主题、多目标独立窗口、工作台标签页、日志抽屉、任务与审计面板。
   - 无需 WebView、浏览器或额外运行时。
 - **多运行时支持**
-  - Java / JSP / JSPX：自研 `zq7kx` 运行时与模块，WSNP v1 协议。
+  - Java / JSP / JSPX：自研 `zq7kx` 运行时与模块，WSNP v1 协议；支持 Java 内存马注入（`filter` / `servlet` / `listener` / `valve` 等组件，含流量模板内存马）。
   - .NET Framework：`ASPX / ASHX / ASMX / SOAP` 动态加载器，`Kx7Qm` 核心与按需模块（`relay_core.dll` + `relay_m_*.dll`）。
+  - .NET Core：`cshtml`（ASP.NET Core Razor）载荷与 `relay_core.dll` + 23 个按需 `relay_m_*.dll` 模块。
   - 统一的操作模型：基础信息、命令执行、交互终端、文件管理、数据库、网络与隧道、代码执行、内存马、后渗透等。
 - **流量加密与 C2Profile**
   - 请求 / 响应可组合链：`xor`、`rc4`、`aes128`、`aes256`、`base64`、`hex`、`url`、`gzip`、`json`、`xml`、`form`、`datauri`、`pngidat`、`gifdata`、`pdfstream` 等。
@@ -21,12 +22,18 @@
   - 支持 C2Profile 驱动的请求 / 响应信道生成。
   - JSP 混淆处理器链；C# 代码混淆（默认开启）：字符串 Base64 解码、标识符 `\uXXXX` Unicode 转义、Unicode 空白插入、大小写混用与随机注释。
 - **后渗透与工作台模块**
-  - C# 运行时：屏幕截图、杀软识别、内存凭据扫描、SharpWeb 浏览器凭据、Mimikatz 封装、Potato 提权、Token 管理、进程注入（Ghosting / Herpaderping / Hollowing / Srunner / Inline）、LSASS 转储、RDP 配置、数据库提供程序加载等。
+  - C# / .NET Core 运行时：屏幕截图、杀软识别、内存凭据扫描、SharpWeb 浏览器凭据、Mimikatz 封装（Java / .NET 通用 Shellcode 注入）、Potato 提权、Token 管理、进程注入（Ghosting / Herpaderping / Hollowing / Scrunner / Inline）、LSASS 转储、RDP 配置、数据库提供程序加载、BOF / 反射 DLL / Shellcode / Mimikatz / SharpWeb / PolicyProbe / Presets 等。
   - Java 运行时：BOF / 反射 DLL / Shellcode 加载、内存马注入、ClassLoader、Token 管理、目标 JVM 进程管理等。
-  - 插件预设与通用后渗透编排。
-- **插件与自动化接口**
+  - 插件预设与通用后渗透编排；新增 OA 配置读取与 AES 解密插件 `oa.config.decrypt`（通过目标 shell 扫描配置、自动发现 AES key/iv 并解密字段或整份加密配置）。
+- **插件体系（运行时族 + 外部热加载）**
+  - `ws-family` 运行时族注册表：每个族（`java` / `csharp` / `net_core`）自带容器、加密链、运行时模块与工具清单；桌面侧栏/页签、生成器与运行时能力均按族自动过滤，不支持的模块不会出现。
+  - 外部插件热加载：插件目录 `%APPDATA%\ws-next\plugins\<id>\` 放入 `plugin.toml` 即可，支持 **sidecar**（任意语言，按行 JSON-RPC）与 **native cdylib**（`ws_plugin_call_v2` C ABI）两种入口；后台轮询目录变化并原子替换快照，支持启用/禁用、重载与插件管理页。
+  - 外部插件可通过宿主回调 `host.shell`（sidecar）或 `WsHostApi::shell_exec`（native）在目标 Shell 会话上执行 `file_list` / `file_read` / `cmd` 等操作；示例见 `examples/plugins/oa-config-decrypt/`（热加载 native 插件，扫描并解密目标上的 OA 配置文件）。
+- **自动化接口与桌面增强**
   - 内置插件注册表与任务管理。
   - CLI（`ws-cli`）、REST + WebSocket 服务（`ws-server`）、MCP Streamable HTTP 服务（`ws-mcp`）。
+  - 桌面端内嵌 MCP 服务（Streamable HTTP / SSE），支持工具开关、Token 管理，并可一键生成 Claude Code / Codex 配置。
+  - Shell 分享链接：主窗口选中目标 `Ctrl+C` 复制 `wsnext://shell/...` 链接，另一台客户端主窗口 `Ctrl+V` 直接导入预填新建目标；弹窗/目标窗口默认居中于主窗口。
 - **本地存储**
   - SQLite 仓储（默认 `%APPDATA%\ws-next\data.db`）、敏感字段加密、审计日志与旧库迁移。
 
@@ -44,13 +51,15 @@ Genshin Impact/
 │   ├── ws-transport/        # HTTP 传输、Cookie、重试与 SOAP
 │   ├── ws-runtime/          # Java / .NET 等运行时驱动（WSNP / Dotnet）
 │   ├── ws-shell/            # Shell 会话与统一操作集
-│   ├── ws-generator/        # Java/C# 载荷生成、混淆与模板处理
-│   ├── ws-plugin/           # 插件运行时与内置插件
+│   ├── ws-generator/        # Java / C# / .NET Core 载荷生成、混淆与模板处理
+│   ├── ws-family/           # 运行时族插件注册表（容器 / 加密 / 模块 / 工具）
+│   ├── ws-plugin/           # 内置插件、外部插件宿主（热加载）与任务管理
 │   ├── ws-storage/          # SQLite 仓储与审计
 │   ├── ws-server/           # REST + WebSocket 服务
 │   ├── ws-mcp/              # MCP 服务
 │   └── ws-cli/              # 命令行入口
 ├── assets/                  # 模板、运行时模块与源码、业务流量配置、后渗透资源
+├── examples/plugins/        # 外部插件示例（sidecar echo、热加载 native OA 配置解密）
 ├── Cargo.toml               # 工作区配置
 ├── Cargo.lock
 └── README.md
@@ -131,7 +140,7 @@ cargo run --manifest-path apps/ws-desktop/Cargo.toml
 - 用户名：`admin`
 - 密码：`admin123`
 
-启动后可在「载荷生成」页面选择 Java 或 C# 模板、配置流量模板与凭据、生成并保存载荷，再在「目标」中新建 Shell 连接。
+启动后可在「载荷生成」页面选择 Java / C# / .NET Core 模板、配置流量模板与凭据、生成并保存载荷，再在「目标」中新建 Shell 连接；顶栏「插件管理」可管理运行时族与热加载外部插件。
 
 ### CLI 生成载荷
 
@@ -143,6 +152,10 @@ ws.exe gen wsnext --container jsp --profile assets/profiles/business/biz_json_lo
 # C# ASPX（默认启用 C# 混淆）
 ws.exe gen wsnext --container aspx --profile assets/profiles/business/biz_json_log_report.yaml \
   --key 0123456789abcdef --pass your-bind-password --filename shell.aspx -o shell.aspx
+
+# .NET Core (.cshtml)
+ws.exe gen wsnext --container cshtml --profile assets/profiles/business/biz_json_log_report.yaml \
+  --key 0123456789abcdef --pass your-bind-password --filename shell.cshtml -o shell.cshtml
 
 # 查看全部 C#/Java 模板
 ws.exe gen list-templates

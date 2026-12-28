@@ -4,6 +4,7 @@ pub mod auth;
 pub mod bridge;
 pub mod files;
 pub mod generator;
+pub mod mcp;
 pub mod ops;
 pub mod plugins;
 pub mod profiles;

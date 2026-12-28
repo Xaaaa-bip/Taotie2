@@ -5,8 +5,10 @@ pub mod dotnet;
 pub mod file;
 pub mod java;
 pub mod module;
+pub mod netcore;
 pub mod network;
 pub mod nodejs;
+pub mod oa_config;
 pub mod post;
 pub mod system;
 pub mod utility;
@@ -19,8 +21,10 @@ pub use file::{
 };
 pub use java::{JavaInfoPlugin, JavaModulePlugin};
 pub use module::ModuleInvokePlugin;
+pub use netcore::{NetcoreInfoPlugin, NetcoreModulePlugin, NETCORE_MODULES};
 pub use network::{NetworkPortScanPlugin, NetworkTcpProbePlugin};
 pub use nodejs::{NodejsInfoPlugin, NodejsModulePlugin};
+pub use oa_config::OaConfigDecryptPlugin;
 pub use post::{
     AvScanPlugin, BofRunPlugin, PostPortScanPlugin, PostPresetPlugin, ProcessInjectPlugin,
     ReflectiveDllPlugin, ScreenCapturePlugin, ShellcodeLoadPlugin, Socks5ProxyPlugin,
@@ -127,6 +131,8 @@ pub fn builtin_plugins() -> Vec<Arc<dyn Plugin>> {
         Arc::new(JavaModulePlugin),
         Arc::new(DotnetInfoPlugin),
         Arc::new(DotnetModulePlugin),
+        Arc::new(NetcoreInfoPlugin),
+        Arc::new(NetcoreModulePlugin),
         Arc::new(NodejsInfoPlugin),
         Arc::new(NodejsModulePlugin),
         Arc::new(NetworkPortScanPlugin),
@@ -140,5 +146,6 @@ pub fn builtin_plugins() -> Vec<Arc<dyn Plugin>> {
         Arc::new(ProcessInjectPlugin),
         Arc::new(PostPresetPlugin),
         Arc::new(AvScanPlugin),
+        Arc::new(OaConfigDecryptPlugin),
     ]
 }

@@ -4,7 +4,7 @@
 
 pub mod java;
 
-pub use java::patch_java_class_utf8;
+pub use java::{patch_java_class_utf8, patch_java_class_utf8_resize};
 
 use ws_core::WsError;
 
@@ -83,6 +83,33 @@ mod tests {
         let tail = &cls[cls.len() - 16..];
         assert_eq!(&tail[..5], b"short");
         assert_eq!(&tail[5..], b"           ");
+    }
+
+    #[test]
+    fn java_patch_resize_grows_and_shrinks_utf8_entries() {
+        let cls = build_class(&[
+            "placeholder-a",
+            "keep",
+            "glutton-runtime-key",
+            "placeholder-b",
+        ]);
+        let (out, n) = patch_java_class_utf8_resize(
+            &cls,
+            &[
+                ("placeholder-a", "a-much-longer-replacement-value"),
+                ("glutton-runtime-key", "rk"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(n, 2);
+        assert!(out.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]));
+        let tail = &out[out.len() - 13..];
+        assert_eq!(tail, b"placeholder-b");
+        assert!(out
+            .windows(31)
+            .any(|w| w == b"a-much-longer-replacement-value"));
+        assert!(!out.windows(19).any(|w| w == b"glutton-runtime-key"));
+        assert!(out.windows(2).any(|w| w == b"rk"));
     }
 
     #[test]

@@ -112,14 +112,6 @@ fn runner_code_lang(language: &str) -> CodeLang {
     }
 }
 
-fn is_dotnet_runtime_lower(runtime_lower: &str) -> bool {
-    runtime_lower.contains("dotnet")
-        || runtime_lower.contains("net_framework")
-        || runtime_lower.contains("netframework")
-        || runtime_lower.contains("csharp")
-        || runtime_lower.contains("aspx")
-}
-
 fn build_run_request(st: &mut CodeRunnerState, is_dotnet: bool) -> Option<(String, Value)> {
     match st.mode {
         RunnerMode::CodeRunner => {
@@ -267,7 +259,24 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
         .find_shell(shell_id)
         .map(|s| format!("{:?}", s.runtime).to_ascii_lowercase())
         .unwrap_or_default();
-    let is_dotnet = is_dotnet_runtime_lower(&runtime_lower);
+    let family = ws_family::family_for_runtime(&runtime_lower);
+    let is_dotnet = family.is_some_and(|f| {
+        matches!(
+            f.id,
+            ws_family::FamilyId::CSharp | ws_family::FamilyId::NetCore
+        )
+    });
+    let modules: &[&str] = match family {
+        Some(f)
+            if matches!(
+                f.id,
+                ws_family::FamilyId::CSharp | ws_family::FamilyId::NetCore
+            ) =>
+        {
+            f.runtime_modules
+        }
+        _ => KNOWN_MODULES,
+    };
     if is_dotnet {
         let st = state
             .workbench_store
@@ -482,7 +491,7 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                                     .id_salt(("code_runner_scroll", shell_id))
                                     .max_height(260.0)
                                     .show(ui, |ui| {
-                                        for m in KNOWN_MODULES {
+                                        for m in modules {
                                             let selected = st.module_name == *m;
                                             if ui
                                                 .selectable_label(

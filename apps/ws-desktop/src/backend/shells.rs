@@ -3,6 +3,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use ws_core::model::{RuntimeKind, TextEncoding};
 use ws_shell::build_session;
 use ws_traffic::C2Profile;
 
@@ -11,30 +14,6 @@ use crate::backend::bridge::BackendCore;
 use crate::backend::types::{
     BackendError, BackendEvent, BackendResult, PublicShellProfile, ShellProfile, ShellTestResult,
 };
-
-fn merge_existing_secrets(
-    st: &ws_storage::Storage,
-    vault: &ws_core::crypto::SecretBox,
-    profile: &mut ShellProfile,
-) -> BackendResult<bool> {
-    let Some(existing) = st.get_shell(&profile.id, vault)? else {
-        return Ok(false);
-    };
-    // Preserve existing encrypted secrets when UI fields are left empty.
-    if profile.auth.password.is_empty() {
-        profile.auth.password = existing.auth.password;
-    }
-    if profile.auth.secret_key.is_empty() {
-        profile.auth.secret_key = existing.auth.secret_key;
-    }
-    if profile.auth.runtime_key.is_empty() {
-        profile.auth.runtime_key = existing.auth.runtime_key;
-    }
-    if profile.proxy.password.is_empty() {
-        profile.proxy.password = existing.proxy.password;
-    }
-    Ok(true)
-}
 
 pub(crate) fn list_shells(core: &BackendCore) -> BackendResult<Vec<PublicShellProfile>> {
     let _ = require_auth(core)?;
@@ -58,15 +37,152 @@ pub(crate) fn get_shell(core: &BackendCore, id: &str) -> BackendResult<PublicShe
     Ok(PublicShellProfile::from_profile(&profile))
 }
 
+/// Full decrypted profile for the edit/clone dialogs (includes password, secret key,
+/// runtime key and proxy password so the form shows real values instead of blanks).
+pub(crate) fn get_shell_full(core: &BackendCore, id: &str) -> BackendResult<ShellProfile> {
+    let _ = require_auth(core)?;
+    let st = core
+        .storage
+        .lock()
+        .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
+    st.get_shell(id, &core.vault)?
+        .ok_or_else(|| BackendError::NotFound(format!("shell not found: {id}")))
+}
+
+pub(crate) const SHELL_SHARE_PREFIX: &str = "wsnext://shell/";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ShellSharePayload {
+    v: u32,
+    #[serde(rename = "u")]
+    url: String,
+    #[serde(rename = "r")]
+    runtime: RuntimeKind,
+    #[serde(rename = "c", default, skip_serializing_if = "String::is_empty")]
+    c2_profile: String,
+    #[serde(rename = "p", default, skip_serializing_if = "String::is_empty")]
+    password: String,
+    #[serde(rename = "k", default, skip_serializing_if = "String::is_empty")]
+    secret_key: String,
+    #[serde(rename = "n", default, skip_serializing_if = "String::is_empty")]
+    remark: String,
+}
+
+/// Build a compact share link (`wsnext://shell/<base64url json>`) with just the
+/// connection essentials: url, runtime, c2 profile name, password, secret key, remark.
+pub(crate) fn share_shell_link(core: &BackendCore, id: &str) -> BackendResult<String> {
+    let _ = require_auth(core)?;
+    let profile = get_shell_full(core, id)?;
+    let payload = ShellSharePayload {
+        v: 1,
+        url: profile.url,
+        runtime: profile.runtime,
+        c2_profile: profile.c2_profile.trim().to_string(),
+        password: profile.auth.password,
+        secret_key: profile.auth.secret_key,
+        remark: profile.remark,
+    };
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|e| BackendError::Internal(format!("encode share link: {e}")))?;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    Ok(format!("{SHELL_SHARE_PREFIX}{encoded}"))
+}
+
+/// Decode a share link (or text containing one) into a new `ShellProfile` ready for the
+/// create dialog. If the link embeds a C2 profile body that is not present locally, it is
+/// saved so the imported target can connect immediately.
+pub(crate) fn import_shell_link(core: &BackendCore, link: &str) -> BackendResult<ShellProfile> {
+    let actor = require_write(core)?;
+    let trimmed = link.trim();
+    let start = trimmed.find(SHELL_SHARE_PREFIX).ok_or_else(|| {
+        BackendError::Validation("不是有效的 wsnext 分享链接（应以 wsnext://shell/ 开头）".into())
+    })?;
+    let rest = &trimmed[start + SHELL_SHARE_PREFIX.len()..];
+    let encoded: String = rest
+        .chars()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | ')' | ']'))
+        .collect();
+    let encoded = encoded.trim_end_matches('/');
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(encoded))
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(encoded))
+        .or_else(|_| base64::engine::general_purpose::STANDARD.decode(encoded))
+        .map_err(|_| BackendError::Validation("分享链接编码无效".into()))?;
+    let payload: ShellSharePayload = serde_json::from_slice(&bytes)
+        .map_err(|e| BackendError::Validation(format!("分享链接内容无效: {e}")))?;
+    if payload.v != 1 {
+        return Err(BackendError::Validation(format!(
+            "不支持的分享链接版本: {}",
+            payload.v
+        )));
+    }
+    let profile = ShellProfile {
+        id: "__share_preview__".to_string(),
+        url: payload.url.trim().to_string(),
+        runtime: payload.runtime,
+        c2_profile: payload.c2_profile.trim().to_string(),
+        remark: payload.remark,
+        auth: ws_core::model::ShellAuth {
+            password: payload.password,
+            secret_key: payload.secret_key,
+            runtime_key: String::new(),
+        },
+        ..Default::default()
+    };
+    profile
+        .validate()
+        .map_err(|e| BackendError::Validation(e.to_string()))?;
+
+    if !profile.c2_profile.is_empty() {
+        let stored = {
+            let st = core
+                .storage
+                .lock()
+                .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
+            st.get_c2_profile(&profile.c2_profile)?.is_some()
+        };
+        let is_sample = crate::backend::profiles::sample_profiles()
+            .iter()
+            .any(|p| p.name == profile.c2_profile);
+        if !stored && !is_sample {
+            return Err(BackendError::Validation(format!(
+                "本机缺少流量配置 '{}'，请先在流量配置页保存同名模板后再导入",
+                profile.c2_profile
+            )));
+        }
+    }
+    core.audit(
+        &actor.username,
+        None,
+        "shell.share.import",
+        None,
+        "ok",
+        Some(&profile.c2_profile),
+    );
+    Ok(profile)
+}
+
+/// Update only the target text encoding without round-tripping the rest of the profile.
+pub(crate) fn update_shell_encoding(
+    core: &BackendCore,
+    id: &str,
+    encoding: TextEncoding,
+) -> BackendResult<PublicShellProfile> {
+    let _ = require_write(core)?;
+    let mut profile = get_shell_full(core, id)?;
+    profile.encoding = encoding;
+    save_shell(core, profile)
+}
+
 pub(crate) fn save_shell(
     core: &BackendCore,
     mut profile: ShellProfile,
 ) -> BackendResult<PublicShellProfile> {
     let actor = require_write(core)?;
-    let mut is_new = false;
-    if profile.id.trim().is_empty() {
+    let mut is_new = profile.id.trim().is_empty();
+    if is_new {
         profile.id = uuid::Uuid::new_v4().to_string();
-        is_new = true;
     }
 
     {
@@ -74,7 +190,7 @@ pub(crate) fn save_shell(
             .storage
             .lock()
             .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
-        if !merge_existing_secrets(&st, &core.vault, &mut profile)? {
+        if !is_new && st.get_shell(&profile.id, &core.vault)?.is_none() {
             is_new = true;
         }
         profile.validate()?;
@@ -173,7 +289,6 @@ pub(crate) async fn test_shell_profile(
             .storage
             .lock()
             .map_err(|_| BackendError::Internal("storage lock poisoned".into()))?;
-        let _ = merge_existing_secrets(&st, &core.vault, &mut profile)?;
         profile.validate()?;
         if !profile.c2_profile.trim().is_empty() {
             let name = profile.c2_profile.trim();

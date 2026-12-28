@@ -4,11 +4,13 @@ pub mod app;
 pub mod components;
 pub mod fonts;
 pub mod pages;
+pub mod plugins;
 pub mod state;
 pub mod statusbar;
 pub mod tasks_drawer;
 pub mod theme;
 pub mod topbar;
+pub mod window_chrome;
 pub mod workbench;
 
 pub use app::{CliLaunchArgs, DesktopApp};

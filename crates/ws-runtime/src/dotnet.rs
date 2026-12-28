@@ -35,8 +35,275 @@ fn gz_dll(dll: &[u8]) -> Vec<u8> {
     gz.finish().expect("finish gzip csharp assembly")
 }
 
+/// Which embedded .NET runtime flavor a driver serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DotnetFlavor {
+    /// .NET Framework (ASPX/ASHX/ASMX/SOAP payloads, `assets/runtime/csharp/out`).
+    #[default]
+    NetFramework,
+    /// .NET Core / ASP.NET Core (.cshtml Razor payloads, `assets/runtime/netcore/out`).
+    NetCore,
+}
+
+/// Per-family .NET runtime plugin bundle: runtime artifacts, module -> artifact
+/// dependencies and the `ws_family` descriptor wiring. Core only dispatches by flavor;
+/// all family-specific data lives behind this plugin object.
+trait DotnetRuntimePlugin: Send + Sync {
+    fn family(&self) -> ws_family::FamilyId;
+    fn artifact_gz(&self, id: &str) -> Option<&'static [u8]>;
+    fn module_artifacts(&self, module: &str) -> &'static [&'static str];
+}
+
+struct NetFrameworkRuntime;
+struct NetCoreRuntime;
+
+impl DotnetRuntimePlugin for NetFrameworkRuntime {
+    fn family(&self) -> ws_family::FamilyId {
+        ws_family::FamilyId::CSharp
+    }
+    fn artifact_gz(&self, id: &str) -> Option<&'static [u8]> {
+        artifact_gz_framework(id)
+    }
+    fn module_artifacts(&self, module: &str) -> &'static [&'static str] {
+        module_artifacts_framework(module)
+    }
+}
+
+impl DotnetRuntimePlugin for NetCoreRuntime {
+    fn family(&self) -> ws_family::FamilyId {
+        ws_family::FamilyId::NetCore
+    }
+    fn artifact_gz(&self, id: &str) -> Option<&'static [u8]> {
+        artifact_gz_netcore(id)
+    }
+    fn module_artifacts(&self, module: &str) -> &'static [&'static str] {
+        module_artifacts_netcore(module)
+    }
+}
+
+fn runtime_plugin(flavor: DotnetFlavor) -> &'static dyn DotnetRuntimePlugin {
+    match flavor {
+        DotnetFlavor::NetFramework => &NetFrameworkRuntime,
+        DotnetFlavor::NetCore => &NetCoreRuntime,
+    }
+}
+
+fn family_id(flavor: DotnetFlavor) -> ws_family::FamilyId {
+    runtime_plugin(flavor).family()
+}
+
 /// Return cached gzip bytes for a runtime artifact id (`core`, `common`, `m_<module>`).
-fn artifact_gz(id: &str) -> Option<&'static [u8]> {
+fn artifact_gz(flavor: DotnetFlavor, id: &str) -> Option<&'static [u8]> {
+    runtime_plugin(flavor).artifact_gz(id)
+}
+
+fn artifact_gz_netcore(id: &str) -> Option<&'static [u8]> {
+    match id {
+        "core" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_core.dll"
+                ))
+            }))
+        }
+        "common" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_common.dll"
+                ))
+            }))
+        }
+        "m_info" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_info.dll"
+                ))
+            }))
+        }
+        "m_cmdexec" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_cmdexec.dll"
+                ))
+            }))
+        }
+        "m_fileman" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_fileman.dll"
+                ))
+            }))
+        }
+        "m_taskmanager" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_taskmanager.dll"
+                ))
+            }))
+        }
+        "m_interactive_shell" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_interactive_shell.dll"
+                ))
+            }))
+        }
+        "m_tcp_proxy" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_tcp_proxy.dll"
+                ))
+            }))
+        }
+        "m_socks5" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_socks5.dll"
+                ))
+            }))
+        }
+        "m_http_proxy" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_http_proxy.dll"
+                ))
+            }))
+        }
+        "m_zip" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_zip.dll"
+                ))
+            }))
+        }
+        "m_database" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_database.dll"
+                ))
+            }))
+        }
+        "m_portscan" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_portscan.dll"
+                ))
+            }))
+        }
+        "m_avscan" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_avscan.dll"
+                ))
+            }))
+        }
+        "m_peexec" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_peexec.dll"
+                ))
+            }))
+        }
+        "m_memoryspider" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_memoryspider.dll"
+                ))
+            }))
+        }
+        "m_bof" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_bof.dll"
+                ))
+            }))
+        }
+        "m_reflective_dll" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_reflective_dll.dll"
+                ))
+            }))
+        }
+        "m_shellcode" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_shellcode.dll"
+                ))
+            }))
+        }
+        "m_tokenmanager" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_tokenmanager.dll"
+                ))
+            }))
+        }
+        "m_process_inject" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_process_inject.dll"
+                ))
+            }))
+        }
+        "m_sharpweb" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_sharpweb.dll"
+                ))
+            }))
+        }
+        "m_mimikatz" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_mimikatz.dll"
+                ))
+            }))
+        }
+        "m_policyprobe" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_policyprobe.dll"
+                ))
+            }))
+        }
+        "m_presets" => {
+            static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
+            Some(CACHE.get_or_init(|| {
+                gz_dll(include_bytes!(
+                    "../../../assets/runtime/netcore/out/relay_m_presets.dll"
+                ))
+            }))
+        }
+        _ => None,
+    }
+}
+
+fn artifact_gz_framework(id: &str) -> Option<&'static [u8]> {
     match id {
         "core" => {
             static CACHE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -299,7 +566,40 @@ fn artifact_gz(id: &str) -> Option<&'static [u8]> {
 }
 
 /// Runtime artifacts required by a canonical module name (dependency first).
-fn module_artifacts(module: &str) -> &'static [&'static str] {
+fn module_artifacts(flavor: DotnetFlavor, module: &str) -> &'static [&'static str] {
+    runtime_plugin(flavor).module_artifacts(module)
+}
+
+fn module_artifacts_netcore(module: &str) -> &'static [&'static str] {
+    match module {
+        "info" => &["m_info"],
+        "cmdexec" => &["m_cmdexec"],
+        "fileman" => &["m_fileman"],
+        "taskmanager" => &["m_taskmanager"],
+        "interactive_shell" => &["m_interactive_shell"],
+        "tcp_proxy" => &["m_tcp_proxy"],
+        "zip" => &["m_zip"],
+        "database" => &["m_database"],
+        "portscan" => &["m_portscan"],
+        "avscan" => &["m_avscan"],
+        "peexec" => &["m_peexec"],
+        "socks5" => &["m_socks5"],
+        "http_proxy" => &["m_http_proxy"],
+        "memoryspider" => &["m_memoryspider"],
+        "bof" => &["common", "m_bof"],
+        "reflective_dll" => &["common", "m_reflective_dll"],
+        "shellcode" => &["common", "m_shellcode"],
+        "tokenmanager" => &["common", "m_tokenmanager"],
+        "process_inject" => &["common", "m_process_inject"],
+        "sharpweb" => &["common", "m_sharpweb"],
+        "mimikatz" => &["common", "m_mimikatz"],
+        "policyprobe" => &["common", "m_policyprobe"],
+        "presets" => &["common", "m_presets"],
+        _ => &[],
+    }
+}
+
+fn module_artifacts_framework(module: &str) -> &'static [&'static str] {
     match module {
         "info" => &["m_info"],
         "cmdexec" => &["m_cmdexec"],
@@ -338,6 +638,7 @@ fn module_artifacts(module: &str) -> &'static [&'static str] {
 /// Build a bootstrap frame (bind-key-derived magic, entry count, empty entry names,
 /// gzip-compressed assemblies) followed by the JSON payload.
 fn build_frame(
+    flavor: DotnetFlavor,
     magic: [u8; 4],
     include_core: bool,
     artifact_ids: &[&'static str],
@@ -345,12 +646,12 @@ fn build_frame(
 ) -> Vec<u8> {
     let mut entries: Vec<(&[u8], &[u8])> = Vec::with_capacity(1 + artifact_ids.len());
     if include_core {
-        if let Some(code) = artifact_gz("core") {
+        if let Some(code) = artifact_gz(flavor, "core") {
             entries.push((b"", code));
         }
     }
     for id in artifact_ids {
-        if let Some(code) = artifact_gz(id) {
+        if let Some(code) = artifact_gz(flavor, id) {
             entries.push((b"", code));
         }
     }
@@ -383,52 +684,51 @@ fn build_frame(
 /// Dotnet WSNP v1 driver: every call is a single JSON frame round-trip.
 #[derive(Default)]
 pub struct DotnetWsDriver {
+    flavor: DotnetFlavor,
     bootstrapped: AtomicBool,
     loaded: Mutex<HashSet<String>>,
 }
 
 impl DotnetWsDriver {
+    /// Driver for .NET Framework (ASPX/ASHX/ASMX/SOAP) payloads.
     pub fn new() -> Self {
+        Self::with_flavor(DotnetFlavor::NetFramework)
+    }
+
+    /// Driver for .NET Core / ASP.NET Core (.cshtml) payloads.
+    pub fn netcore() -> Self {
+        Self::with_flavor(DotnetFlavor::NetCore)
+    }
+
+    pub fn with_flavor(flavor: DotnetFlavor) -> Self {
         Self {
+            flavor,
             bootstrapped: AtomicBool::new(false),
             loaded: Mutex::new(HashSet::new()),
         }
     }
 
+    pub fn flavor(&self) -> DotnetFlavor {
+        self.flavor
+    }
+
     pub fn supports_module(module: &str) -> bool {
-        matches!(
-            canonical_module_name(dotnet_module_name(module)),
-            "info"
-                | "cmdexec"
-                | "fileman"
-                | "taskmanager"
-                | "interactive_shell"
-                | "tcp_proxy"
-                | "socks5"
-                | "http_proxy"
-                | "zip"
-                | "database"
-                | "portscan"
-                | "avscan"
-                | "peexec"
-                | "reflective_dll"
-                | "screen"
-                | "tokenmanager"
-                | "shellcode"
-                | "bof"
-                | "memoryspider"
-                | "evalcode"
-                | "policyprobe"
-                | "machinekey"
-                | "enumdatabaseconn"
-                | "kingdee"
-                | "sharpweb"
-                | "memshell"
-                | "ghostwebshell"
-                | "mimikatz"
-                | "process_inject"
-                | "presets"
-        )
+        Self::supports_module_for(DotnetFlavor::NetFramework, module)
+    }
+
+    pub fn supports_module_for(flavor: DotnetFlavor, module: &str) -> bool {
+        let raw = dotnet_module_name(module);
+        if raw == "peexec" {
+            return true;
+        }
+        let name = canonical_module_name(raw);
+        ws_family::family(family_id(flavor)).supports_module(name)
+    }
+
+    /// Ordered list of runtime modules implemented by a flavor (from the family
+    /// registry, so UI / MCP / runtime share one source of truth).
+    pub fn modules_for(flavor: DotnetFlavor) -> &'static [&'static str] {
+        ws_family::family(family_id(flavor)).runtime_modules
     }
 
     async fn send_json(
@@ -442,7 +742,7 @@ impl DotnetWsDriver {
         let magic =
             ws_traffic::payload_frame_magic(&client.codec.effective_bind_key(&client.codec_ctx));
         let need_core = !self.bootstrapped.load(Ordering::Relaxed);
-        let required = module_artifacts(module);
+        let required = module_artifacts(self.flavor, module);
         let mut missing: Vec<&'static str> = Vec::new();
         {
             let loaded = self.loaded.lock().unwrap_or_else(|e| e.into_inner());
@@ -465,7 +765,7 @@ impl DotnetWsDriver {
             sent_core = need_core;
             sent_ids = missing;
             send(
-                build_frame(magic, need_core, &sent_ids, &payload),
+                build_frame(self.flavor, magic, need_core, &sent_ids, &payload),
                 allow_retry,
             )
             .await?
@@ -481,10 +781,18 @@ impl DotnetWsDriver {
             }
             sent_core = true;
             sent_ids = required.to_vec();
-            response = send(build_frame(magic, true, &sent_ids, &payload), false).await?;
+            response = send(
+                build_frame(self.flavor, magic, true, &sent_ids, &payload),
+                false,
+            )
+            .await?;
         }
         if response.is_empty() && allow_retry && sent_core {
-            response = send(build_frame(magic, sent_core, &sent_ids, &payload), false).await?;
+            response = send(
+                build_frame(self.flavor, magic, sent_core, &sent_ids, &payload),
+                false,
+            )
+            .await?;
         }
         if response.is_empty() {
             return Err(WsError::Session(
@@ -525,12 +833,13 @@ impl DotnetWsDriver {
         args: Value,
     ) -> Result<Value> {
         let raw_module = dotnet_module_name(module);
-        if !Self::supports_module(raw_module) {
+        if !Self::supports_module_for(self.flavor, raw_module) {
+            let available = Self::modules_for(self.flavor).join(", ");
             return Err(WsError::NotFound(format!(
-                "dotnet runtime does not implement module: {raw_module} (available: info, cmdexec, fileman, taskmanager, interactive_shell, tcp_proxy, socks5, http_proxy, zip, database, portscan, avscan, peexec, reflective_dll, screen, tokenmanager, shellcode, bof, memoryspider, evalcode, policyprobe, machinekey, enumdatabaseconn, kingdee, sharpweb, memshell, ghostshell, ghost_webshell, ghostwebshell, mimikatz, process_inject, presets)"
+                "dotnet runtime does not implement module: {raw_module} (available: {available})"
             )));
         }
-        let (module, method) = if canonical_module_name(raw_module) == "peexec" {
+        let (module, method) = if raw_module == "peexec" {
             let m = match method.to_ascii_lowercase().as_str() {
                 "" | "handle" | "execute" | "inject" | "run" => "execute",
                 _ => method,

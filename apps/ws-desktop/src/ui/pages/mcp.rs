@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use egui::{Align, Frame, Layout, Margin, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 
-use crate::backend::{McpMetadataSnapshot, McpToolInfo, PendingResult};
+use crate::backend::{McpClientConfigResult, McpMetadataSnapshot, McpToolInfo, PendingResult};
 use crate::ui::components::{
-    error_banner, flat_section_header, paint_table_header_bg, secondary_button, status_badge,
-    underline_tab, BadgeTone,
+    error_banner, flat_section_header, paint_table_header_bg, primary_button, secondary_button,
+    status_badge, underline_tab, BadgeTone,
 };
 use crate::ui::pages::{
     bottom_detail_bar, compact_toolbar, copy_with_toast, ctrl_f_pressed, desktop_tab_button,
@@ -23,7 +23,6 @@ use crate::ui::workbench::common::{
 };
 
 const STATE_KEY: &str = "page:mcp";
-const SETTING_MCP_READ_ONLY: &str = "mcp.read_only";
 const TOPBAR_WRAP_BREAKPOINT: f32 = 740.0;
 const SPLIT_BREAKPOINT: f32 = 820.0;
 const DEFAULT_BIND_HOST: &str = "127.0.0.1";
@@ -46,6 +45,8 @@ enum InspectorCodeTab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum McpConfigCodeTab {
     #[default]
+    ClaudeCode,
+    Codex,
     ClientJson,
     StreamableHttp,
     Yaml,
@@ -66,9 +67,18 @@ struct McpPageState {
 
     bind_host: String,
     bind_port: u16,
+    bind_synced: bool,
+    show_token: bool,
 
     pending_meta: Option<PendingResult<McpMetadataSnapshot>>,
-    pending_policy: Option<PendingResult<()>>,
+    pending_policy: Option<PendingResult<McpMetadataSnapshot>>,
+    pending_control: Option<PendingResult<McpMetadataSnapshot>>,
+    pending_token: Option<PendingResult<McpMetadataSnapshot>>,
+    pending_generate: Option<PendingResult<McpMetadataSnapshot>>,
+    pending_tool_toggle: Option<PendingResult<McpMetadataSnapshot>>,
+    pending_tool_toggle_request: Option<(String, bool)>,
+    pending_claude_config: Option<PendingResult<McpClientConfigResult>>,
+    pending_codex_config: Option<PendingResult<McpClientConfigResult>>,
 }
 
 impl Default for McpPageState {
@@ -77,7 +87,7 @@ impl Default for McpPageState {
             initialized: false,
             sub_tab: McpSubTab::Tools,
             inspector_tab: InspectorCodeTab::Schema,
-            config_tab: McpConfigCodeTab::ClientJson,
+            config_tab: McpConfigCodeTab::ClaudeCode,
             snapshot: None,
             error_message: None,
             search_text: String::new(),
@@ -86,9 +96,36 @@ impl Default for McpPageState {
             selected_tool_name: None,
             bind_host: DEFAULT_BIND_HOST.to_string(),
             bind_port: DEFAULT_BIND_PORT,
+            bind_synced: false,
+            show_token: false,
             pending_meta: None,
             pending_policy: None,
+            pending_control: None,
+            pending_token: None,
+            pending_generate: None,
+            pending_tool_toggle: None,
+            pending_tool_toggle_request: None,
+            pending_claude_config: None,
+            pending_codex_config: None,
         }
+    }
+}
+
+impl McpPageState {
+    fn apply_snapshot(&mut self, snap: McpMetadataSnapshot, sync_bind: bool) {
+        if sync_bind || !self.bind_synced {
+            self.bind_host = snap.bind_host.clone();
+            self.bind_port = snap.bind_port;
+            self.bind_synced = true;
+        }
+        if self
+            .selected_tool_name
+            .as_deref()
+            .is_none_or(|name| !snap.tools.iter().any(|t| t.name == name))
+        {
+            self.selected_tool_name = snap.tools.first().map(|t| t.name.clone());
+        }
+        self.snapshot = Some(snap);
     }
 }
 
@@ -117,21 +154,34 @@ fn effective_bind_host(raw: &str) -> &str {
     }
 }
 
-fn build_mcp_cli_command(db_path: &str, host: &str, port: u16, read_only: bool) -> String {
+fn build_mcp_cli_command(
+    db_path: &str,
+    host: &str,
+    port: u16,
+    token: &str,
+    read_only: bool,
+) -> String {
     let host = effective_bind_host(host);
     let ro_flag = if read_only { " --read-only" } else { "" };
-    format!("ws-cli mcp --db \"{db_path}\" --bind {host} --port {port}{ro_flag}")
+    format!(
+        "ws-cli mcp --db \"{db_path}\" --bind {host} --port {port} --token \"{token}\"{ro_flag}"
+    )
 }
 
-fn build_streamable_http_json(host: &str, port: u16) -> String {
+fn build_client_http_json(host: &str, port: u16, token: &str) -> String {
     let host = effective_bind_host(host);
+    let token = if token.trim().is_empty() {
+        "<your-mcp-token>"
+    } else {
+        token.trim()
+    };
     serde_json::to_string_pretty(&serde_json::json!({
         "mcpServers": {
-            "genshin-impact-http": {
+            "genshin-impact": {
                 "type": "streamable-http",
                 "url": format!("http://{host}:{port}/mcp"),
                 "headers": {
-                    "Authorization": "Bearer <your-mcp-token>"
+                    "Authorization": format!("Bearer {token}")
                 }
             }
         }
@@ -139,12 +189,75 @@ fn build_streamable_http_json(host: &str, port: u16) -> String {
     .unwrap_or_default()
 }
 
-fn apply_bind_to_client_json(template: &str, host: &str, port: u16) -> String {
+fn build_stdio_config_json(
+    db_path: &str,
+    host: &str,
+    port: u16,
+    token: &str,
+    read_only: bool,
+) -> String {
     let host = effective_bind_host(host);
-    let host_quoted = serde_json::to_string(host).unwrap_or_else(|_| "\"127.0.0.1\"".to_string());
-    template
-        .replace("\"127.0.0.1\"", &host_quoted)
-        .replace("\"9123\"", &format!("\"{port}\""))
+    let token = if token.trim().is_empty() {
+        "<your-mcp-token>"
+    } else {
+        token.trim()
+    };
+    let mut args = vec![
+        "mcp".to_string(),
+        "--db".to_string(),
+        db_path.to_string(),
+        "--bind".to_string(),
+        host.to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--token".to_string(),
+        token.to_string(),
+    ];
+    if read_only {
+        args.push("--read-only".to_string());
+    }
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "genshin-impact-stdio": {
+                "command": "ws-cli",
+                "args": args
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
+fn build_claude_entry_json(host: &str, port: u16, token: &str) -> String {
+    let host = effective_bind_host(host);
+    let token = if token.trim().is_empty() {
+        "<your-mcp-token>"
+    } else {
+        token.trim()
+    };
+    serde_json::to_string_pretty(&serde_json::json!({
+        "mcpServers": {
+            "genshin-impact": {
+                "type": "http",
+                "url": format!("http://{host}:{port}/mcp"),
+                "headers": {
+                    "Authorization": format!("Bearer {token}")
+                }
+            }
+        }
+    }))
+    .unwrap_or_default()
+}
+
+fn build_codex_entry_toml(host: &str, port: u16, token: &str) -> String {
+    let host = effective_bind_host(host);
+    let token = if token.trim().is_empty() {
+        "<your-mcp-token>"
+    } else {
+        token.trim()
+    };
+    format!(
+        "[mcp_servers.genshin-impact]\nurl = \"http://{host}:{port}/mcp\"\n\n[mcp_servers.genshin-impact.http_headers]\nAuthorization = \"Bearer {token}\"\n"
+    )
 }
 
 fn apply_bind_to_yaml(template: &str, host: &str, port: u16) -> String {
@@ -165,10 +278,7 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
     if let Some(res) = PendingResult::poll_slot(&mut page.pending_meta) {
         match res {
             Ok(snap) => {
-                if page.selected_tool_name.is_none() {
-                    page.selected_tool_name = snap.tools.first().map(|t| t.name.clone());
-                }
-                page.snapshot = Some(snap);
+                page.apply_snapshot(snap, false);
                 page.error_message = None;
             }
             Err(e) => {
@@ -179,12 +289,117 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
 
     if let Some(res) = PendingResult::poll_slot(&mut page.pending_policy) {
         match res {
-            Ok(()) => {
-                state.toast_success("MCP 安全策略已保存");
+            Ok(snap) => {
+                let was_running = snap.running;
+                page.apply_snapshot(snap, false);
+                page.error_message = None;
+                state.toast_success(if was_running {
+                    "MCP 安全策略已保存并重启服务"
+                } else {
+                    "MCP 安全策略已保存"
+                });
+            }
+            Err(e) => {
+                page.error_message = Some(format!("保存 MCP 策略失败: {e}"));
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_control) {
+        match res {
+            Ok(snap) => {
+                let running = snap.running;
+                let endpoint = snap.endpoint_url.clone();
+                page.apply_snapshot(snap, true);
+                page.error_message = None;
+                if running {
+                    state.toast_success(format!("MCP 服务已启动: {endpoint}"));
+                } else {
+                    state.toast_success("MCP 服务已停止");
+                }
+            }
+            Err(e) => {
+                page.error_message = Some(format!("MCP 服务操作失败: {e}"));
+                page.pending_meta = Some(state.backend.mcp_metadata());
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_token) {
+        match res {
+            Ok(snap) => {
+                let running = snap.running;
+                page.apply_snapshot(snap, false);
+                page.error_message = None;
+                state.toast_success(if running {
+                    "访问令牌已重新生成并重启服务"
+                } else {
+                    "访问令牌已重新生成"
+                });
+            }
+            Err(e) => {
+                page.error_message = Some(format!("重新生成令牌失败: {e}"));
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_generate) {
+        match res {
+            Ok(snap) => {
+                let path = snap.config_path.clone();
+                let json = snap.config_example_json.clone();
+                page.apply_snapshot(snap, true);
+                page.error_message = None;
+                copy_with_toast(state, json);
+                state.toast_success(format!("MCP 客户端配置已生成: {path}"));
+            }
+            Err(e) => {
+                page.error_message = Some(format!("生成 MCP 配置失败: {e}"));
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_tool_toggle) {
+        match res {
+            Ok(snap) => {
+                page.apply_snapshot(snap, false);
+                page.error_message = None;
+            }
+            Err(e) => {
+                page.error_message = Some(format!("更新工具加载状态失败: {e}"));
+                page.pending_meta = Some(state.backend.mcp_metadata());
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_claude_config) {
+        match res {
+            Ok(done) => {
+                page.error_message = None;
+                state.toast_success(format!(
+                    "已写入 Claude Code 配置: {}（直接运行 claude 即可连接）",
+                    done.path
+                ));
                 page.pending_meta = Some(state.backend.mcp_metadata());
             }
             Err(e) => {
-                state.toast_error(format!("保存 MCP 策略失败: {e}"));
+                page.error_message = Some(format!("写入 Claude Code 配置失败: {e}"));
+            }
+        }
+    }
+
+    if let Some(res) = PendingResult::poll_slot(&mut page.pending_codex_config) {
+        match res {
+            Ok(done) => {
+                page.error_message = None;
+                state.toast_success(format!(
+                    "已写入 Codex 配置: {}（直接运行 codex 即可连接）",
+                    done.path
+                ));
+                page.pending_meta = Some(state.backend.mcp_metadata());
+            }
+            Err(e) => {
+                page.error_message = Some(format!("写入 Codex 配置失败: {e}"));
             }
         }
     }
@@ -302,17 +517,20 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
                 }
                 if let Some(ref snap) = page.snapshot {
                     let mut read_only = snap.read_only;
+                    if snap.running {
+                        status_badge(ui, &palette, "运行中", BadgeTone::Success);
+                    } else {
+                        status_badge(ui, &palette, "未启动", BadgeTone::Neutral);
+                    }
                     if ui
                         .add_enabled(
-                            page.pending_policy.is_none(),
+                            page.pending_policy.is_none() && page.pending_control.is_none(),
                             egui::Checkbox::new(&mut read_only, "只读保护"),
                         )
+                        .on_hover_text("切换只读/读写策略；运行中的 MCP 服务会自动重启应用新策略")
                         .changed()
                     {
-                        page.pending_policy = Some(state.backend.set_setting(
-                            SETTING_MCP_READ_ONLY,
-                            if read_only { "true" } else { "false" },
-                        ));
+                        page.pending_policy = Some(state.backend.mcp_set_read_only(read_only));
                     }
                 }
             },
@@ -392,6 +610,21 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
                                 RichText::new(policy_lbl)
                                     .size(metrics::FONT_XS)
                                     .color(policy_color),
+                            );
+                            let (svc_lbl, svc_color) = if snap.running {
+                                ("MCP: 运行中", palette.success)
+                            } else {
+                                ("MCP: 未启动", palette.text_muted)
+                            };
+                            ui.label(
+                                RichText::new(svc_lbl)
+                                    .size(metrics::FONT_XS)
+                                    .color(svc_color),
+                            );
+                            ui.label(
+                                RichText::new("·")
+                                    .size(metrics::FONT_XS)
+                                    .color(palette.text_muted),
                             );
                         });
                     },
@@ -529,6 +762,9 @@ fn render_tools_view(
             },
         );
     }
+    if let Some((tool, enabled)) = page.pending_tool_toggle_request.take() {
+        page.pending_tool_toggle = Some(state.backend.mcp_set_tool_enabled(tool, enabled));
+    }
 }
 
 fn render_tools_table_pane(
@@ -555,6 +791,13 @@ fn render_tools_table_pane(
     let scroll_max = (avail_h - metrics::TABLE_HEADER_H - 1.0).max(80.0);
     let prev_hover = get_table_hovered_row(ui, "mcp_tools_table");
     let mut next_hover: Option<usize> = None;
+    let disabled_tools: Vec<String> = page
+        .snapshot
+        .as_ref()
+        .map(|s| s.disabled_tools.clone())
+        .unwrap_or_default();
+    let toggle_busy =
+        page.pending_tool_toggle.is_some() || page.pending_tool_toggle_request.is_some();
 
     ui.scope(|ui| {
         ui.set_min_height(avail_h);
@@ -567,12 +810,13 @@ fn render_tools_table_pane(
             .resizable(true)
             .cell_layout(Layout::left_to_right(Align::Center))
             .max_scroll_height(scroll_max)
+            .column(Column::exact(42.0))
             .column(Column::initial(144.0).at_least(105.0))
             .column(Column::initial(96.0).at_least(76.0))
             .column(Column::exact(58.0))
             .column(Column::remainder().at_least(100.0))
             .header(metrics::TABLE_HEADER_H, |mut header| {
-                for heading in ["工具名称", "分类", "权限", "说明"] {
+                for heading in ["加载", "工具名称", "分类", "权限", "说明"] {
                     header.col(|ui| {
                         paint_table_header_bg(ui, palette);
                         ui.add_space(6.0);
@@ -591,9 +835,26 @@ fn render_tools_table_pane(
                     let is_sel = page.selected_tool_name.as_deref() == Some(tool.name.as_str());
                     let is_hov = prev_hover == Some(row_idx);
                     let blocked_by_ro = read_only && tool.access_mode != "read_only";
+                    let tool_disabled = disabled_tools.iter().any(|n| n == &tool.name);
                     row.set_selected(false);
 
                     let mut select_row = false;
+
+                    row.col(|ui| {
+                        paint_table_cell_bg(ui, palette, row_idx, is_sel, is_hov, true, false);
+                        ui.add_space(6.0);
+                        let mut enabled = !tool_disabled;
+                        let resp = ui
+                            .add_enabled(!toggle_busy, egui::Checkbox::without_text(&mut enabled))
+                            .on_hover_text(if tool_disabled {
+                                "已禁用：不会出现在 MCP tools/list 中，调用会被拒绝；点击恢复加载"
+                            } else {
+                                "已启用：允许 MCP 客户端加载并调用该工具；取消勾选可禁用"
+                            });
+                        if resp.changed() {
+                            page.pending_tool_toggle_request = Some((tool.name.clone(), enabled));
+                        }
+                    });
 
                     row.col(|ui| {
                         paint_table_cell_bg(ui, palette, row_idx, is_sel, is_hov, true, false);
@@ -603,7 +864,7 @@ fn render_tools_table_pane(
                             Sense::click(),
                         );
                         ui.add_space(6.0);
-                        if blocked_by_ro {
+                        if blocked_by_ro || tool_disabled {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(&tool.name)
@@ -686,7 +947,7 @@ fn render_tools_table_pane(
                         );
                         ui.add_space(6.0);
                         let desc = localize_mcp_tool_desc(&tool.name, &tool.description);
-                        let desc_resp = if blocked_by_ro {
+                        let desc_resp = if blocked_by_ro || tool_disabled {
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(desc)
@@ -743,6 +1004,10 @@ fn render_tool_inspector_pane(
             };
 
             let blocked_by_ro = read_only && tool.access_mode != "read_only";
+            let tool_disabled = page
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.disabled_tools.iter().any(|n| n == &tool.name));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
@@ -756,7 +1021,9 @@ fn render_tool_inspector_pane(
                     ("读写", BadgeTone::Warning)
                 };
                 status_badge(ui, palette, lbl, tone);
-                if blocked_by_ro {
+                if tool_disabled {
+                    status_badge(ui, palette, "已禁用", BadgeTone::Neutral);
+                } else if blocked_by_ro {
                     status_badge(ui, palette, "只读已拦截", BadgeTone::Neutral);
                 }
                 let meta = if tool.long_running {
@@ -939,20 +1206,95 @@ fn render_config_left_pane(
                 .id_salt("mcp_config_left_scroll")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    flat_section_header(ui, palette, "运行形态与监听配置");
+                    flat_section_header(ui, palette, "MCP 服务");
                     ui.add_space(6.0);
 
+                    let busy = page.pending_control.is_some()
+                        || page.pending_policy.is_some()
+                        || page.pending_token.is_some();
                     ui.horizontal_wrapped(|ui| {
-                        status_badge(ui, palette, "独立 CLI", BadgeTone::Info);
-                        ui.label(
-                            RichText::new(&snap.desktop_port_disabled_note)
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if snap.running {
+                            status_badge(ui, palette, "运行中", BadgeTone::Success);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&snap.endpoint_url)
+                                        .font(egui::FontId::monospace(metrics::FONT_SM))
+                                        .color(palette.accent_text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&snap.endpoint_url);
+                        } else {
+                            status_badge(ui, palette, "已停止", BadgeTone::Neutral);
+                            ui.label(
+                                RichText::new("点击下方「启动服务」在桌面端内开启 MCP")
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.text_muted),
+                            );
+                        }
+                    });
+                    if let Some(err) = &snap.last_error {
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("上次启动失败: {err}"))
+                                    .size(metrics::FONT_SM)
+                                    .color(palette.danger),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(err);
+                    }
+
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if snap.running {
+                            if ui
+                                .add_enabled_ui(!busy, |ui| {
+                                    secondary_button(ui, palette, "停止服务")
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                page.pending_control = Some(state.backend.mcp_stop());
+                            }
+                        } else if ui
+                            .add_enabled_ui(!busy, |ui| primary_button(ui, palette, "启动服务"))
+                            .inner
+                            .clicked()
+                        {
+                            page.pending_control = Some(state.backend.mcp_start(
+                                page.bind_host.clone(),
+                                page.bind_port,
+                                snap.read_only,
+                            ));
+                        }
+                        if page.pending_control.is_some() {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new(if snap.running {
+                                    "正在停止..."
+                                } else {
+                                    "正在启动..."
+                                })
                                 .size(metrics::FONT_SM)
                                 .color(palette.text_muted),
+                            );
+                        }
+                        ui.label(
+                            RichText::new(if snap.running {
+                                "停止后可修改监听地址与端口"
+                            } else {
+                                "启动后会自动记住配置，下次打开客户端自动恢复"
+                            })
+                            .size(metrics::FONT_XS)
+                            .color(palette.text_muted),
                         );
                     });
 
                     ui.add_space(10.0);
-
                     let input_w = (ui.available_width() - 92.0).clamp(120.0, 220.0);
                     egui::Grid::new("mcp_config_bind_grid")
                         .num_columns(2)
@@ -964,13 +1306,15 @@ fn render_config_left_pane(
                                     .size(metrics::FONT_SM)
                                     .color(palette.text_muted),
                             );
-                            ui.add_sized(
-                                [input_w, metrics::CONTROL_H],
-                                egui::TextEdit::singleline(&mut page.bind_host)
-                                    .vertical_align(Align::Center)
-                                    .font(egui::TextStyle::Monospace)
-                                    .hint_text(DEFAULT_BIND_HOST),
-                            );
+                            ui.add_enabled_ui(!snap.running, |ui| {
+                                ui.add_sized(
+                                    [input_w, metrics::CONTROL_H],
+                                    egui::TextEdit::singleline(&mut page.bind_host)
+                                        .vertical_align(Align::Center)
+                                        .font(egui::TextStyle::Monospace)
+                                        .hint_text(DEFAULT_BIND_HOST),
+                                );
+                            });
                             ui.end_row();
 
                             ui.label(
@@ -979,14 +1323,17 @@ fn render_config_left_pane(
                                     .color(palette.text_muted),
                             );
                             ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::DragValue::new(&mut page.bind_port)
-                                        .range(1..=65535)
-                                        .speed(1),
-                                );
-                                if (page.bind_host.trim() != DEFAULT_BIND_HOST
-                                    || page.bind_port != DEFAULT_BIND_PORT)
-                                    && secondary_button(ui, palette, "重置").clicked()
+                                ui.add_enabled_ui(!snap.running, |ui| {
+                                    ui.add(
+                                        egui::DragValue::new(&mut page.bind_port)
+                                            .range(1..=65535)
+                                            .speed(1),
+                                    );
+                                });
+                                if !snap.running
+                                    && (page.bind_host.trim() != DEFAULT_BIND_HOST
+                                        || page.bind_port != DEFAULT_BIND_PORT)
+                                    && secondary_button(ui, palette, "默认").clicked()
                                 {
                                     page.bind_host = DEFAULT_BIND_HOST.to_string();
                                     page.bind_port = DEFAULT_BIND_PORT;
@@ -999,13 +1346,172 @@ fn render_config_left_pane(
                                     .size(metrics::FONT_SM)
                                     .color(palette.text_muted),
                             );
-                            if snap.read_only {
-                                status_badge(ui, palette, "只读保护", BadgeTone::Success);
-                            } else {
-                                status_badge(ui, palette, "读写模式", BadgeTone::Warning);
-                            }
+                            ui.horizontal(|ui| {
+                                if snap.read_only {
+                                    status_badge(ui, palette, "只读保护", BadgeTone::Success);
+                                } else {
+                                    status_badge(ui, palette, "读写模式", BadgeTone::Warning);
+                                }
+                                ui.label(
+                                    RichText::new("在顶部勾选/取消「只读保护」")
+                                        .size(metrics::FONT_XS)
+                                        .color(palette.text_muted),
+                                );
+                            });
                             ui.end_row();
                         });
+
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("访问令牌")
+                            .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let token_display = if page.show_token {
+                            snap.token.clone()
+                        } else {
+                            "•".repeat(snap.token.chars().count().min(32))
+                        };
+                        let token_w = ui.available_width().max(120.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(token_w, metrics::CONTROL_H),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_sized(
+                                    [ui.available_width(), metrics::CONTROL_H],
+                                    egui::TextEdit::singleline(&mut token_display.clone())
+                                        .font(egui::TextStyle::Monospace)
+                                        .interactive(false),
+                                );
+                            },
+                        );
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if secondary_button(
+                            ui,
+                            palette,
+                            if page.show_token {
+                                "隐藏令牌"
+                            } else {
+                                "显示令牌"
+                            },
+                        )
+                        .clicked()
+                        {
+                            page.show_token = !page.show_token;
+                        }
+                        if secondary_button(ui, palette, "复制令牌").clicked() {
+                            copy_with_toast(state, snap.token.clone());
+                        }
+                        if ui
+                            .add_enabled_ui(!busy, |ui| secondary_button(ui, palette, "重新生成"))
+                            .inner
+                            .on_hover_text("生成新的 Bearer 令牌；运行中的服务会自动重启")
+                            .clicked()
+                        {
+                            page.pending_token = Some(state.backend.mcp_regenerate_token());
+                        }
+                        if page.pending_token.is_some() {
+                            ui.spinner();
+                        }
+                    });
+
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new("AI 客户端一键配置")
+                            .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                            .color(palette.text_primary),
+                    );
+                    ui.add_space(4.0);
+                    let client_busy =
+                        page.pending_claude_config.is_some() || page.pending_codex_config.is_some();
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui
+                            .add_enabled_ui(!client_busy, |ui| {
+                                secondary_button(ui, palette, "写入 Claude Code 配置")
+                            })
+                            .inner
+                            .on_hover_text(format!(
+                                "合并写入 {}，直接运行 claude 即可连接",
+                                snap.claude_config_path
+                            ))
+                            .clicked()
+                        {
+                            page.pending_claude_config =
+                                Some(state.backend.mcp_generate_claude_config(
+                                    page.bind_host.clone(),
+                                    page.bind_port,
+                                    snap.read_only,
+                                ));
+                        }
+                        if ui
+                            .add_enabled_ui(!client_busy, |ui| {
+                                secondary_button(ui, palette, "写入 Codex 配置")
+                            })
+                            .inner
+                            .on_hover_text(format!(
+                                "合并写入 {}，直接运行 codex 即可连接",
+                                snap.codex_config_path
+                            ))
+                            .clicked()
+                        {
+                            page.pending_codex_config =
+                                Some(state.backend.mcp_generate_codex_config(
+                                    page.bind_host.clone(),
+                                    page.bind_port,
+                                    snap.read_only,
+                                ));
+                        }
+                        if client_busy {
+                            ui.spinner();
+                        }
+                    });
+                    ui.add_space(3.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Claude Code: {}  ·  Codex: {}",
+                                if snap.claude_config_path.is_empty() {
+                                    "~/.claude.json"
+                                } else {
+                                    &snap.claude_config_path
+                                },
+                                if snap.codex_config_path.is_empty() {
+                                    "~/.codex/config.toml"
+                                } else {
+                                    &snap.codex_config_path
+                                }
+                            ))
+                            .size(metrics::FONT_XS)
+                            .color(palette.text_muted),
+                        )
+                        .truncate(),
+                    );
+
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.label(
+                            RichText::new("配置保存路径")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&snap.config_path)
+                                    .font(egui::FontId::monospace(metrics::FONT_XS))
+                                    .color(palette.status_fg),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&snap.config_path);
+                    });
 
                     ui.add_space(12.0);
                     let db_path = state.backend.db_path().display().to_string();
@@ -1013,12 +1519,13 @@ fn render_config_left_pane(
                         &db_path,
                         &page.bind_host,
                         page.bind_port,
+                        &snap.token,
                         snap.read_only,
                     );
 
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new("启动命令")
+                            RichText::new("独立 CLI 启动命令")
                                 .font(theme::semibold_font_for(ui, metrics::FONT_SM))
                                 .color(palette.text_primary),
                         );
@@ -1059,20 +1566,34 @@ fn render_config_right_pane(
     Frame::NONE
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
+            let db_path = state.backend.db_path().display().to_string();
+            let token = snap.token.as_str();
             let (mut code, lang, id_salt) = match page.config_tab {
+                McpConfigCodeTab::ClaudeCode => (
+                    build_claude_entry_json(&page.bind_host, page.bind_port, token),
+                    CodeLang::Json,
+                    "mcp_claude_example",
+                ),
+                McpConfigCodeTab::Codex => (
+                    build_codex_entry_toml(&page.bind_host, page.bind_port, token),
+                    CodeLang::Yaml,
+                    "mcp_codex_example",
+                ),
                 McpConfigCodeTab::ClientJson => (
-                    apply_bind_to_client_json(
-                        &snap.config_example_json,
-                        &page.bind_host,
-                        page.bind_port,
-                    ),
+                    build_client_http_json(&page.bind_host, page.bind_port, token),
                     CodeLang::Json,
                     "mcp_json_example",
                 ),
                 McpConfigCodeTab::StreamableHttp => (
-                    build_streamable_http_json(&page.bind_host, page.bind_port),
+                    build_stdio_config_json(
+                        &db_path,
+                        &page.bind_host,
+                        page.bind_port,
+                        token,
+                        snap.read_only,
+                    ),
                     CodeLang::Json,
-                    "mcp_http_example",
+                    "mcp_stdio_example",
                 ),
                 McpConfigCodeTab::Yaml => (
                     apply_bind_to_yaml(&snap.config_example_yaml, &page.bind_host, page.bind_port),
@@ -1089,6 +1610,26 @@ fn render_config_right_pane(
                     if underline_tab(
                         ui,
                         palette,
+                        "Claude Code",
+                        page.config_tab == McpConfigCodeTab::ClaudeCode,
+                    )
+                    .clicked()
+                    {
+                        page.config_tab = McpConfigCodeTab::ClaudeCode;
+                    }
+                    if underline_tab(
+                        ui,
+                        palette,
+                        "Codex",
+                        page.config_tab == McpConfigCodeTab::Codex,
+                    )
+                    .clicked()
+                    {
+                        page.config_tab = McpConfigCodeTab::Codex;
+                    }
+                    if underline_tab(
+                        ui,
+                        palette,
                         "客户端 JSON",
                         page.config_tab == McpConfigCodeTab::ClientJson,
                     )
@@ -1099,7 +1640,7 @@ fn render_config_right_pane(
                     if underline_tab(
                         ui,
                         palette,
-                        "Streamable HTTP",
+                        "stdio 配置",
                         page.config_tab == McpConfigCodeTab::StreamableHttp,
                     )
                     .clicked()
@@ -1109,7 +1650,7 @@ fn render_config_right_pane(
                     if underline_tab(
                         ui,
                         palette,
-                        "YAML",
+                        "YAML 配置",
                         page.config_tab == McpConfigCodeTab::Yaml,
                     )
                     .clicked()
@@ -1117,8 +1658,29 @@ fn render_config_right_pane(
                         page.config_tab = McpConfigCodeTab::Yaml;
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui
+                            .add_enabled_ui(page.pending_generate.is_none(), |ui| {
+                                primary_button(ui, palette, "一键生成配置")
+                            })
+                            .inner
+                            .on_hover_text(format!(
+                                "写入客户端配置并复制到剪贴板: {}",
+                                snap.config_path
+                            ))
+                            .clicked()
+                        {
+                            page.pending_generate = Some(state.backend.mcp_generate_config(
+                                page.bind_host.clone(),
+                                page.bind_port,
+                                snap.read_only,
+                            ));
+                        }
                         if secondary_button(ui, palette, "复制").clicked() {
                             copy_with_toast(state, code.clone());
+                        }
+                        if page.pending_generate.is_some() {
+                            ui.spinner();
                         }
                     });
                 },
@@ -1168,6 +1730,8 @@ fn localize_mcp_tool_desc<'a>(name: &str, raw: &'a str) -> &'a str {
         "java.module" => "传入 JSON 参数调用 Java 运行时模块方法",
         "dotnet.info" => "获取 .NET 运行时基础环境信息",
         "dotnet.module" => "传入 JSON 参数调用 .NET 运行时模块方法",
+        "netcore.info" => "获取 .NET Core 运行时基础环境信息",
+        "netcore.module" => "传入 JSON 参数调用 .NET Core 运行时模块方法",
         "nodejs.info" => "获取 Node.js 运行时基础环境信息",
         "nodejs.module" => "传入 JSON 参数调用 Node.js 运行时模块方法",
         "network.port_scan" => "通过 tcp_proxy 模块顺序扫描目标 TCP 端口",
@@ -1177,6 +1741,7 @@ fn localize_mcp_tool_desc<'a>(name: &str, raw: &'a str) -> &'a str {
         "post.socks5" => "管理目标主机上的无认证 SOCKS5 代理（启停/状态）",
         "post.bof_run" => "在目标 JVM 进程中执行 x64 BOF（COFF .o）模块",
         "post.reflective_dll" => "在目标 JVM 进程内存中映射 PE64 DLL 并可选调用导出函数",
+        "oa.config.decrypt" => "通过目标 shell 扫描并解密 OA 配置中的 AES 加密内容",
         _ => raw,
     }
 }
@@ -1257,11 +1822,21 @@ mod tests {
             vec!["shell_id".to_string(), "command".to_string()]
         );
 
-        let cmd = build_mcp_cli_command("/tmp/data.db", "0.0.0.0", 9555, true);
-        assert!(cmd.contains("--bind 0.0.0.0 --port 9555 --read-only"));
+        let cmd = build_mcp_cli_command("/tmp/data.db", "0.0.0.0", 9555, "tok-123", true);
+        assert!(cmd.contains("--bind 0.0.0.0 --port 9555 --token \"tok-123\" --read-only"));
 
-        let http = build_streamable_http_json("0.0.0.0", 9555);
+        let http = build_client_http_json("0.0.0.0", 9555, "tok-123");
         assert!(http.contains("http://0.0.0.0:9555/mcp"));
+        assert!(http.contains("Bearer tok-123"));
+
+        let claude = build_claude_entry_json("127.0.0.1", 9123, "tok-123");
+        assert!(claude.contains("\"type\": \"http\""));
+        assert!(claude.contains("http://127.0.0.1:9123/mcp"));
+        assert!(claude.contains("Bearer tok-123"));
+
+        let codex = build_codex_entry_toml("127.0.0.1", 9123, "tok-123");
+        assert!(codex.contains("[mcp_servers.genshin-impact]"));
+        assert!(codex.contains("Authorization = \"Bearer tok-123\""));
     }
 
     #[test]
@@ -1317,6 +1892,8 @@ mod tests {
 
                 // Config tab (ClientJson + StreamableHttp + Yaml)
                 for cfg_tab in [
+                    McpConfigCodeTab::ClaudeCode,
+                    McpConfigCodeTab::Codex,
                     McpConfigCodeTab::ClientJson,
                     McpConfigCodeTab::StreamableHttp,
                     McpConfigCodeTab::Yaml,

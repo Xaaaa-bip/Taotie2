@@ -212,6 +212,9 @@ pub fn core_tools() -> Vec<(String, String, Value, bool)> {
 pub fn list_tools(ctx: &McpContext) -> Vec<Value> {
     let mut out = Vec::new();
     for (name, desc, input_schema, mutating) in core_tools() {
+        if !ctx.is_tool_enabled(&name) {
+            continue;
+        }
         out.push(json!({
             "name": name,
             "description": desc,
@@ -231,6 +234,9 @@ pub fn list_tools(ctx: &McpContext) -> Vec<Value> {
             } else {
                 format!("{}:{}", meta.id, tool.name)
             };
+            if !ctx.is_tool_enabled(&name) {
+                continue;
+            }
             let mut input_schema = meta.schema.clone();
             if let Some(obj) = input_schema.as_object_mut() {
                 if let Some(props) = obj.get_mut("properties").and_then(|p| p.as_object_mut()) {
@@ -252,11 +258,52 @@ pub fn list_tools(ctx: &McpContext) -> Vec<Value> {
             }));
         }
     }
+    // External plugins (hot-reloaded sidecar/native tools) are exposed as `ext.<id>`.
+    if let Some(host) = ctx.external_host() {
+        for (plugin, tool) in host.all_tools() {
+            let name = format!("ext.{}", tool.id);
+            if !ctx.is_tool_enabled(&name) {
+                continue;
+            }
+            let mut input_schema = tool.schema.clone();
+            if let Some(obj) = input_schema.as_object_mut() {
+                obj.entry("type").or_insert_with(|| json!("object"));
+                let props = obj.entry("properties").or_insert_with(|| json!({}));
+                if let Some(props) = props.as_object_mut() {
+                    props.insert(
+                        "context".into(),
+                        json!({"type": "object", "description": "optional plugin context"}),
+                    );
+                    props.insert(
+                        "shell_id".into(),
+                        json!({"type": "string", "description": "optional target shell id (added to context)"}),
+                    );
+                }
+            }
+            let desc = if tool.description.trim().is_empty() {
+                format!("[{}] external plugin tool {}", plugin.name, tool.id)
+            } else {
+                format!("[{}] {}", plugin.name, tool.description)
+            };
+            out.push(json!({
+                "name": name,
+                "description": desc,
+                "inputSchema": input_schema,
+                "annotations": {
+                    "readOnlyHint": tool.access_mode != AccessMode::Mutating,
+                    "destructiveHint": tool.access_mode == AccessMode::Mutating,
+                }
+            }));
+        }
+    }
     out
 }
 
 /// Execute a tool by name with JSON arguments, returning a JSON result value.
 pub async fn call_tool(ctx: &McpContext, name: &str, args: Value) -> Result<Value, ApiError> {
+    if !ctx.is_tool_enabled(name) {
+        return Err(ApiError::forbidden(format!("tool disabled: {name}")));
+    }
     // Plugin tools (exact plugin id match or "<id>:<tool>").
     let plugin_lookup = if ctx.state.plugins.get(name).is_some() {
         Some(name.to_string())
@@ -291,6 +338,46 @@ pub async fn call_tool(ctx: &McpContext, name: &str, args: Value) -> Result<Valu
             .invoke(session, &plugin_id, params, &ctx.state.tasks)
             .await
             .map_err(ApiError::from);
+    }
+
+    // External plugin tools (`ext.<tool-id>`), resolved against the live host snapshot.
+    if let Some(tool_id) = name.strip_prefix("ext.") {
+        let host = ctx.external_host().ok_or_else(|| {
+            ApiError::not_found(format!("external plugin host not available for {name}"))
+        })?;
+        let (_, tool) = host
+            .find_tool(tool_id)
+            .ok_or_else(|| ApiError::not_found(format!("external tool not found: {tool_id}")))?;
+        if tool.access_mode == AccessMode::Mutating {
+            ensure_writable(ctx)?;
+        }
+        let mut params = args.clone();
+        let mut context = json!({ "source": "mcp" });
+        if let Some(obj) = params.as_object_mut() {
+            if let Some(c) = obj.remove("context") {
+                if c.is_object() {
+                    context = c;
+                }
+            }
+            if let Some(sid) = obj
+                .remove("shell_id")
+                .and_then(|v| v.as_str().map(str::to_string))
+            {
+                context["shell_id"] = json!(sid);
+            }
+        }
+        let res = host
+            .invoke_tool(tool_id, params, context)
+            .map_err(|e| ApiError::internal(format!("external tool {tool_id} failed: {e}")))?;
+        ctx.state.audit(
+            "mcp",
+            None,
+            "plugin.external.invoke",
+            None,
+            "ok",
+            Some(tool_id),
+        );
+        return Ok(res);
     }
 
     match name {
@@ -488,6 +575,7 @@ pub async fn call_tool(ctx: &McpContext, name: &str, args: Value) -> Result<Valu
                     bytes,
                     filename: name,
                     warnings: Vec::new(),
+                    info: Vec::new(),
                 }
             } else {
                 let mut replacements = Vec::new();

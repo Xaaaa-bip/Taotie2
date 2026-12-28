@@ -1,0 +1,23 @@
+# Hot-loadable native plugin manifest.
+# Copy this file + the built cdylib next to each other into:
+#   %APPDATA%\ws-next\plugins\oa-config-decrypt\
+# On Windows the cdylib is oa_config_hot.dll; on Linux/macOS either rename
+# liboa_config_hot.so / liboa_config_hot.dylib to oa_config_hot.dll or update `path`.
+id = "oa.config.hot"
+name = "OA Config Decrypt (hot)"
+version = "0.1.0"
+api_version = 1
+families = ["java", "csharp", "net_core"]
+
+[entry]
+kind = "native"
+path = "oa_config_hot.dll"
+
+[[tools]]
+id = "oa.config.hot.decrypt"
+name = "OA 配置读取与 AES 解密（热加载）"
+category = "post"
+description = "通过宿主 host.shell 回调在目标会话上扫描目录/读取配置，自动发现 AES key/iv 并解密加密字段或整份加密配置文件"
+access = "read_only"
+order = 150
+schema = { type = "object", properties = { dir = { type = "string", description = "目标上要扫描的目录（默认 .）" }, depth = { type = "integer", description = "递归深度，默认 4" }, max_files = { type = "integer", description = "最多读取文件数，默认 120" }, key = { type = "string", description = "可选：显式 AES key (hex/base64/ascii)" }, iv = { type = "string", description = "可选：显式 AES iv (hex/base64/ascii)" }, mode = { type = "string", enum = ["auto", "cbc", "ecb"], description = "AES 模式，默认 auto" } } }

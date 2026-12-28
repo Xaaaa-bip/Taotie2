@@ -30,10 +30,13 @@ impl DriverKind {
 
 const BUILTIN_DRIVER_NAMES: &[&str] = &["wsnp", "json"];
 
-/// .NET Framework / ASPX targets use the embedded .NET runtime driver (WSNP v1 without
-/// the Java `WSN1` class bootstrap).
+/// .NET Framework / ASP.NET Core / ASPX targets use the embedded .NET runtime driver
+/// (WSNP v1 without the Java `WSN1` class bootstrap).
 pub fn is_dotnet_runtime(runtime: RuntimeKind) -> bool {
-    matches!(runtime, RuntimeKind::NetFramework | RuntimeKind::Aspx)
+    matches!(
+        runtime,
+        RuntimeKind::NetFramework | RuntimeKind::Aspx | RuntimeKind::NetCore
+    )
 }
 
 /// List registered built-in driver names.
@@ -69,13 +72,11 @@ impl DriverRegistry {
 
     pub fn driver_by_kind(&self, kind: DriverKind, runtime: RuntimeKind) -> Arc<dyn RuntimeDriver> {
         match kind {
-            DriverKind::Wsnp => {
-                if is_dotnet_runtime(runtime) {
-                    Arc::new(DotnetWsDriver::new())
-                } else {
-                    Arc::new(WsDriver::new())
-                }
-            }
+            DriverKind::Wsnp => match runtime {
+                RuntimeKind::NetCore => Arc::new(DotnetWsDriver::netcore()),
+                RuntimeKind::NetFramework | RuntimeKind::Aspx => Arc::new(DotnetWsDriver::new()),
+                _ => Arc::new(WsDriver::new()),
+            },
             DriverKind::Json => Arc::new(JsonDriver),
         }
     }
@@ -152,8 +153,8 @@ mod tests {
     fn dotnet_runtime_selects_dotnet_wsdriver() {
         assert!(is_dotnet_runtime(RuntimeKind::NetFramework));
         assert!(is_dotnet_runtime(RuntimeKind::Aspx));
+        assert!(is_dotnet_runtime(RuntimeKind::NetCore));
         assert!(!is_dotnet_runtime(RuntimeKind::Java));
-        assert!(!is_dotnet_runtime(RuntimeKind::NetCore));
         let reg = DriverRegistry::new();
         let _ = reg.driver_for_runtime(RuntimeKind::NetFramework);
         assert!(crate::DotnetWsDriver::supports_module("filemanager"));
@@ -183,6 +184,54 @@ mod tests {
         assert!(crate::DotnetWsDriver::supports_module("presets"));
         assert!(crate::DotnetWsDriver::supports_module("postex_presets"));
         assert!(!crate::DotnetWsDriver::supports_module("jvm_process"));
+
+        use crate::DotnetFlavor;
+        let nc = crate::DotnetWsDriver::netcore();
+        assert_eq!(nc.flavor(), DotnetFlavor::NetCore);
+        for m in [
+            "info",
+            "cmdexec",
+            "filemanager",
+            "taskmanager",
+            "interactive_shell",
+            "tcp_proxy",
+            "socks5",
+            "http_proxy",
+            "zip",
+            "database",
+            "portscan",
+            "avscan",
+            "peexec",
+            "memoryspider",
+            "bof",
+            "reflective_dll",
+            "shellcode",
+            "tokenmanager",
+            "process_inject",
+            "sharpweb",
+            "mimikatz",
+            "policyprobe",
+            "presets",
+        ] {
+            assert!(
+                crate::DotnetWsDriver::supports_module_for(DotnetFlavor::NetCore, m),
+                "netcore should support {m}"
+            );
+        }
+        for m in [
+            "memshell",
+            "ghostwebshell",
+            "screen",
+            "evalcode",
+            "machinekey",
+            "kingdee",
+            "enumdatabaseconn",
+        ] {
+            assert!(
+                !crate::DotnetWsDriver::supports_module_for(DotnetFlavor::NetCore, m),
+                "netcore should not advertise {m}"
+            );
+        }
     }
 
     #[test]

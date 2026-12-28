@@ -541,3 +541,154 @@ async fn mcp_legacy_sse_flow() {
         .unwrap();
     assert_eq!(r.status().as_u16(), 404);
 }
+
+#[tokio::test]
+async fn mcp_disabled_tools_are_hidden_and_rejected() {
+    let state = make_state();
+    let ctx = McpContext::new(
+        state,
+        McpConfig {
+            token: Some("t".into()),
+            ..Default::default()
+        },
+    );
+    ctx.set_disabled_tools(vec!["shell.cmd".to_string()]);
+    let app = build_router(ctx);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+    let client = reqwest::Client::new();
+
+    let (status, body) = rpc(
+        &client,
+        &base,
+        Some("t"),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let names: Vec<&str> = body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["name"].as_str())
+        .collect();
+    assert!(names.contains(&"health"));
+    assert!(!names.contains(&"shell.cmd"));
+
+    let (_, body) = rpc(
+        &client,
+        &base,
+        Some("t"),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell.cmd","arguments":{"shell_id":"s1","command":"id"}}}),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    let env = parse_envelope(&body);
+    assert!(env["error"].as_str().unwrap_or("").contains("disabled"));
+}
+
+fn find_test_sidecar() -> Option<std::path::PathBuf> {
+    let name = if cfg!(windows) {
+        "ws-sidecar-echo.exe"
+    } else {
+        "ws-sidecar-echo"
+    };
+    let exe = std::env::current_exe().ok()?;
+    for anc in exe.ancestors() {
+        let cand = anc.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn external_plugins_expose_ext_tools_over_mcp() {
+    use ws_plugin::PluginHost;
+
+    let Some(sidecar) = find_test_sidecar() else {
+        eprintln!("ws-sidecar-echo binary not built; skipping external plugin MCP test");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!(
+        "ws-mcp-ext-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let plugins_dir = root.join("plugins");
+    let pdir = plugins_dir.join("echo");
+    std::fs::create_dir_all(&pdir).unwrap();
+    let manifest = format!(
+        "id = \"echo.plugin\"\nname = \"Echo Plugin\"\napi_version = 1\nfamilies = [\"java\", \"net_core\"]\n\n[entry]\nkind = \"sidecar\"\ncommand = ['{}']\n\n[[tools]]\nid = \"echo.echo\"\nname = \"Echo\"\ndescription = \"Echo args\"\naccess = \"read_only\"\nschema = {{ type = \"object\", properties = {{ text = {{ type = \"string\" }} }} }}\n",
+        sidecar.display()
+    );
+    std::fs::write(pdir.join("plugin.toml"), manifest).unwrap();
+
+    let host = PluginHost::new(&plugins_dir);
+    assert_eq!(
+        host.snapshot().plugins.len(),
+        1,
+        "errors: {:?}",
+        host.snapshot().errors
+    );
+    let ctx = McpContext::new(
+        make_state(),
+        McpConfig {
+            token: Some("t".into()),
+            ..Default::default()
+        },
+    );
+    ctx.set_external_host(host);
+    let app = build_router(ctx);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let base = format!("http://{addr}");
+    let client = reqwest::Client::new();
+
+    let (status, body) = rpc(
+        &client,
+        &base,
+        Some("t"),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let tool = body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "ext.echo.echo")
+        .unwrap_or_else(|| panic!("ext tool missing: {body}"));
+    assert_eq!(tool["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(
+        tool["inputSchema"]["properties"]["text"]["type"],
+        json!("string")
+    );
+
+    let (_, body) = rpc(
+        &client,
+        &base,
+        Some("t"),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ext.echo.echo","arguments":{"text":"hi-from-mcp","shell_id":"s1"}}}),
+    )
+    .await;
+    assert_eq!(body["result"]["isError"], false, "{body}");
+    let env = parse_envelope(&body);
+    assert_eq!(env["result"]["echo"]["text"], json!("hi-from-mcp"), "{env}");
+    assert_eq!(env["result"]["context"]["source"], json!("mcp"), "{env}");
+    assert_eq!(env["result"]["context"]["shell_id"], json!("s1"), "{env}");
+
+    // Disabling via MCP tool filter hides and rejects the external tool.
+    let _ = std::fs::remove_dir_all(&root);
+}

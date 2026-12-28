@@ -21,7 +21,7 @@ use crate::backend::auth::{self, AuthManager};
 use crate::backend::ops::{RepeaterManager, TerminalManager};
 use crate::backend::tunnels::TunnelManager;
 use crate::backend::types::*;
-use crate::backend::{files, generator, plugins, profiles, shells, system, tunnels};
+use crate::backend::{files, generator, mcp, plugins, profiles, shells, system, tunnels};
 
 const MAX_EVENT_QUEUE: usize = 512;
 
@@ -93,6 +93,8 @@ pub(crate) struct BackendCore {
     pub(crate) terminals: TerminalManager,
     pub(crate) repeater: RepeaterManager,
     pub(crate) tunnels: TunnelManager,
+    pub(crate) mcp: Mutex<mcp::McpState>,
+    pub(crate) plugin_host: Arc<ws_plugin::PluginHost>,
 }
 
 impl BackendCore {
@@ -222,6 +224,23 @@ enum BackendCommand {
         id: String,
         tx: oneshot::Sender<BackendResult<PublicShellProfile>>,
     },
+    GetShellFull {
+        id: String,
+        tx: oneshot::Sender<BackendResult<ShellProfile>>,
+    },
+    UpdateShellEncoding {
+        shell_id: String,
+        encoding: ws_core::model::TextEncoding,
+        tx: oneshot::Sender<BackendResult<PublicShellProfile>>,
+    },
+    ShareShellLink {
+        id: String,
+        tx: oneshot::Sender<BackendResult<String>>,
+    },
+    ImportShellLink {
+        link: String,
+        tx: oneshot::Sender<BackendResult<ShellProfile>>,
+    },
     SaveShell {
         profile: Box<ShellProfile>,
         tx: oneshot::Sender<BackendResult<PublicShellProfile>>,
@@ -277,6 +296,13 @@ enum BackendCommand {
         filter_name: String,
         c2_profile: String,
         tx: oneshot::Sender<BackendResult<Value>>,
+    },
+    MemshellCreateTarget {
+        shell_id: String,
+        url_pattern: String,
+        filter_name: String,
+        c2_profile: String,
+        tx: oneshot::Sender<BackendResult<PublicShellProfile>>,
     },
     TerminalCreate {
         shell_id: String,
@@ -445,6 +471,7 @@ enum BackendCommand {
     },
 
     ListC2Profiles(oneshot::Sender<BackendResult<Vec<String>>>),
+    ListAvailableC2Profiles(oneshot::Sender<BackendResult<Vec<String>>>),
     GetC2Profile {
         name: String,
         tx: oneshot::Sender<BackendResult<C2ProfileDoc>>,
@@ -513,9 +540,113 @@ enum BackendCommand {
         tx: oneshot::Sender<BackendResult<Vec<AuditEntry>>>,
     },
     McpMetadata(oneshot::Sender<BackendResult<McpMetadataSnapshot>>),
+    McpStart {
+        bind: String,
+        port: u16,
+        read_only: bool,
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpStop {
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpSetReadOnly {
+        read_only: bool,
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpRegenerateToken {
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpGenerateConfig {
+        bind: String,
+        port: u16,
+        read_only: bool,
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpSetToolEnabled {
+        tool: String,
+        enabled: bool,
+        tx: oneshot::Sender<BackendResult<McpMetadataSnapshot>>,
+    },
+    McpGenerateClaudeConfig {
+        bind: String,
+        port: u16,
+        read_only: bool,
+        tx: oneshot::Sender<BackendResult<McpClientConfigResult>>,
+    },
+    McpGenerateCodexConfig {
+        bind: String,
+        port: u16,
+        read_only: bool,
+        tx: oneshot::Sender<BackendResult<McpClientConfigResult>>,
+    },
+    ExternalPluginsList(oneshot::Sender<BackendResult<ExternalPluginsSnapshot>>),
+    ExternalPluginsReload(oneshot::Sender<BackendResult<ExternalPluginsSnapshot>>),
+    ExternalPluginSetEnabled {
+        plugin_id: String,
+        enabled: bool,
+        tx: oneshot::Sender<BackendResult<ExternalPluginsSnapshot>>,
+    },
+    ExternalToolInvoke {
+        tool_id: String,
+        args: Value,
+        context: Value,
+        tx: oneshot::Sender<BackendResult<Value>>,
+    },
+    ExternalPluginsOpenDir(oneshot::Sender<BackendResult<String>>),
 }
 
 /// Thread-safe handle exposed to the egui frontend. Never blocks the UI thread.
+/// Host shell executor bridging external plugins (`host.shell` / `WsHostApi::shell_exec`)
+/// onto the backend's target `ShellSession`s.
+struct CoreShellExecutor {
+    core: std::sync::Weak<BackendCore>,
+}
+
+impl ws_plugin::HostShellExecutor for CoreShellExecutor {
+    fn execute(
+        &self,
+        shell_id: &str,
+        op: ws_shell::Operation,
+    ) -> ws_core::Result<ws_shell::OperationResult> {
+        let core = self
+            .core
+            .upgrade()
+            .ok_or_else(|| ws_core::WsError::Session("backend core dropped".into()))?;
+        let session = core
+            .session(shell_id)
+            .map_err(|e| ws_core::WsError::Session(e.to_string()))?;
+        let fut = async move { session.execute(op).await };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| handle.block_on(fut))
+            }
+            _ => std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| ws_core::WsError::Session(format!("tokio runtime: {e}")))?;
+                rt.block_on(fut)
+            })
+            .join()
+            .map_err(|_| {
+                ws_core::WsError::Session("plugin shell executor thread panicked".into())
+            })?,
+        }
+    }
+}
+
+/// Create the external plugin host (hot-reload watcher started in the background).
+fn init_plugin_host(data_dir: &Path) -> Arc<ws_plugin::PluginHost> {
+    let dir = if data_dir == Path::new(":memory:") {
+        std::env::temp_dir().join("ws-next-desktop-memory-plugins")
+    } else {
+        data_dir.join("plugins")
+    };
+    let host = ws_plugin::PluginHost::new(dir);
+    host.start_watcher(Duration::from_millis(700));
+    host
+}
+
 #[derive(Clone)]
 pub struct BackendHandle {
     core: Arc<BackendCore>,
@@ -559,6 +690,7 @@ impl BackendHandle {
         let generator =
             GeneratorService::load_workspace_assets().unwrap_or_else(|_| GeneratorService::new());
 
+        let plugin_host = init_plugin_host(&data_dir);
         let core = Arc::new(BackendCore {
             data_dir,
             db_path,
@@ -579,7 +711,13 @@ impl BackendHandle {
             terminals: TerminalManager::new(),
             repeater: RepeaterManager::new(),
             tunnels: TunnelManager::new(),
+            mcp: Mutex::new(mcp::McpState::default()),
+            plugin_host,
         });
+        core.plugin_host
+            .set_shell_executor(Arc::new(CoreShellExecutor {
+                core: Arc::downgrade(&core),
+            }));
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -597,6 +735,10 @@ impl BackendHandle {
                 });
             }
         });
+
+        // Restore an enabled embedded MCP service from the previous session before
+        // exposing the handle, so the first metadata refresh reports accurate state.
+        runtime.block_on(async { mcp::auto_start(&core).await });
 
         Ok(Self {
             core,
@@ -744,6 +886,37 @@ impl BackendHandle {
         self.dispatch(|tx| BackendCommand::GetShell { id, tx })
     }
 
+    /// Full decrypted shell profile for the edit / clone dialog (shows real secrets).
+    pub fn get_shell_full(&self, id: impl Into<String>) -> PendingResult<ShellProfile> {
+        self.dispatch(|tx| BackendCommand::GetShellFull { id: id.into(), tx })
+    }
+
+    /// Persist only the shell text encoding (cmd workbench quick encoding switch).
+    pub fn update_shell_encoding(
+        &self,
+        id: impl Into<String>,
+        encoding: ws_core::model::TextEncoding,
+    ) -> PendingResult<PublicShellProfile> {
+        self.dispatch(|tx| BackendCommand::UpdateShellEncoding {
+            shell_id: id.into(),
+            encoding,
+            tx,
+        })
+    }
+
+    /// Generate a shareable `wsnext://shell/...` link for a target.
+    pub fn share_shell_link(&self, id: impl Into<String>) -> PendingResult<String> {
+        self.dispatch(|tx| BackendCommand::ShareShellLink { id: id.into(), tx })
+    }
+
+    /// Decode a share link into a full profile (for the import dialog).
+    pub fn import_shell_link(&self, link: impl Into<String>) -> PendingResult<ShellProfile> {
+        self.dispatch(|tx| BackendCommand::ImportShellLink {
+            link: link.into(),
+            tx,
+        })
+    }
+
     pub fn save_shell(&self, profile: ShellProfile) -> PendingResult<PublicShellProfile> {
         let profile = Box::new(profile);
         self.dispatch(|tx| BackendCommand::SaveShell { profile, tx })
@@ -831,6 +1004,24 @@ impl BackendHandle {
     ) -> PendingResult<Value> {
         self.dispatch(|tx| BackendCommand::MemshellInjectProfile {
             id: id.into(),
+            url_pattern: url_pattern.into(),
+            filter_name: filter_name.into(),
+            c2_profile: c2_profile.into(),
+            tx,
+        })
+    }
+
+    /// Create a saved target connecting to an injected profile memory shell, reusing the
+    /// source target's credentials/runtime and the injected C2 profile.
+    pub fn memshell_create_target(
+        &self,
+        shell_id: impl Into<String>,
+        url_pattern: impl Into<String>,
+        filter_name: impl Into<String>,
+        c2_profile: impl Into<String>,
+    ) -> PendingResult<PublicShellProfile> {
+        self.dispatch(|tx| BackendCommand::MemshellCreateTarget {
+            shell_id: shell_id.into(),
             url_pattern: url_pattern.into(),
             filter_name: filter_name.into(),
             c2_profile: c2_profile.into(),
@@ -1173,6 +1364,11 @@ impl BackendHandle {
         self.dispatch(BackendCommand::ListC2Profiles)
     }
 
+    /// Profile names usable for targets/generation: saved profiles plus built-in samples.
+    pub fn list_available_c2_profiles(&self) -> PendingResult<Vec<String>> {
+        self.dispatch(BackendCommand::ListAvailableC2Profiles)
+    }
+
     pub fn get_c2_profile(&self, name: impl Into<String>) -> PendingResult<C2ProfileDoc> {
         let name = name.into();
         self.dispatch(|tx| BackendCommand::GetC2Profile { name, tx })
@@ -1289,6 +1485,140 @@ impl BackendHandle {
     pub fn mcp_metadata(&self) -> PendingResult<McpMetadataSnapshot> {
         self.dispatch(BackendCommand::McpMetadata)
     }
+
+    /// Start the embedded local MCP server (Streamable HTTP + legacy SSE) from the client.
+    pub fn mcp_start(
+        &self,
+        bind: impl Into<String>,
+        port: u16,
+        read_only: bool,
+    ) -> PendingResult<McpMetadataSnapshot> {
+        let bind = bind.into();
+        self.dispatch(|tx| BackendCommand::McpStart {
+            bind,
+            port,
+            read_only,
+            tx,
+        })
+    }
+
+    /// Stop the embedded MCP server and persist `mcp.enabled=false`.
+    pub fn mcp_stop(&self) -> PendingResult<McpMetadataSnapshot> {
+        self.dispatch(|tx| BackendCommand::McpStop { tx })
+    }
+
+    /// Persist the read-only policy and restart the MCP server when it is running.
+    pub fn mcp_set_read_only(&self, read_only: bool) -> PendingResult<McpMetadataSnapshot> {
+        self.dispatch(|tx| BackendCommand::McpSetReadOnly { read_only, tx })
+    }
+
+    /// Regenerate the MCP bearer token and restart the MCP server when it is running.
+    pub fn mcp_regenerate_token(&self) -> PendingResult<McpMetadataSnapshot> {
+        self.dispatch(|tx| BackendCommand::McpRegenerateToken { tx })
+    }
+
+    /// Generate a ready-to-use MCP client config file and return refreshed metadata.
+    pub fn mcp_generate_config(
+        &self,
+        bind: impl Into<String>,
+        port: u16,
+        read_only: bool,
+    ) -> PendingResult<McpMetadataSnapshot> {
+        let bind = bind.into();
+        self.dispatch(|tx| BackendCommand::McpGenerateConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        })
+    }
+
+    /// Enable/disable one MCP tool for loads this session (persisted + live-applied).
+    pub fn mcp_set_tool_enabled(
+        &self,
+        tool: impl Into<String>,
+        enabled: bool,
+    ) -> PendingResult<McpMetadataSnapshot> {
+        let tool = tool.into();
+        self.dispatch(|tx| BackendCommand::McpSetToolEnabled { tool, enabled, tx })
+    }
+
+    /// Write/merge the `genshin-impact` MCP server entry into Claude Code `~/.claude.json`.
+    pub fn mcp_generate_claude_config(
+        &self,
+        bind: impl Into<String>,
+        port: u16,
+        read_only: bool,
+    ) -> PendingResult<McpClientConfigResult> {
+        let bind = bind.into();
+        self.dispatch(|tx| BackendCommand::McpGenerateClaudeConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        })
+    }
+
+    /// Write/merge the `genshin-impact` MCP server section into Codex `~/.codex/config.toml`.
+    pub fn mcp_generate_codex_config(
+        &self,
+        bind: impl Into<String>,
+        port: u16,
+        read_only: bool,
+    ) -> PendingResult<McpClientConfigResult> {
+        let bind = bind.into();
+        self.dispatch(|tx| BackendCommand::McpGenerateCodexConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        })
+    }
+
+    /// List external plugins (hot-reloadable plugins directory) and their tools.
+    pub fn external_plugins_list(&self) -> PendingResult<ExternalPluginsSnapshot> {
+        self.dispatch(BackendCommand::ExternalPluginsList)
+    }
+
+    /// Force a rescan of the external plugins directory.
+    pub fn external_plugins_reload(&self) -> PendingResult<ExternalPluginsSnapshot> {
+        self.dispatch(BackendCommand::ExternalPluginsReload)
+    }
+
+    /// Enable or disable an external plugin.
+    pub fn external_plugin_set_enabled(
+        &self,
+        plugin_id: impl Into<String>,
+        enabled: bool,
+    ) -> PendingResult<ExternalPluginsSnapshot> {
+        let plugin_id = plugin_id.into();
+        self.dispatch(|tx| BackendCommand::ExternalPluginSetEnabled {
+            plugin_id,
+            enabled,
+            tx,
+        })
+    }
+
+    /// Invoke a tool contributed by an external plugin.
+    pub fn external_tool_invoke(
+        &self,
+        tool_id: impl Into<String>,
+        args: Value,
+        context: Value,
+    ) -> PendingResult<Value> {
+        let tool_id = tool_id.into();
+        self.dispatch(|tx| BackendCommand::ExternalToolInvoke {
+            tool_id,
+            args,
+            context,
+            tx,
+        })
+    }
+
+    /// Open the plugins directory in the system file manager.
+    pub fn external_plugins_open_dir(&self) -> PendingResult<String> {
+        self.dispatch(BackendCommand::ExternalPluginsOpenDir)
+    }
 }
 
 fn send_reply<T>(core: &BackendCore, tx: oneshot::Sender<BackendResult<T>>, res: BackendResult<T>) {
@@ -1298,6 +1628,34 @@ fn send_reply<T>(core: &BackendCore, tx: oneshot::Sender<BackendResult<T>>, res:
 
 async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
     match cmd {
+        BackendCommand::ExternalPluginsList(tx) => {
+            send_reply(&core, tx, plugins::external_snapshot(&core))
+        }
+        BackendCommand::ExternalPluginsReload(tx) => {
+            send_reply(&core, tx, plugins::external_reload(&core))
+        }
+        BackendCommand::ExternalPluginSetEnabled {
+            plugin_id,
+            enabled,
+            tx,
+        } => send_reply(
+            &core,
+            tx,
+            plugins::external_set_enabled(&core, &plugin_id, enabled),
+        ),
+        BackendCommand::ExternalToolInvoke {
+            tool_id,
+            args,
+            context,
+            tx,
+        } => send_reply(
+            &core,
+            tx,
+            plugins::external_invoke(&core, &tool_id, args, context),
+        ),
+        BackendCommand::ExternalPluginsOpenDir(tx) => {
+            send_reply(&core, tx, plugins::external_open_dir(&core))
+        }
         BackendCommand::AuthStatus(tx) => send_reply(&core, tx, auth::auth_status(&core)),
         BackendCommand::Login {
             username,
@@ -1340,6 +1698,24 @@ async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
 
         BackendCommand::ListShells(tx) => send_reply(&core, tx, shells::list_shells(&core)),
         BackendCommand::GetShell { id, tx } => send_reply(&core, tx, shells::get_shell(&core, &id)),
+        BackendCommand::GetShellFull { id, tx } => {
+            send_reply(&core, tx, shells::get_shell_full(&core, &id))
+        }
+        BackendCommand::UpdateShellEncoding {
+            shell_id,
+            encoding,
+            tx,
+        } => send_reply(
+            &core,
+            tx,
+            shells::update_shell_encoding(&core, &shell_id, encoding),
+        ),
+        BackendCommand::ShareShellLink { id, tx } => {
+            send_reply(&core, tx, shells::share_shell_link(&core, &id))
+        }
+        BackendCommand::ImportShellLink { link, tx } => {
+            send_reply(&core, tx, shells::import_shell_link(&core, &link))
+        }
         BackendCommand::SaveShell { profile, tx } => {
             send_reply(&core, tx, shells::save_shell(&core, *profile))
         }
@@ -1398,6 +1774,22 @@ async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
                 &c2_profile,
             )
             .await;
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::MemshellCreateTarget {
+            shell_id,
+            url_pattern,
+            filter_name,
+            c2_profile,
+            tx,
+        } => {
+            let res = crate::backend::ops::memshell_create_target(
+                &core,
+                &shell_id,
+                &url_pattern,
+                &filter_name,
+                &c2_profile,
+            );
             send_reply(&core, tx, res);
         }
         BackendCommand::TerminalCreate {
@@ -1598,6 +1990,9 @@ async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
         BackendCommand::ListC2Profiles(tx) => {
             send_reply(&core, tx, profiles::list_c2_profiles(&core))
         }
+        BackendCommand::ListAvailableC2Profiles(tx) => {
+            send_reply(&core, tx, profiles::list_profile_names_with_samples(&core))
+        }
         BackendCommand::GetC2Profile { name, tx } => {
             send_reply(&core, tx, profiles::get_c2_profile(&core, &name))
         }
@@ -1661,5 +2056,72 @@ async fn handle_command(core: Arc<BackendCore>, cmd: BackendCommand) {
             system::list_audit_for_shell(&core, &shell_id, limit),
         ),
         BackendCommand::McpMetadata(tx) => send_reply(&core, tx, system::mcp_metadata(&core)),
+        BackendCommand::McpStart {
+            bind,
+            port,
+            read_only,
+            tx,
+        } => {
+            let res = match mcp::start(&core, &bind, port, read_only).await {
+                Ok(()) => system::mcp_metadata(&core),
+                Err(e) => Err(e),
+            };
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpStop { tx } => {
+            let res = match mcp::stop(&core).await {
+                Ok(()) => system::mcp_metadata(&core),
+                Err(e) => Err(e),
+            };
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpSetReadOnly { read_only, tx } => {
+            let res = match mcp::set_read_only(&core, read_only).await {
+                Ok(()) => system::mcp_metadata(&core),
+                Err(e) => Err(e),
+            };
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpRegenerateToken { tx } => {
+            let res = match mcp::regenerate_token(&core).await {
+                Ok(()) => system::mcp_metadata(&core),
+                Err(e) => Err(e),
+            };
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpGenerateConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        } => {
+            let res = mcp::generate_config(&core, &bind, port, read_only);
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpSetToolEnabled { tool, enabled, tx } => {
+            let res = match mcp::set_tool_enabled(&core, &tool, enabled) {
+                Ok(()) => system::mcp_metadata(&core),
+                Err(e) => Err(e),
+            };
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpGenerateClaudeConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        } => {
+            let res = mcp::generate_claude_config(&core, &bind, port, read_only);
+            send_reply(&core, tx, res);
+        }
+        BackendCommand::McpGenerateCodexConfig {
+            bind,
+            port,
+            read_only,
+            tx,
+        } => {
+            let res = mcp::generate_codex_config(&core, &bind, port, read_only);
+            send_reply(&core, tx, res);
+        }
     }
 }

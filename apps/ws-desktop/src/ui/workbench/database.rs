@@ -2261,11 +2261,12 @@ fn render_cfg_modal(
         .find_shell(shell_id)
         .map(|s| format!("{:?}", s.runtime).to_ascii_lowercase())
         .unwrap_or_default();
-    let is_dotnet_target = runtime_lower.contains("dotnet")
-        || runtime_lower.contains("net_framework")
-        || runtime_lower.contains("netframework")
-        || runtime_lower.contains("csharp")
-        || runtime_lower.contains("aspx");
+    let is_dotnet_target = ws_family::family_for_runtime(&runtime_lower).is_some_and(|f| {
+        matches!(
+            f.id,
+            ws_family::FamilyId::CSharp | ws_family::FamilyId::NetCore
+        )
+    });
 
     let ctx = ui.ctx().clone();
     let screen = ctx.screen_rect();

@@ -309,8 +309,13 @@ pub(crate) fn mcp_metadata(core: &BackendCore) -> BackendResult<McpMetadataSnaps
             });
         } else {
             for t in plugin.mcp_tools {
+                let tool_name = if t.name == plugin.id {
+                    plugin.id.clone()
+                } else {
+                    format!("{}:{}", plugin.id, t.name)
+                };
                 tools.push(McpToolInfo {
-                    name: t.name,
+                    name: tool_name,
                     source: plugin.id.clone(),
                     category: plugin.category.clone(),
                     access_mode: mode.to_string(),
@@ -323,27 +328,41 @@ pub(crate) fn mcp_metadata(core: &BackendCore) -> BackendResult<McpMetadataSnaps
     }
 
     let db_str = core.db_path.display().to_string();
-    let config_example_yaml = format!(
-        "storage:\n  db: \"{db_str}\"\nmcp:\n  enabled: true\n  bind: \"127.0.0.1\"\n  port: 9123\n  read_only: {read_only}\n  page_size: 12000\n"
+    let info = crate::backend::mcp::runtime_info(core)?;
+    let config_example_yaml =
+        crate::backend::mcp::yaml_config(&db_str, &info.bind, info.port, &info.token, read_only);
+    let config_example_json =
+        crate::backend::mcp::client_config_json(&info.bind, info.port, &info.token);
+    let stdio_config_json = crate::backend::mcp::stdio_config_json(
+        &db_str,
+        &info.bind,
+        info.port,
+        &info.token,
+        read_only,
     );
-    let config_example_json = serde_json::to_string_pretty(&json!({
-        "mcpServers": {
-            "Genshin Impact": {
-                "command": "ws-cli",
-                "args": ["mcp", "--db", db_str, "--bind", "127.0.0.1", "--port", "9123"],
-                "env": { "WS_MCP_READ_ONLY": if read_only { "true" } else { "false" } }
-            }
-        }
-    }))
-    .unwrap_or_default();
+    let cli_command =
+        crate::backend::mcp::cli_command(&db_str, &info.bind, info.port, &info.token, read_only);
 
     Ok(McpMetadataSnapshot {
         read_only,
         protocol_version: "2025-03-26".to_string(),
         desktop_port_disabled_note:
-            "桌面端不监听外部端口；如需对外提供 MCP 服务，请通过命令行运行 ws-cli mcp。".to_string(),
+            "桌面端内置 MCP 服务，可在本页直接启动/停止并一键生成客户端配置；也可继续使用 ws-cli mcp 独立运行。"
+                .to_string(),
+        running: info.running,
+        bind_host: info.bind,
+        bind_port: info.port,
+        token: info.token,
+        endpoint_url: info.endpoint_url,
+        config_path: info.config_path,
+        cli_command,
         config_example_yaml,
         config_example_json,
+        stdio_config_json,
+        disabled_tools: info.disabled_tools,
+        claude_config_path: info.claude_config_path,
+        codex_config_path: info.codex_config_path,
+        last_error: info.last_error,
         tools,
     })
 }

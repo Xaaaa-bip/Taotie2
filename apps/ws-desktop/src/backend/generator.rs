@@ -7,8 +7,8 @@ use ws_generator::{GenerateOutput, GenerateRequest, Vars};
 use crate::backend::auth::{require_auth, require_write};
 use crate::backend::bridge::BackendCore;
 use crate::backend::types::{
-    BackendError, BackendResult, GeneratePayloadRequest, GeneratePayloadResponse, GeneratorCatalog,
-    RegisterTemplateResult,
+    BackendError, BackendResult, GenerateInfoEntry, GeneratePayloadRequest,
+    GeneratePayloadResponse, GeneratorCatalog, RegisterTemplateResult,
 };
 
 pub(crate) fn generator_catalog(core: &BackendCore) -> BackendResult<GeneratorCatalog> {
@@ -164,31 +164,141 @@ pub(crate) fn generate_payload(
         .lock()
         .map_err(|_| BackendError::Internal("generator lock poisoned".into()))?;
 
-    let is_wsnext = req.template.trim() == "wsnext" || req.template.trim().starts_with("wsnext/");
-    let out = if is_wsnext {
-        let container = default_filename
-            .rsplit('.')
-            .next()
-            .filter(|e| {
-                matches!(
-                    *e,
-                    "jsp" | "jspx" | "aspx" | "ashx" | "asmx" | "soap" | "cshtml" | "html" | "js"
-                )
-            })
-            .unwrap_or("jsp")
-            .to_string();
+    let template_trimmed = req.template.trim();
+    let is_memshell = template_trimmed.contains("/memshell/") || template_trimmed == "memshell";
+    let is_wsnext = template_trimmed == "wsnext" || template_trimmed.starts_with("wsnext/");
+    let out = if is_memshell {
+        let c2_name = req
+            .c2_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                BackendError::Validation("内存马生成需要通过 C2 流量配置(profile)生成".into())
+            })?;
+        let body = crate::backend::profiles::resolve_profile_body(core, c2_name)?;
+        let parsed = ws_traffic::C2Profile::parse(c2_name, &body)?;
+        let key = req
+            .vars
+            .get("key")
+            .or_else(|| req.vars.get("crypto_key"))
+            .cloned()
+            .unwrap_or_default();
+        let bind_key = req
+            .vars
+            .get("pass")
+            .or_else(|| req.vars.get("bind_key"))
+            .cloned()
+            .unwrap_or_default();
+        let getvar = |k: &str| {
+            req.vars
+                .get(k)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let container = getvar("memshell_container")
+            .or_else(|| getvar("container"))
+            .unwrap_or_else(|| "tomcat".to_string());
+        let component = getvar("memshell_component")
+            .or_else(|| getvar("component"))
+            .unwrap_or_else(|| "filter".to_string());
+        let output_format = getvar("memshell_output_format")
+            .or_else(|| getvar("outputFormat"))
+            .unwrap_or_else(|| {
+                if default_filename.to_ascii_lowercase().ends_with(".txt") {
+                    "base64".to_string()
+                } else {
+                    "class".to_string()
+                }
+            });
+        let output_base64 = matches!(
+            output_format.to_ascii_lowercase().as_str(),
+            "base64" | "b64" | "txt"
+        );
+        let opts = ws_generator::JavaMemshellOptions {
+            container: container.clone(),
+            component: component.clone(),
+            url_pattern: getvar("memshell_url_pattern")
+                .or_else(|| getvar("urlPattern"))
+                .unwrap_or_default(),
+            filter_name: getvar("memshell_filter_name")
+                .or_else(|| getvar("filterName"))
+                .unwrap_or_default(),
+            header_key: getvar("memshell_header_key")
+                .or_else(|| getvar("headerKey"))
+                .unwrap_or_default(),
+            header_value: getvar("memshell_header_value")
+                .or_else(|| getvar("headerValue"))
+                .unwrap_or_default(),
+            runtime_key: getvar("memshell_runtime_key")
+                .or_else(|| getvar("runtimeKey"))
+                .unwrap_or_default(),
+            output_base64,
+        };
+        let ext = if output_base64 { "txt" } else { "class" };
+        let file_name = if req
+            .filename
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            if default_filename.ends_with(".tpl") || !default_filename.contains('.') {
+                format!("{container}_{component}.{ext}")
+            } else {
+                default_filename.clone()
+            }
+        } else {
+            format!("{container}_{component}.{ext}")
+        };
+        ws_generator::render_java_memshell(&parsed, &key, &bind_key, &opts, Some(&file_name))?
+    } else if is_wsnext {
         let template_trimmed = req.template.trim();
-        let is_csharp_container = matches!(container.as_str(), "aspx" | "ashx" | "asmx" | "soap");
-        if template_trimmed.starts_with("wsnext/csharp/") && !is_csharp_container {
-            return Err(BackendError::Validation(format!(
-                "C# 模板仅支持 aspx/ashx/asmx/soap 文件类型，当前为 .{container}"
-            )));
-        }
-        if template_trimmed.starts_with("wsnext/java/") && is_csharp_container {
-            return Err(BackendError::Validation(format!(
-                "Java 模板仅支持 jsp/jspx 文件类型，当前为 .{container}"
-            )));
-        }
+        let template_family = ws_family::family_for_template(template_trimmed);
+        let raw_ext = if default_filename.contains('.') && !default_filename.ends_with(".tpl") {
+            default_filename
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase()
+        } else {
+            String::new()
+        };
+        let known_container = ws_family::family_for_container(&raw_ext);
+        let container = match (template_family, known_container) {
+            (Some(fam), Some(_)) => {
+                let allowed = fam
+                    .containers
+                    .iter()
+                    .any(|c| c.ext == raw_ext && c.kind == ws_family::ContainerKind::Wsnext);
+                if !allowed {
+                    return Err(BackendError::Validation(format!(
+                        "{} 模板仅支持 {} 文件类型，当前为 .{raw_ext}",
+                        fam.short_name(),
+                        fam.payload_exts().join("/")
+                    )));
+                }
+                raw_ext.clone()
+            }
+            (Some(fam), None) => fam
+                .containers
+                .iter()
+                .find(|c| c.kind == ws_family::ContainerKind::Wsnext)
+                .map(|c| c.ext.to_string())
+                .unwrap_or_else(|| "jsp".to_string()),
+            (None, Some(cf)) => {
+                if cf.id == ws_family::FamilyId::NetCore {
+                    return Err(BackendError::Validation(
+                        "cshtml 文件类型仅支持 .NET Core 模板".into(),
+                    ));
+                }
+                raw_ext.clone()
+            }
+            (None, None) => "jsp".to_string(),
+        };
+        let container_family = ws_family::family_for_container(&container);
+        let is_csharp_container =
+            container_family.map(|f| f.id) == Some(ws_family::FamilyId::CSharp);
+        let is_netcore_container =
+            container_family.map(|f| f.id) == Some(ws_family::FamilyId::NetCore);
         let file_name = if default_filename.ends_with(".tpl") || !default_filename.contains('.') {
             format!("server.{container}")
         } else {
@@ -224,7 +334,7 @@ pub(crate) fn generate_payload(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let csharp_opts = if is_csharp_container && req.obfuscate {
+        let csharp_opts = if (is_csharp_container || is_netcore_container) && req.obfuscate {
             Some(req.csharp_obfuscate.unwrap_or_default())
         } else {
             None
@@ -274,6 +384,7 @@ pub(crate) fn generate_payload(
             bytes,
             filename: default_filename,
             warnings: Vec::new(),
+            info: Vec::new(),
         }
     } else {
         let gen_req = GenerateRequest {
@@ -285,6 +396,62 @@ pub(crate) fn generate_payload(
     };
     drop(g);
 
+    let mut generation_info: Vec<GenerateInfoEntry> = out
+        .info
+        .iter()
+        .map(|(label, value)| GenerateInfoEntry {
+            label: label.clone(),
+            value: value.clone(),
+        })
+        .collect();
+    if generation_info.is_empty() && !out.filename.trim().is_empty() {
+        generation_info.push(GenerateInfoEntry {
+            label: "模板".to_string(),
+            value: req.template.clone(),
+        });
+        if let Some(profile) = req
+            .c2_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            generation_info.push(GenerateInfoEntry {
+                label: "流量配置".to_string(),
+                value: profile.to_string(),
+            });
+        } else if is_wsnext {
+            generation_info.push(GenerateInfoEntry {
+                label: "加密链".to_string(),
+                value: req
+                    .codec
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "xor".to_string()),
+            });
+        }
+        let ext = out
+            .filename
+            .rsplit('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let target = match ext.as_str() {
+            "jsp" | "jspx" => "Java WebShell",
+            "aspx" | "ashx" => "C# (.NET Framework)",
+            "asmx" | "soap" => "C# ASMX/SOAP",
+            "cshtml" => ".NET Core",
+            other if !other.is_empty() => other,
+            _ => "未知",
+        };
+        generation_info.push(GenerateInfoEntry {
+            label: "目标环境".to_string(),
+            value: target.to_string(),
+        });
+    }
+    generation_info.push(GenerateInfoEntry {
+        label: "输出文件".to_string(),
+        value: out.filename.clone(),
+    });
     let preview = std::str::from_utf8(&out.bytes).ok().map(str::to_string);
     let size = out.bytes.len();
     core.audit(
@@ -301,6 +468,7 @@ pub(crate) fn generate_payload(
         warnings: out.warnings,
         data: out.bytes,
         preview,
+        generation_info,
     })
 }
 

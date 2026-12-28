@@ -101,6 +101,7 @@ struct TableActions {
     test_modal: Option<String>,
     edit: Option<String>,
     clone_target: Option<String>,
+    share_link: Option<String>,
     delete: Option<String>,
     close_session: Option<String>,
     copy_text: Option<String>,
@@ -1507,6 +1508,14 @@ fn bind_row_cell_events(
             actions.clone_target = Some(sid.clone());
             ui.close_menu();
         }
+        if ui
+            .button("复制分享链接 (Ctrl+C)")
+            .on_hover_text("生成 wsnext://shell/... 链接，另一台 ws-next 主窗口 Ctrl+V 即可导入")
+            .clicked()
+        {
+            actions.share_link = Some(sid.clone());
+            ui.close_menu();
+        }
         ui.menu_button("复制", |ui| {
             if ui.button("复制单元格").clicked() {
                 actions.copy_text = Some(cell_text.clone());
@@ -1616,6 +1625,9 @@ fn apply_table_actions(
     }
     if let Some(id) = actions.clone_target {
         state.emit_event(UiEvent::OpenCloneShellModal(id));
+    }
+    if let Some(id) = actions.share_link {
+        state.emit_event(UiEvent::CopyShellLink(id));
     }
     if let Some(id) = actions.delete {
         state.emit_event(UiEvent::ConfirmDeleteShell(id));
