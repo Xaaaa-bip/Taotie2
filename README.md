@@ -197,6 +197,10 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
    - `Genshin-Impact-1.5-macos-x64.tar.gz`（Intel）
    - `Genshin-Impact-1.5-macos-arm64.tar.gz`（Apple Silicon）
 
+## 更新日志
+
+完整版本更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版本 **1.5** 主要更新：.NET Core 运行时、Java 流量模板内存马、运行时族插件注册表、外部插件热加载（sidecar / native + 目标 shell 回调）、Shell 分享链接、插件管理页与 MCP 一键配置、窗口居中与编辑凭据明文显示等。
+
 ## 安全与合规
 
 本项目面向授权的安全测试、教学靶场与自有系统运维。使用者应自行确保对目标系统拥有明确授权，并遵守当地法律法规；作者不对任何未授权或非法用途负责。

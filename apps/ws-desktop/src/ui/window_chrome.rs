@@ -13,6 +13,7 @@
 
 const EX_APPWINDOW: u32 = 0x0004_0000;
 const EX_TOOLWINDOW: u32 = 0x0000_0080;
+#[cfg(target_os = "windows")]
 const APP_TITLE: &str = "Genshin Impact";
 
 /// Compute the extended window style for a secondary viewport: keep existing flags

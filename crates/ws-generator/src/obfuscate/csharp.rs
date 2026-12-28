@@ -212,6 +212,7 @@ pub fn obfuscate_csharp(source: &str, opts: &CSharpObfuscateOptions) -> String {
     let mut out = String::with_capacity(source.len() * 2);
     let mut i = 0usize;
     let mut line_start = true;
+    let mut comment_inserted = false;
 
     while i < chars.len() {
         let c = chars[i];
@@ -383,6 +384,7 @@ pub fn obfuscate_csharp(source: &str, opts: &CSharpObfuscateOptions) -> String {
             if opts.comments && rng.gen_bool(0.30) {
                 let tag = rng.gen_range(0x1000u64..0xFFFF_FFFFu64);
                 out.push_str(&format!("/*{tag:x}*/"));
+                comment_inserted = true;
             }
             for &wc in &chars[start..i] {
                 if wc == ' ' && opts.invisible {
@@ -400,6 +402,12 @@ pub fn obfuscate_csharp(source: &str, opts: &CSharpObfuscateOptions) -> String {
         out.push(c);
         i += 1;
         line_start = false;
+    }
+    // Guarantee at least one comment when comment obfuscation is enabled (the
+    // per-whitespace roll is probabilistic and a short source may otherwise miss).
+    if opts.comments && !comment_inserted {
+        let tag = rng.gen_range(0x1000u64..0xFFFF_FFFFu64);
+        out.insert_str(0, &format!("/*{tag:x}*/"));
     }
     out
 }
