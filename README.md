@@ -190,12 +190,12 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. 桌面客户端的 `fmt` / `clippy` / `test`
-5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.0`：
-   - `Genshin-Impact-1.0-windows-x64.zip`
-   - `Genshin-Impact-1.0-linux-x64.tar.gz`
-   - `Genshin-Impact-1.0-linux-x86.tar.gz`（i686 32 位）
-   - `Genshin-Impact-1.0-macos-x64.tar.gz`（Intel）
-   - `Genshin-Impact-1.0-macos-arm64.tar.gz`（Apple Silicon）
+5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.5`：
+   - `Genshin-Impact-1.5-windows-x64.zip`
+   - `Genshin-Impact-1.5-linux-x64.tar.gz`
+   - `Genshin-Impact-1.5-linux-x86.tar.gz`（i686 32 位）
+   - `Genshin-Impact-1.5-macos-x64.tar.gz`（Intel）
+   - `Genshin-Impact-1.5-macos-arm64.tar.gz`（Apple Silicon）
 
 ## 安全与合规
 
