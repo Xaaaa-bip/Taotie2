@@ -9,6 +9,7 @@ mod wsnext_c2;
 pub mod wsnext_csharp;
 mod wsnext_memshell;
 mod wsnext_netcore;
+mod wsnext_nodejs;
 
 pub use obfuscate::{CSharpObfuscateOptions, CSharpUnicodeCase};
 pub use wsnext_c2::profile_memshell_spec;
@@ -18,6 +19,10 @@ pub use wsnext_memshell::{
     JAVA_MEMSHELL_TEMPLATE,
 };
 pub use wsnext_netcore::render_netcore_payload;
+pub use wsnext_nodejs::{
+    nodejs_profile_supported, nodejs_profile_unsupported_steps, render_nodejs_payload,
+    NODEJS_SUPPORTED_STEPS,
+};
 
 pub use generator::{GenerateOutput, GenerateRequest, GeneratorService};
 pub use patch::{patch_java_class_utf8, patch_java_class_utf8_resize, patch_text_bytes};

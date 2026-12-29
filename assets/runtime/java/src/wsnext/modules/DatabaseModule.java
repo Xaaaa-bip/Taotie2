@@ -12,10 +12,12 @@ import java.sql.ResultSetMetaData;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 /** ws-next runtime module: complete JDBC database helper with driver-jar loading and schema inspection. */
 public class DatabaseModule {
@@ -33,20 +35,29 @@ public class DatabaseModule {
 
     public Object detect_drivers(Map args) {
         List<Object> list = new ArrayList<Object>();
+        Set<String> seen = new HashSet<String>();
         try {
-            ensureJar(args);
+            ensureJar(config(args));
         } catch (Throwable ignore) {
         }
         try {
             Enumeration<Driver> en = DriverManager.getDrivers();
             while (en.hasMoreElements()) {
-                addDriverInfo(list, en.nextElement());
+                addDriverInfo(list, en.nextElement(), seen);
             }
         } catch (Throwable ignore) {
         }
         synchronized (EXTRA_DRIVERS) {
             for (int i = 0; i < EXTRA_DRIVERS.size(); i++) {
-                addDriverInfo(list, EXTRA_DRIVERS.get(i));
+                addDriverInfo(list, EXTRA_DRIVERS.get(i), seen);
+            }
+        }
+        // Some containers keep JDBC drivers in WEB-INF/lib without registering them
+        // with DriverManager; probe common driver classes through the payload ClassLoader.
+        for (int i = 0; i < KNOWN_DRIVER_CLASSES.length; i++) {
+            Driver d = instantiateKnownDriver(KNOWN_DRIVER_CLASSES[i]);
+            if (d != null) {
+                addDriverInfo(list, d, seen);
             }
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -58,11 +69,14 @@ public class DatabaseModule {
         return out;
     }
 
-    private static void addDriverInfo(List<Object> list, Driver d) {
+    private static void addDriverInfo(List<Object> list, Driver d, Set<String> seen) {
         if (d == null) {
             return;
         }
         Class<?> c = d.getClass();
+        if (seen != null && !seen.add(c.getName())) {
+            return;
+        }
         Map<String, Object> m = new LinkedHashMap<String, Object>();
         m.put("name", c.getSimpleName());
         m.put("type", c.getName());
@@ -76,7 +90,8 @@ public class DatabaseModule {
         Map map = config(args);
         String sql = str(pick(map, "sql", "query"));
         if (sql.length() == 0) {
-            sql = "SELECT 1";
+            String type = resolveDbType(map);
+            sql = type.equals("oracle") ? "SELECT 1 FROM dual" : "SELECT 1";
         }
         return executeSql(map, sql, false);
     }
@@ -381,21 +396,83 @@ public class DatabaseModule {
                 last = t;
             }
         }
+        // Load a matching driver class from the target classpath even if the
+        // container never registered it with DriverManager (common for WEB-INF/lib jars).
+        String[] urlCandidates = driverClassCandidatesForUrl(url);
+        for (int i = 0; i < urlCandidates.length; i++) {
+            Driver d = instantiateKnownDriver(urlCandidates[i]);
+            if (d == null) {
+                continue;
+            }
+            try {
+                if (d.acceptsURL(url)) {
+                    Connection c = d.connect(url, props);
+                    if (c != null) {
+                        return c;
+                    }
+                }
+            } catch (Throwable t) {
+                last = t;
+            }
+        }
         try {
             return DriverManager.getConnection(url, props);
         } catch (Throwable t) {
             last = t;
         }
+        if (url != null && url.toLowerCase().startsWith("jdbc:sqlserver:")) {
+            String jtdsUrl = toJtdsUrl(url);
+            if (jtdsUrl != null) {
+                Driver jtds = instantiateKnownDriver("net.sourceforge.jtds.jdbc.Driver");
+                if (jtds == null) {
+                    synchronized (EXTRA_DRIVERS) {
+                        for (int i = 0; i < EXTRA_DRIVERS.size(); i++) {
+                            Driver d = EXTRA_DRIVERS.get(i);
+                            if ("net.sourceforge.jtds.jdbc.Driver".equals(d.getClass().getName())) {
+                                jtds = d;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (jtds != null) {
+                    try {
+                        if (jtds.acceptsURL(jtdsUrl)) {
+                            Connection c = jtds.connect(jtdsUrl, props);
+                            if (c != null) {
+                                return c;
+                            }
+                        }
+                    } catch (Throwable t) {
+                        last = t;
+                    }
+                }
+            }
+        }
         throw new java.sql.SQLException("no suitable driver for " + url + (last == null ? "" : " (" + last + ")"));
     }
 
     private static void ensureJar(Map map) throws Exception {
-        String b64 = str(pick(map, "driverJarBase64", "driverJar", "jarBase64"));
-        if (b64.length() == 0) {
+        String hint = str(pick(map, "driver", "type", "dbType", "driverClassName"));
+        if (hint.length() == 0) {
+            hint = "mysql";
+        }
+        loadDriverJar(str(pick(map, "driverJarBase64", "driverJar", "jarBase64")), str(pick(map, "driverJarName", "jarName")), hint);
+        String fb = str(pick(map, "fallbackJarBase64", "fallbackJar", "extraJarBase64", "extraJar"));
+        if (fb.length() > 0) {
+            loadDriverJar(fb, str(pick(map, "fallbackJarName", "extraJarName", "fallbackJarFilename")), hint);
+        }
+        String fb2 = str(pick(map, "fallbackJar2Base64", "fallbackJar2", "extraJar2Base64", "extraJar2"));
+        if (fb2.length() > 0) {
+            loadDriverJar(fb2, str(pick(map, "fallbackJar2Name", "extraJar2Name")), hint);
+        }
+    }
+
+    private static void loadDriverJar(String b64, String name, String hint) throws Exception {
+        if (b64 == null || b64.length() == 0) {
             return;
         }
-        String name = str(pick(map, "driverJarName", "jarName"));
-        if (name.length() == 0) {
+        if (name == null || name.length() == 0) {
             name = "driver_" + Integer.toHexString(b64.hashCode()) + ".jar";
         }
         if (JAR_LOADERS.containsKey(name)) {
@@ -412,20 +489,34 @@ public class DatabaseModule {
         f.deleteOnExit();
         URLClassLoader cl = new URLClassLoader(new URL[] {f.toURI().toURL()}, DatabaseModule.class.getClassLoader());
         JAR_LOADERS.put(name, cl);
-        String hint = str(pick(map, "driver", "type", "dbType", "driverClassName"));
-        if (hint.length() == 0) {
-            hint = name;
-        }
         String[] candidates = driverClassCandidates(hint);
         for (int i = 0; i < candidates.length; i++) {
-            try {
-                Class<?> dc = Class.forName(candidates[i], true, cl);
-                Driver d = (Driver) dc.newInstance();
-                synchronized (EXTRA_DRIVERS) {
-                    EXTRA_DRIVERS.add(d);
-                }
-            } catch (Throwable ignore) {
+            loadDriverClass(candidates[i], cl);
+        }
+        // Also scan all known driver classes in the jar so the jar works even
+        // when the requested hint (e.g. fallback jTDS/old mssql) is approximate.
+        for (int i = 0; i < KNOWN_DRIVER_CLASSES.length; i++) {
+            loadDriverClass(KNOWN_DRIVER_CLASSES[i], cl);
+        }
+    }
+
+    private static void loadDriverClass(String className, ClassLoader cl) {
+        try {
+            Class<?> dc = Class.forName(className, true, cl);
+            Object o = dc.newInstance();
+            if (!(o instanceof Driver)) {
+                return;
             }
+            Driver d = (Driver) o;
+            synchronized (EXTRA_DRIVERS) {
+                for (int i = 0; i < EXTRA_DRIVERS.size(); i++) {
+                    if (EXTRA_DRIVERS.get(i).getClass().getName().equals(d.getClass().getName())) {
+                        return;
+                    }
+                }
+                EXTRA_DRIVERS.add(d);
+            }
+        } catch (Throwable ignore) {
         }
     }
 
@@ -435,6 +526,85 @@ public class DatabaseModule {
             cl = DatabaseModule.class.getClassLoader();
         }
         return cl;
+    }
+
+    private static final String[] KNOWN_DRIVER_CLASSES = new String[] {
+        "com.mysql.jdbc.Driver",
+        "com.mysql.cj.jdbc.Driver",
+        "com.mysql.fabric.jdbc.FabricMySQLDriver",
+        "org.mariadb.jdbc.Driver",
+        "org.postgresql.Driver",
+        "org.h2.Driver",
+        "org.sqlite.JDBC",
+        "com.microsoft.sqlserver.jdbc.SQLServerDriver",
+        "oracle.jdbc.OracleDriver",
+        "oracle.jdbc.driver.OracleDriver",
+        "dm.jdbc.driver.DmDriver",
+        "com.kingbase8.Driver",
+        "com.kingbase.Driver",
+        "net.sourceforge.jtds.jdbc.Driver",
+        "com.ibm.db2.jcc.DB2Driver"
+    };
+
+    private static Driver instantiateKnownDriver(String className) {
+        if (className == null || className.trim().length() == 0) {
+            return null;
+        }
+        ClassLoader[] loaders = new ClassLoader[] { classLoader(), DatabaseModule.class.getClassLoader(), ClassLoader.getSystemClassLoader() };
+        for (int i = 0; i < loaders.length; i++) {
+            ClassLoader cl = loaders[i];
+            if (cl == null) {
+                continue;
+            }
+            boolean dup = false;
+            for (int j = 0; j < i; j++) {
+                if (loaders[j] == cl) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) {
+                continue;
+            }
+            try {
+                Class<?> c = Class.forName(className.trim(), true, cl);
+                Object o = c.newInstance();
+                if (o instanceof Driver) {
+                    return (Driver) o;
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        return null;
+    }
+
+    private static String[] driverClassCandidatesForUrl(String url) {
+        String u = url == null ? "" : url.toLowerCase();
+        if (u.startsWith("jdbc:mysql:") || u.startsWith("jdbc:mariadb:")) {
+            return new String[] {"com.mysql.cj.jdbc.Driver", "com.mysql.jdbc.Driver", "org.mariadb.jdbc.Driver"};
+        }
+        if (u.startsWith("jdbc:postgresql:")) {
+            return new String[] {"org.postgresql.Driver"};
+        }
+        if (u.startsWith("jdbc:sqlserver:") || u.startsWith("jdbc:jtds:")) {
+            return new String[] {"com.microsoft.sqlserver.jdbc.SQLServerDriver", "net.sourceforge.jtds.jdbc.Driver"};
+        }
+        if (u.startsWith("jdbc:oracle:")) {
+            return new String[] {"oracle.jdbc.OracleDriver", "oracle.jdbc.driver.OracleDriver"};
+        }
+        if (u.startsWith("jdbc:h2:")) {
+            return new String[] {"org.h2.Driver"};
+        }
+        if (u.startsWith("jdbc:sqlite:")) {
+            return new String[] {"org.sqlite.JDBC"};
+        }
+        if (u.startsWith("jdbc:dm:")) {
+            return new String[] {"dm.jdbc.driver.DmDriver"};
+        }
+        if (u.startsWith("jdbc:kingbase")) {
+            return new String[] {"com.kingbase8.Driver", "com.kingbase.Driver"};
+        }
+        return driverClassCandidates(u);
     }
 
     private static String[] driverClassCandidates(String hint) {
@@ -451,8 +621,11 @@ public class DatabaseModule {
         if (h.indexOf("sqlite") >= 0) {
             return new String[] {"org.sqlite.JDBC"};
         }
+        if (h.indexOf("jtds") >= 0) {
+            return new String[] {"net.sourceforge.jtds.jdbc.Driver"};
+        }
         if (h.indexOf("sqlserver") >= 0 || h.indexOf("mssql") >= 0) {
-            return new String[] {"com.microsoft.sqlserver.jdbc.SQLServerDriver"};
+            return new String[] {"com.microsoft.sqlserver.jdbc.SQLServerDriver", "net.sourceforge.jtds.jdbc.Driver"};
         }
         if (h.indexOf("oracle") >= 0) {
             return new String[] {"oracle.jdbc.OracleDriver", "oracle.jdbc.driver.OracleDriver"};
@@ -464,6 +637,46 @@ public class DatabaseModule {
             return new String[] {"com.kingbase8.Driver", "com.kingbase.Driver"};
         }
         return new String[0];
+    }
+
+    private static String toJtdsUrl(String url) {
+        if (url == null) {
+            return null;
+        }
+        String lower = url.toLowerCase();
+        if (!lower.startsWith("jdbc:sqlserver://")) {
+            return null;
+        }
+        String rest = url.substring("jdbc:sqlserver://".length());
+        String[] parts = rest.split(";");
+        if (parts.length == 0 || parts[0].trim().length() == 0) {
+            return null;
+        }
+        String addr = parts[0].trim();
+        String instance = "";
+        int bs = addr.indexOf('\\');
+        if (bs >= 0) {
+            instance = addr.substring(bs + 1).trim();
+            addr = addr.substring(0, bs).trim();
+        }
+        String db = "";
+        for (int i = 1; i < parts.length; i++) {
+            String p = parts[i];
+            int eq = p.indexOf('=');
+            if (eq <= 0) {
+                continue;
+            }
+            String k = p.substring(0, eq).trim().toLowerCase();
+            String v = p.substring(eq + 1).trim();
+            if ((k.equals("databasename") || k.equals("database")) && db.length() == 0) {
+                db = v;
+            }
+        }
+        String jtds = "jdbc:jtds:sqlserver://" + addr + "/" + db;
+        if (instance.length() > 0) {
+            jtds += ";instance=" + instance;
+        }
+        return jtds + ";useUnicode=true;characterEncoding=UTF-8";
     }
 
     private static Map config(Map args) {
@@ -531,7 +744,12 @@ public class DatabaseModule {
         }
         if (type.equals("sqlserver") || type.equals("mssql")) {
             if (port <= 0) port = 1433;
-            return "jdbc:sqlserver://" + host + ":" + port + ";databaseName=" + db;
+            String jdbc = "jdbc:sqlserver://" + host + ":" + port;
+            if (db.length() > 0) jdbc += ";databaseName=" + db;
+            // mssql-jdbc 10.2+ defaults to encrypt=true with strict certificate checks;
+            // allow self-signed/local SQL Server certificates like the other drivers.
+            jdbc += ";encrypt=false;trustServerCertificate=true";
+            return jdbc;
         }
         if (type.equals("oracle")) {
             if (port <= 0) port = 1521;

@@ -20,16 +20,23 @@ pub enum FamilyId {
     Java,
     CSharp,
     NetCore,
+    NodeJs,
 }
 
 impl FamilyId {
-    pub const ALL: [FamilyId; 3] = [FamilyId::Java, FamilyId::CSharp, FamilyId::NetCore];
+    pub const ALL: [FamilyId; 4] = [
+        FamilyId::Java,
+        FamilyId::CSharp,
+        FamilyId::NetCore,
+        FamilyId::NodeJs,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             FamilyId::Java => "java",
             FamilyId::CSharp => "csharp",
             FamilyId::NetCore => "net_core",
+            FamilyId::NodeJs => "nodejs",
         }
     }
 
@@ -41,6 +48,7 @@ impl FamilyId {
             "csharp" | "c#" | "cs" | "dotnet" | "net_framework" | "netframework" | "aspx"
             | "ashx" | "asmx" | "soap" => Some(FamilyId::CSharp),
             "net_core" | "netcore" | "dotnetcore" | "cshtml" => Some(FamilyId::NetCore),
+            "nodejs" | "node" | "js" | "javascript" | "cjs" | "mjs" => Some(FamilyId::NodeJs),
             _ => None,
         }
     }
@@ -50,6 +58,8 @@ impl FamilyId {
         let lower = runtime.to_ascii_lowercase();
         if lower.contains("netcore") || lower.contains("net_core") {
             Some(FamilyId::NetCore)
+        } else if lower.contains("nodejs") || lower.contains("node_js") {
+            Some(FamilyId::NodeJs)
         } else if lower.contains("java") || lower.contains("jsp") {
             Some(FamilyId::Java)
         } else if lower.contains("dotnet")
@@ -116,6 +126,7 @@ impl FamilySpec {
             FamilyId::Java => "Java",
             FamilyId::CSharp => "C#",
             FamilyId::NetCore => ".NET Core",
+            FamilyId::NodeJs => "Node.js",
         }
     }
 
@@ -134,6 +145,7 @@ impl FamilySpec {
             FamilyId::Java => "java.info",
             FamilyId::CSharp => "dotnet.info",
             FamilyId::NetCore => "netcore.info",
+            FamilyId::NodeJs => "nodejs.info",
         }
     }
 
@@ -143,6 +155,7 @@ impl FamilySpec {
             FamilyId::Java => "java.module",
             FamilyId::CSharp => "dotnet.module",
             FamilyId::NetCore => "netcore.module",
+            FamilyId::NodeJs => "nodejs.module",
         }
     }
 
@@ -152,6 +165,7 @@ impl FamilySpec {
             FamilyId::Java => "探测 Java 信息",
             FamilyId::CSharp => "探测 .NET 信息",
             FamilyId::NetCore => "探测 .NET Core 信息",
+            FamilyId::NodeJs => "探测 Node.js 信息",
         }
     }
 
@@ -580,7 +594,33 @@ const NETCORE_TOOLS: &[ToolSpec] = &[
     },
 ];
 
-static BUILTIN_FAMILIES: [FamilySpec; 3] = [
+const NODEJS_MODULES: &[&str] = &[
+    "info",
+    "cmdexec",
+    "filemanager",
+    "fileman",
+    "taskmanager",
+    "interactive_shell",
+    "portscan",
+    "database",
+    "zip",
+];
+
+const NODEJS_CRYPTIONS: &[&str] = &[
+    "xor", "rc4", "base64", "hex", "url", "gzip", "json", "form", "aes128", "aes256",
+];
+
+const NODEJS_CONTAINERS: &[ContainerSpec] = &[ContainerSpec {
+    ext: "js",
+    label: "Node.js (.js)",
+    template: "wsnext/nodejs/payload.tpl",
+    kind: ContainerKind::Wsnext,
+}];
+
+/// Node.js targets only expose basic management modules (no post-exploitation plugins).
+const NODEJS_TOOLS: &[ToolSpec] = &[];
+
+static BUILTIN_FAMILIES: [FamilySpec; 4] = [
     FamilySpec {
         id: FamilyId::Java,
         display_name: "Java",
@@ -613,6 +653,17 @@ static BUILTIN_FAMILIES: [FamilySpec; 3] = [
         obfuscation: true,
         runtime_modules: NETCORE_MODULES,
         tools: NETCORE_TOOLS,
+    },
+    FamilySpec {
+        id: FamilyId::NodeJs,
+        display_name: "Node.js",
+        payload_id: "wsnext",
+        template_prefix: "wsnext/nodejs",
+        containers: NODEJS_CONTAINERS,
+        cryptions: NODEJS_CRYPTIONS,
+        obfuscation: false,
+        runtime_modules: NODEJS_MODULES,
+        tools: NODEJS_TOOLS,
     },
 ];
 
@@ -804,7 +855,14 @@ mod tests {
             Some(FamilyId::Java)
         );
         assert!(family_for_container("php").is_none());
-        assert!(family_for_runtime("NodeJs").is_none());
+        assert_eq!(
+            family_for_runtime("NodeJs").map(|f| f.id),
+            Some(FamilyId::NodeJs)
+        );
+        assert_eq!(
+            family_for_container("js").map(|f| f.id),
+            Some(FamilyId::NodeJs)
+        );
     }
 
     #[test]
@@ -846,11 +904,20 @@ mod tests {
         assert!(cs.supports_module("machinekey"));
         assert_eq!(runtime_supports_module("Java", "coderunner"), Some(true));
         assert_eq!(runtime_supports_module("Php", "info"), None);
+        let node = family(FamilyId::NodeJs);
+        assert!(node.supports_module("filemanager"));
+        assert!(node.supports_module("interactive_shell"));
+        assert!(node.supports_module("portscan"));
+        assert!(node.supports_module("database"));
+        assert!(node.supports_module("zip"));
+        assert!(!node.supports_module("mimikatz"));
+        assert!(!node.supports_module("bof"));
+        assert!(node.available_tools().is_empty());
     }
 
     #[test]
     fn generic_tools_have_stable_order() {
-        let ids: Vec<&str> = tools_for_runtime("NodeJs").iter().map(|t| t.id).collect();
+        let ids: Vec<&str> = tools_for_runtime("Php").iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), 13);
         assert_eq!(ids[0], "code_runner");
         assert_eq!(ids[12], "useradd");

@@ -3,7 +3,7 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Stroke, Vec2};
 
 use crate::ui::components::{
-    icon_button, icon_text_button, primary_button, secondary_button, target_status_dot,
+    icon_button, icon_text_button, secondary_button, target_status_dot,
     truncate_middle, vline, IconKind,
 };
 use crate::ui::state::{
@@ -208,6 +208,10 @@ pub fn render(ctx: &egui::Context, state: &mut DesktopAppState) {
                                 ui.set_min_width(210.0);
                                 if ui.add(menu_btn("新建目标...", Some("Ctrl+N"))).clicked() {
                                     state.emit_event(UiEvent::OpenCreateShellModal);
+                                    ui.close_menu();
+                                }
+                                if ui.add(menu_btn("新建数据库 Shell...", None)).clicked() {
+                                    state.emit_event(UiEvent::OpenCreateDatabaseShellModal);
                                     ui.close_menu();
                                 }
                                 if ui
@@ -590,12 +594,24 @@ pub fn render(ctx: &egui::Context, state: &mut DesktopAppState) {
                         Vec2::new(if narrow { 6.0 } else { 7.0 }, 2.0);
 
                     // 1. Target CRUD & connectivity actions
-                    if primary_button(ui, &palette, "+ 新建")
-                        .on_hover_text("新建目标配置 (Ctrl+N)")
-                        .clicked()
-                    {
-                        state.emit_event(UiEvent::OpenCreateShellModal);
-                    }
+                    ui.menu_button(
+                        RichText::new("+ 新建")
+                            .size(metrics::FONT_SM)
+                            .color(palette.accent_text),
+                        |ui| {
+                            ui.set_min_width(180.0);
+                            if ui.button("普通 WebShell 目标...").clicked() {
+                                state.emit_event(UiEvent::OpenCreateShellModal);
+                                ui.close_menu();
+                            }
+                            if ui.button("数据库 Shell (SQL Server)...").clicked() {
+                                state.emit_event(UiEvent::OpenCreateDatabaseShellModal);
+                                ui.close_menu();
+                            }
+                        },
+                    )
+                    .response
+                    .on_hover_text("新建目标 / 数据库 Shell (Ctrl+N)");
 
                     ui.add_enabled_ui(selected_id.is_some(), |ui| {
                         if secondary_button(ui, &palette, "打开")

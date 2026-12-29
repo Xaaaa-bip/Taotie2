@@ -11,7 +11,7 @@ use egui_extras::{Column, TableBuilder};
 
 use crate::backend::{PublicShellProfile, RuntimeKind};
 use crate::ui::components::{
-    ghost_button, hline, paint_table_header_bg, primary_button, secondary_button, sidebar_nav_item,
+    ghost_button, hline, paint_table_header_bg, secondary_button, sidebar_nav_item,
     target_status_dot, BadgeTone,
 };
 use crate::ui::pages::{
@@ -26,15 +26,69 @@ use crate::ui::theme::{self, metrics, Palette};
 pub const STATE_KEY: &str = "page:home";
 
 const SIDEBAR_MIN_WINDOW_W: f32 = 980.0;
-const RUNTIME_ORDER: [RuntimeKind; 7] = [
+const RUNTIME_ORDER: [RuntimeKind; 4] = [
     RuntimeKind::Java,
-    RuntimeKind::Php,
     RuntimeKind::NetFramework,
     RuntimeKind::NetCore,
     RuntimeKind::NodeJs,
-    RuntimeKind::Asp,
-    RuntimeKind::Aspx,
 ];
+
+const DB_KIND_ORDER: [(&str, &str); 4] = [
+    ("sqlserver", "SQL Server"),
+    ("oracle", "Oracle"),
+    ("mysql", "MySQL"),
+    ("postgres", "PostgreSQL"),
+];
+
+fn runtime_display_name(rt: RuntimeKind) -> &'static str {
+    match rt {
+        RuntimeKind::Java => "Java",
+        RuntimeKind::NetFramework => ".NET Framework",
+        RuntimeKind::NetCore => ".NET Core",
+        RuntimeKind::NodeJs => "Node.js",
+        RuntimeKind::Php => "PHP",
+        RuntimeKind::Asp => "ASP",
+        RuntimeKind::Aspx => "ASPX",
+    }
+}
+
+fn is_database_shell(shell: &PublicShellProfile) -> bool {
+    shell.payload.eq_ignore_ascii_case("dbshell")
+        || shell.url.trim().to_ascii_lowercase().starts_with("jdbc:")
+}
+
+fn database_kind_key(shell: &PublicShellProfile) -> &'static str {
+    let url = shell.url.trim().to_ascii_lowercase();
+    if url.starts_with("jdbc:sqlserver:") {
+        "sqlserver"
+    } else if url.starts_with("jdbc:oracle:") {
+        "oracle"
+    } else if url.starts_with("jdbc:mysql:") {
+        "mysql"
+    } else if url.starts_with("jdbc:postgresql:") {
+        "postgres"
+    } else {
+        "other"
+    }
+}
+
+fn database_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "sqlserver" => "SQL Server",
+        "oracle" => "Oracle",
+        "mysql" => "MySQL",
+        "postgres" => "PostgreSQL",
+        _ => "其他数据库",
+    }
+}
+
+fn shell_payload_label(shell: &PublicShellProfile) -> &'static str {
+    if is_database_shell(shell) {
+        database_kind_label(database_kind_key(shell))
+    } else {
+        runtime_display_name(shell.runtime)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TargetSortCol {
@@ -58,24 +112,34 @@ pub enum HomeStatusFilter {
     Opened,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DbShellFilter {
+    All,
+    Kind(&'static str),
+}
+
 #[derive(Default)]
 pub struct HomePageState {
     pub sort_col: TargetSortCol,
     pub sort_asc: bool,
     pub status_filter: HomeStatusFilter,
     pub runtime_filter: Option<RuntimeKind>,
+    pub db_filter: Option<DbShellFilter>,
     pub selection_anchor: Option<String>,
     initialized: bool,
 }
 
 impl HomePageState {
     pub fn has_filters(&self) -> bool {
-        self.status_filter != HomeStatusFilter::All || self.runtime_filter.is_some()
+        self.status_filter != HomeStatusFilter::All
+            || self.runtime_filter.is_some()
+            || self.db_filter.is_some()
     }
 
     pub fn clear_filters(&mut self) {
         self.status_filter = HomeStatusFilter::All;
         self.runtime_filter = None;
+        self.db_filter = None;
     }
 }
 
@@ -112,6 +176,7 @@ struct TableActions {
     collapse_selection: bool,
     clear_filters: bool,
     new_shell: bool,
+    new_database_shell: bool,
     import: bool,
     refresh: bool,
 }
@@ -161,8 +226,23 @@ pub fn render(ui: &mut Ui, state: &mut DesktopAppState) {
                 }
                 HomeStatusFilter::Opened => state.is_target_window_open(&s.id),
             };
-            if !status_ok || page.runtime_filter.is_some_and(|rt| s.runtime != rt) {
+            if !status_ok {
                 return None;
+            }
+            let is_db = is_database_shell(s);
+            if let Some(db_filter) = &page.db_filter {
+                if !is_db {
+                    return None;
+                }
+                if let DbShellFilter::Kind(kind) = db_filter {
+                    if database_kind_key(s) != *kind {
+                        return None;
+                    }
+                }
+            } else if let Some(rt) = page.runtime_filter {
+                if is_db || s.runtime != rt {
+                    return None;
+                }
             }
             let proxy_txt = format_proxy(s);
             let query_ok = q.is_empty()
@@ -453,6 +533,8 @@ fn render_filter_sidebar(
     let mut unknown_count = 0usize;
     let mut opened_count = 0usize;
     let mut runtime_counts = [0usize; RUNTIME_ORDER.len()];
+    let mut db_count = 0usize;
+    let mut db_kind_counts = [0usize; DB_KIND_ORDER.len()];
 
     for shell in &state.shells {
         match state.shell_states.get(&shell.id) {
@@ -463,7 +545,13 @@ fn render_filter_sidebar(
         if state.is_target_window_open(&shell.id) {
             opened_count += 1;
         }
-        if let Some(idx) = RUNTIME_ORDER.iter().position(|r| *r == shell.runtime) {
+        if is_database_shell(shell) {
+            db_count += 1;
+            let kind = database_kind_key(shell);
+            if let Some(idx) = DB_KIND_ORDER.iter().position(|(k, _)| *k == kind) {
+                db_kind_counts[idx] += 1;
+            }
+        } else if let Some(idx) = RUNTIME_ORDER.iter().position(|r| *r == shell.runtime) {
             runtime_counts[idx] += 1;
         }
     }
@@ -551,32 +639,81 @@ fn render_filter_sidebar(
 
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("运行时")
+                        RichText::new("载荷")
                             .font(theme::semibold_font_for(ui, metrics::FONT_SM))
                             .color(palette.text_muted),
                     );
                     ui.add_space(2.0);
 
+                    let payload_all_active =
+                        page.runtime_filter.is_none() && page.db_filter.is_none();
                     if sidebar_nav_item(
                         ui,
                         palette,
                         "全部",
                         Some(total_count),
-                        page.runtime_filter.is_none(),
+                        payload_all_active,
                     )
                     .clicked()
                     {
                         page.runtime_filter = None;
+                        page.db_filter = None;
                     }
                     for (idx, rt) in RUNTIME_ORDER.iter().copied().enumerate() {
                         let count = runtime_counts[idx];
                         if count == 0 && page.runtime_filter != Some(rt) {
                             continue;
                         }
-                        let active = page.runtime_filter == Some(rt);
-                        if sidebar_nav_item(ui, palette, rt.as_str(), Some(count), active).clicked()
+                        let active =
+                            page.runtime_filter == Some(rt) && page.db_filter.is_none();
+                        if sidebar_nav_item(
+                            ui,
+                            palette,
+                            runtime_display_name(rt),
+                            Some(count),
+                            active,
+                        )
+                        .clicked()
                         {
+                            page.db_filter = None;
                             page.runtime_filter = if active { None } else { Some(rt) };
+                        }
+                    }
+
+                    ui.add_space(10.0);
+                    ui.label(
+                        RichText::new("数据库")
+                            .font(theme::semibold_font_for(ui, metrics::FONT_SM))
+                            .color(palette.text_muted),
+                    );
+                    ui.add_space(2.0);
+
+                    let db_all_active = matches!(page.db_filter, Some(DbShellFilter::All));
+                    if sidebar_nav_item(ui, palette, "全部", Some(db_count), db_all_active).clicked()
+                    {
+                        page.runtime_filter = None;
+                        page.db_filter = if db_all_active {
+                            None
+                        } else {
+                            Some(DbShellFilter::All)
+                        };
+                    }
+                    for (idx, (key, label)) in DB_KIND_ORDER.iter().copied().enumerate() {
+                        let count = db_kind_counts[idx];
+                        let active = matches!(
+                            &page.db_filter,
+                            Some(DbShellFilter::Kind(k)) if *k == key
+                        );
+                        if count == 0 && !active {
+                            continue;
+                        }
+                        if sidebar_nav_item(ui, palette, label, Some(count), active).clicked() {
+                            page.runtime_filter = None;
+                            page.db_filter = if active {
+                                None
+                            } else {
+                                Some(DbShellFilter::Kind(key))
+                            };
                         }
                     }
                 });
@@ -800,7 +937,7 @@ fn render_full_bleed_table(
                                 ("状态", TargetSortCol::Status, false),
                                 ("备注", TargetSortCol::Remark, false),
                                 ("URL", TargetSortCol::Url, false),
-                                ("运行时", TargetSortCol::Runtime, false),
+                                ("载荷", TargetSortCol::Runtime, false),
                                 ("流量配置", TargetSortCol::Profile, false),
                                 ("代理", TargetSortCol::Proxy, false),
                                 ("延迟", TargetSortCol::Latency, true),
@@ -862,7 +999,7 @@ fn render_full_bleed_table(
                                 };
                                 let remark_placeholder = shell.remark.trim().is_empty();
                                 let remark_str = non_empty(&shell.remark, "-");
-                                let rt = shell.runtime.as_str();
+                                let rt = shell_payload_label(shell);
                                 let prof_placeholder = shell.c2_profile.trim().is_empty();
                                 let prof = non_empty(&shell.c2_profile, "默认直连");
                                 let px = format_proxy(shell);
@@ -1114,6 +1251,10 @@ fn render_full_bleed_table(
                         actions.new_shell = true;
                         ui.close_menu();
                     }
+                    if ui.button("新建数据库 Shell (SQL Server)...").clicked() {
+                        actions.new_database_shell = true;
+                        ui.close_menu();
+                    }
                     if ui.button("导入配置...").clicked() {
                         actions.import = true;
                         ui.close_menu();
@@ -1209,9 +1350,16 @@ fn render_empty_table_state(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let pad = ((ui.available_width() - 184.0) * 0.5).max(0.0);
                 ui.add_space(pad);
-                if primary_button(ui, palette, "+ 新建目标").clicked() {
-                    actions.new_shell = true;
-                }
+                ui.menu_button(RichText::new("+ 新建目标").color(palette.accent_text), |ui| {
+                    if ui.button("普通 WebShell 目标...").clicked() {
+                        actions.new_shell = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("数据库 Shell (SQL Server)...").clicked() {
+                        actions.new_database_shell = true;
+                        ui.close_menu();
+                    }
+                });
                 if secondary_button(ui, palette, "导入配置...").clicked() {
                     actions.import = true;
                 }
@@ -1454,6 +1602,10 @@ fn bind_row_cell_events(
                 actions.new_shell = true;
                 ui.close_menu();
             }
+            if ui.button("新建数据库 Shell (SQL Server)...").clicked() {
+                actions.new_database_shell = true;
+                ui.close_menu();
+            }
             if ui.button("导入配置...").clicked() {
                 actions.import = true;
                 ui.close_menu();
@@ -1675,6 +1827,9 @@ fn apply_table_actions(
     if actions.new_shell {
         state.emit_event(UiEvent::OpenCreateShellModal);
     }
+    if actions.new_database_shell {
+        state.emit_event(UiEvent::OpenCreateDatabaseShellModal);
+    }
     if actions.import {
         state.emit_event(UiEvent::ImportShellsJson);
     }
@@ -1750,7 +1905,7 @@ fn sort_rows(rows: &mut [(PublicShellProfile, TargetConnState)], col: TargetSort
                 .url
                 .to_ascii_lowercase()
                 .cmp(&b_s.url.to_ascii_lowercase()),
-            TargetSortCol::Runtime => a_s.runtime.as_str().cmp(b_s.runtime.as_str()),
+            TargetSortCol::Runtime => shell_payload_label(a_s).cmp(shell_payload_label(b_s)),
             TargetSortCol::Profile => a_s
                 .c2_profile
                 .to_ascii_lowercase()

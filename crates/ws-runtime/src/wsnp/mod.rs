@@ -393,7 +393,13 @@ pub fn normalize_module_call<'a>(module: &'a str, method: &'a str) -> (&'a str, 
         | "taskmanager_linux"
         | "taskmanager_win_x64"
         | "taskmanager_win_x86"
-        | "process_list" => ("taskmanager", Some("list")),
+        | "process_list" => (
+            "taskmanager",
+            Some(match method.to_ascii_lowercase().as_str() {
+                "" | "handle" | "list" => "list",
+                _ => method,
+            }),
+        ),
         "bof" | "bof_x64" | "bof_x86" => (
             "bof",
             Some(match method.to_ascii_lowercase().as_str() {
@@ -710,6 +716,13 @@ const MYSQL_DRIVER_JAR: &[u8] = include_bytes!("../../../../assets/payloads/lib/
 const POSTGRES_DRIVER_JAR: &[u8] =
     include_bytes!("../../../../assets/payloads/lib/java/postgresql-42.7.3.jar");
 const H2_DRIVER_JAR: &[u8] = include_bytes!("../../../../assets/payloads/lib/java/h2-1.3.176.jar");
+const MSSQL_DRIVER_JAR: &[u8] =
+    include_bytes!("../../../../assets/payloads/lib/java/mssql-jdbc-12.8.1.jre8.jar");
+const JTDS_DRIVER_JAR: &[u8] =
+    include_bytes!("../../../../assets/payloads/lib/java/jtds-1.2.8.jar");
+const SQLJDBC41_DRIVER_JAR: &[u8] =
+    include_bytes!("../../../../assets/payloads/lib/java/sqljdbc41.jar");
+const ORACLE_DRIVER_JAR: &[u8] = include_bytes!("../../../../assets/payloads/lib/java/ojdbc5.jar");
 
 /// WSNP v1 driver: every call is a single JSON frame round-trip.
 #[derive(Default)]
@@ -1084,30 +1097,67 @@ impl WsDriver {
         {
             hint = "mysql".to_string();
         }
-        let (name, jar): (&str, &[u8]) = if hint.contains("mysql") || hint.contains("mariadb") {
-            ("mysql.jar", MYSQL_DRIVER_JAR)
+        let user_supplied_jar = {
+            let conn = args.get("connection");
+            let has = |k: &str| {
+                args.get(k)
+                    .and_then(Value::as_str)
+                    .or_else(|| conn.and_then(|c| c.get(k)).and_then(Value::as_str))
+                    .is_some_and(|s| !s.trim().is_empty())
+            };
+            has("driverJarBase64") || has("driverJar") || has("jarBase64")
+        };
+        if user_supplied_jar {
+            return args;
+        }
+        let mut jars: Vec<(&str, &[u8])> = Vec::new();
+        if hint.contains("mysql") || hint.contains("mariadb") {
+            jars.push(("mysql.jar", MYSQL_DRIVER_JAR));
         } else if hint.contains("postgres") || hint.contains("pgsql") {
-            ("postgresql-42.7.3.jar", POSTGRES_DRIVER_JAR)
+            jars.push(("postgresql-42.7.3.jar", POSTGRES_DRIVER_JAR));
         } else if hint.contains("h2") {
-            ("h2-1.3.176.jar", H2_DRIVER_JAR)
+            jars.push(("h2-1.3.176.jar", H2_DRIVER_JAR));
+        } else if hint.contains("sqlserver") || hint.contains("mssql") {
+            // Modern Microsoft JDBC driver, the legacy Microsoft 4.1 (Java 7)
+            // driver for older SQL Server releases, and jTDS 1.2.8 (Java 1.3+)
+            // as the broadest fallback for old JVMs / SQL Server 2000-2012.
+            jars.push(("mssql-jdbc-12.8.1.jre8.jar", MSSQL_DRIVER_JAR));
+            jars.push(("sqljdbc41.jar", SQLJDBC41_DRIVER_JAR));
+            jars.push(("jtds-1.2.8.jar", JTDS_DRIVER_JAR));
+        } else if hint.contains("oracle") {
+            // Oracle ojdbc5 (Java 5 bytecode) bundled like Godzilla for old JVMs.
+            jars.push(("ojdbc5.jar", ORACLE_DRIVER_JAR));
         } else {
             return args;
-        };
-        let already_sent = self
-            .sent_driver_jars
-            .lock()
-            .map(|set| set.contains(name))
-            .unwrap_or(false);
-        if !already_sent {
+        }
+        for (idx, (name, jar)) in jars.iter().enumerate() {
+            let already_sent = self
+                .sent_driver_jars
+                .lock()
+                .map(|set| set.contains(*name))
+                .unwrap_or(false);
+            if already_sent {
+                continue;
+            }
             if let Some(obj) = args.as_object_mut() {
-                obj.insert("driverJarName".into(), Value::String(name.to_string()));
+                let name_key = match idx {
+                    0 => "driverJarName",
+                    1 => "fallbackJarName",
+                    _ => "fallbackJar2Name",
+                };
+                let b64_key = match idx {
+                    0 => "driverJarBase64",
+                    1 => "fallbackJarBase64",
+                    _ => "fallbackJar2Base64",
+                };
+                obj.insert(name_key.into(), Value::String((*name).to_string()));
                 obj.insert(
-                    "driverJarBase64".into(),
+                    b64_key.into(),
                     Value::String(ws_core::encoding::b64_encode(jar)),
                 );
             }
             if let Ok(mut set) = self.sent_driver_jars.lock() {
-                set.insert(name.to_string());
+                set.insert((*name).to_string());
             }
         }
         args
@@ -1553,6 +1603,26 @@ impl RuntimeDriver for WsDriver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taskmanager_preserves_explicit_kill_method() {
+        assert_eq!(
+            normalize_module_call("taskmanager", "kill"),
+            ("taskmanager", "kill")
+        );
+        assert_eq!(
+            normalize_module_call("taskmanager", "handle"),
+            ("taskmanager", "list")
+        );
+        assert_eq!(
+            normalize_module_call("taskmanager", ""),
+            ("taskmanager", "list")
+        );
+        assert_eq!(
+            normalize_module_call("taskmanager_linux", "list"),
+            ("taskmanager", "list")
+        );
+    }
     use std::collections::HashMap;
     use std::io::Read as _;
     use std::sync::Arc;

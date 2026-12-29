@@ -7,7 +7,7 @@ use ws_core::model::{RuntimeKind, ShellProfile};
 use ws_core::{Result, WsError};
 use ws_runtime::registry;
 use ws_runtime::RuntimeDriver;
-use ws_traffic::{find_codec, C2Profile, ProfileCodec, TrafficCodec};
+use ws_traffic::{find_codec, C2Profile, ChainCodec, ProfileCodec, TrafficCodec};
 use ws_transport::{HttpClientConfig, PlainHttpChannel, ProfileChannel, RequestChannel};
 
 use crate::session::ShellSession;
@@ -24,6 +24,16 @@ pub fn build_session(
     c2_profile: Option<Arc<C2Profile>>,
 ) -> Result<ShellSession> {
     profile.validate()?;
+    if ws_core::model::is_sqlserver_database_url(&profile.url) {
+        let driver: Arc<dyn RuntimeDriver> = Arc::new(ws_runtime::DotnetWsDriver::new());
+        let codec: Arc<dyn TrafficCodec> = Arc::new(ChainCodec::from_spec("dbraw", "raw")?);
+        let channel =
+            Arc::new(ws_runtime::SqlServerDbChannel::new(&profile)?) as Arc<dyn RequestChannel>;
+        let mut profile = profile;
+        profile.req_left.clear();
+        profile.req_right.clear();
+        return Ok(ShellSession::new(profile, codec, channel, driver));
+    }
     let driver = registry::driver_for_profile(&profile);
     if let Some(c2) = c2_profile {
         let codec: Arc<dyn TrafficCodec> = Arc::new(ProfileCodec::new(c2.clone()));

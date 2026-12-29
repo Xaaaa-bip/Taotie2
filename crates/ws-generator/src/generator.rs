@@ -85,6 +85,10 @@ impl GeneratorService {
             "wsnext/java/memshell/payload.tpl",
             include_bytes!("../../../assets/templates/wsnext/java/memshell/payload.tpl").to_vec(),
         );
+        svc.register_template(
+            "wsnext/nodejs/payload.tpl",
+            include_bytes!("../../../assets/templates/wsnext/nodejs/payload.tpl").to_vec(),
+        );
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
@@ -196,6 +200,11 @@ impl GeneratorService {
                 filename,
             );
         }
+        if is_nodejs_container(container) {
+            return crate::wsnext_nodejs::render_nodejs_payload(
+                None, req_chain, resp_chain, key, bind_key, filename,
+            );
+        }
         let runtime_key = effective_runtime_key(runtime_key);
         let vars = crate::wsnext_c2::build_simple_vars(
             req_chain,
@@ -243,6 +252,16 @@ impl GeneratorService {
                 user_key,
                 user_bind_key,
                 csharp_obfuscate,
+                filename,
+            );
+        }
+        if is_nodejs_container(container) {
+            return crate::wsnext_nodejs::render_nodejs_payload(
+                Some(profile),
+                "",
+                "",
+                user_key,
+                user_bind_key,
                 filename,
             );
         }
@@ -356,6 +375,17 @@ impl GeneratorService {
     }
 }
 
+fn is_nodejs_container(container: &str) -> bool {
+    matches!(
+        container
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
+        "js" | "nodejs" | "node"
+    )
+}
+
 fn is_csharp_container(container: &str) -> bool {
     matches!(
         container
@@ -465,7 +495,8 @@ mod tests {
                 "wsnext/csharp/payload.tpl",
                 "wsnext/java/memshell/payload.tpl",
                 "wsnext/java/payload.tpl",
-                "wsnext/net_core/payload.tpl"
+                "wsnext/net_core/payload.tpl",
+                "wsnext/nodejs/payload.tpl"
             ]
         );
         let vars = Vars::with_core_keys("0123456789abcdef", "bindpass", "RK_TEST")

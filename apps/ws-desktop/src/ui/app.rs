@@ -878,6 +878,9 @@ impl DesktopApp {
                 UiEvent::OpenCreateShellModal => {
                     self.open_new_shell_form(ShellFormModal::new_create(), ctx);
                 }
+                UiEvent::OpenCreateDatabaseShellModal => {
+                    self.open_new_shell_form(ShellFormModal::new_database_shell(), ctx);
+                }
                 UiEvent::OpenCreateShellModalPrefilled {
                     pass,
                     key,
@@ -2120,13 +2123,15 @@ impl DesktopApp {
         let Some(mut modal) = self.shell_form_modal.take() else {
             return;
         };
-        if !modal.is_edit && modal.c2_profile.is_empty() {
+        if !modal.is_edit && !modal.db_mode && modal.c2_profile.is_empty() {
             if let Some(first) = self.state.c2_profiles.first() {
                 modal.c2_profile = first.clone();
             }
         }
         let vp_id = egui::ViewportId::from_hash_of("shell_form_window");
-        let title = if modal.is_edit {
+        let title = if modal.db_mode {
+            "Shell Setting"
+        } else if modal.is_edit {
             "Genshin Impact — 编辑目标"
         } else {
             "Genshin Impact — 新建目标"
@@ -2342,6 +2347,249 @@ impl DesktopApp {
         const LABEL_W: f32 = 82.0;
         const GRID_GAP_X: f32 = 10.0;
 
+        if modal.db_mode {
+            if let Some(err) = &modal.error {
+                if error_banner(ui, palette, err) {
+                    modal.error = None;
+                }
+                ui.add_space(6.0);
+            }
+            // GSL5-style single "基础配置" tab header.
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), metrics::TAB_H_SUB),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let resp = underline_tab(ui, palette, "基础配置", true);
+                    if modal.url_error.is_some() {
+                        ui.painter().circle_filled(
+                            egui::pos2(resp.rect.right() - 4.0, resp.rect.top() + 7.0),
+                            3.0,
+                            palette.danger,
+                        );
+                    }
+                },
+            );
+            hline(ui, palette);
+            ui.add_space(6.0);
+
+            let scroll_h = ui.available_height().min(body_h).max(200.0);
+            egui::ScrollArea::vertical()
+                .id_salt("db_shell_form_scroll")
+                .min_scrolled_height(scroll_h)
+                .max_height(scroll_h)
+                .show(ui, |ui| {
+                    let content_w = ui.available_width().max(320.0);
+                    let field_w = (content_w - LABEL_W - GRID_GAP_X).max(200.0);
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    egui::Grid::new("db_shell_form_grid")
+                        .num_columns(2)
+                        .striped(false)
+                        .min_col_width(LABEL_W)
+                        .spacing([GRID_GAP_X, 8.0])
+                        .show(ui, |ui| {
+                            let label = |ui: &mut egui::Ui, text: &str| {
+                                ui.label(
+                                    egui::RichText::new(text)
+                                        .size(metrics::FONT_SM)
+                                        .color(palette.text_muted),
+                                );
+                            };
+
+                            label(ui, "数据库主机(可填完整的JDBC URL):");
+                            let host_edit = ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.db_host)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("127.0.0.1 或完整 jdbc:sqlserver://..."),
+                            );
+                            if host_edit.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                actions.enter_in_singleline = true;
+                            }
+                            ui.end_row();
+
+                            label(ui, "端口:");
+                            let port_edit = ui.add_sized(
+                                egui::vec2(160.0, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.db_port)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("1433"),
+                            );
+                            if port_edit.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                actions.enter_in_singleline = true;
+                            }
+                            ui.end_row();
+
+                            label(ui, "数据库类型:");
+                            egui::ComboBox::from_id_salt("sf_db_kind_gsl5")
+                                .selected_text(&modal.db_kind)
+                                .width(160.0)
+                                .show_ui(ui, |ui| {
+                                    for kind in ["SQL Server", "Oracle"] {
+                                        ui.selectable_value(
+                                            &mut modal.db_kind,
+                                            kind.to_string(),
+                                            kind,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+
+                            let is_oracle = modal.db_kind == "Oracle";
+                            label(ui, "服务名:");
+                            ui.add_enabled_ui(is_oracle, |ui| {
+                                ui.add_sized(
+                                    egui::vec2(field_w, metrics::CONTROL_H),
+                                    egui::TextEdit::singleline(&mut modal.db_service_name)
+                                        .vertical_align(egui::Align::Center),
+                                );
+                            });
+                            ui.end_row();
+
+                            label(ui, "服务名类型:");
+                            ui.add_enabled_ui(is_oracle, |ui| {
+                                egui::ComboBox::from_id_salt("sf_db_service_type_gsl5")
+                                    .selected_text(&modal.db_service_type)
+                                    .width(160.0)
+                                    .show_ui(ui, |ui| {
+                                        for v in ["SID", "Service Name"] {
+                                            ui.selectable_value(
+                                                &mut modal.db_service_type,
+                                                v.to_string(),
+                                                v,
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.end_row();
+
+                            label(ui, "用户名:");
+                            let user_edit = ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.password)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("sa"),
+                            );
+                            if user_edit.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                actions.enter_in_singleline = true;
+                            }
+                            ui.end_row();
+
+                            label(ui, "密码:");
+                            let pass_edit = ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.secret_key)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("数据库登录密码"),
+                            );
+                            if pass_edit.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                actions.enter_in_singleline = true;
+                            }
+                            ui.end_row();
+
+                            label(ui, "GROUP:");
+                            ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.db_group)
+                                    .vertical_align(egui::Align::Center),
+                            );
+                            ui.end_row();
+
+                            label(ui, "代理主机:");
+                            ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.proxy_host)
+                                    .vertical_align(egui::Align::Center),
+                            );
+                            ui.end_row();
+
+                            label(ui, "代理端口:");
+                            ui.add_sized(
+                                egui::vec2(160.0, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.proxy_port)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("1080"),
+                            );
+                            ui.end_row();
+
+                            label(ui, "备注:");
+                            let remark_edit = ui.add_sized(
+                                egui::vec2(field_w, metrics::CONTROL_H),
+                                egui::TextEdit::singleline(&mut modal.remark)
+                                    .vertical_align(egui::Align::Center),
+                            );
+                            if remark_edit.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                actions.enter_in_singleline = true;
+                            }
+                            ui.end_row();
+
+                            label(ui, "代理类型:");
+                            let proxy_label = match modal.proxy_kind.as_str() {
+                                "http" => "HTTP",
+                                "socks5" => "SOCKS",
+                                _ => "NO_PROXY",
+                            };
+                            egui::ComboBox::from_id_salt("sf_db_proxy_kind_gsl5")
+                                .selected_text(proxy_label)
+                                .width(160.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, text) in [
+                                        ("off", "NO_PROXY"),
+                                        ("http", "HTTP"),
+                                        ("socks5", "SOCKS"),
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut modal.proxy_kind,
+                                            value.to_string(),
+                                            text,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+
+                            label(ui, "编码:");
+                            egui::ComboBox::from_id_salt("sf_db_encoding_gsl5")
+                                .selected_text(modal.encoding.as_str())
+                                .width(160.0)
+                                .show_ui(ui, |ui| {
+                                    for enc in [
+                                        TextEncoding::Auto,
+                                        TextEncoding::Utf8,
+                                        TextEncoding::Gbk,
+                                        TextEncoding::Gb2312,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut modal.encoding,
+                                            enc,
+                                            enc.as_str(),
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                        });
+
+                    if let Some(err) = &modal.url_error {
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(err)
+                                .size(metrics::FONT_SM)
+                                .color(palette.danger),
+                        );
+                    }
+                });
+            return;
+        }
+
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.allocate_ui_with_layout(
@@ -2430,24 +2678,89 @@ impl DesktopApp {
                             .min_col_width(LABEL_W)
                             .spacing([GRID_GAP_X, 8.0])
                             .show(ui, |ui| {
-                                grid_required_label(ui, "目标地址");
-                                let url_edit = ui.add_sized(
-                                    egui::vec2(field_w, metrics::CONTROL_H),
-                                    egui::TextEdit::singleline(&mut modal.url)
-                                        .vertical_align(egui::Align::Center)
-                                        .hint_text("http://host:port/shell.jsp"),
-                                );
-                                if url_edit.changed() && !modal.runtime_touched {
-                                    if let Some(inferred) = infer_runtime_from_url(&modal.url) {
-                                        modal.runtime = inferred;
+                                if modal.db_mode {
+                                    grid_required_label(ui, "数据库主机");
+                                    let db_host_edit = ui.add_sized(
+                                        egui::vec2(field_w, metrics::CONTROL_H),
+                                        egui::TextEdit::singleline(&mut modal.db_host)
+                                            .vertical_align(egui::Align::Center)
+                                            .hint_text("127.0.0.1 或完整 jdbc:sqlserver://..."),
+                                    );
+                                    if db_host_edit.lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                    {
+                                        actions.enter_in_singleline = true;
                                     }
+                                    ui.end_row();
+
+                                    grid_label(ui, "端口");
+                                    ui.add_sized(
+                                        egui::vec2(160.0, metrics::CONTROL_H),
+                                        egui::TextEdit::singleline(&mut modal.db_port)
+                                            .vertical_align(egui::Align::Center)
+                                            .hint_text("1433"),
+                                    );
+                                    ui.end_row();
+
+                                    grid_label(ui, "数据库类型");
+                                    ui.add_enabled_ui(false, |ui| {
+                                        egui::ComboBox::from_id_salt("sf_db_kind")
+                                            .selected_text(&modal.db_kind)
+                                            .width(150.0)
+                                            .show_ui(ui, |ui| {
+                                                ui.selectable_value(
+                                                    &mut modal.db_kind,
+                                                    "SQL Server".to_string(),
+                                                    "SQL Server",
+                                                );
+                                            });
+                                    });
+                                    ui.end_row();
+
+                                    grid_label(ui, "服务名");
+                                    ui.add_enabled(
+                                        false,
+                                        egui::TextEdit::singleline(&mut modal.db_service_name)
+                                            .desired_width(field_w),
+                                    );
+                                    ui.end_row();
+
+                                    grid_label(ui, "服务名类型");
+                                    ui.add_enabled_ui(false, |ui| {
+                                        egui::ComboBox::from_id_salt("sf_db_service_type")
+                                            .selected_text(&modal.db_service_type)
+                                            .width(150.0)
+                                            .show_ui(ui, |ui| {
+                                                for v in ["SID", "Service Name"] {
+                                                    ui.selectable_value(
+                                                        &mut modal.db_service_type,
+                                                        v.to_string(),
+                                                        v,
+                                                    );
+                                                }
+                                            });
+                                    });
+                                    ui.end_row();
+                                } else {
+                                    grid_required_label(ui, "目标地址");
+                                    let url_edit = ui.add_sized(
+                                        egui::vec2(field_w, metrics::CONTROL_H),
+                                        egui::TextEdit::singleline(&mut modal.url)
+                                            .vertical_align(egui::Align::Center)
+                                            .hint_text("http://host:port/shell.jsp"),
+                                    );
+                                    if url_edit.changed() && !modal.runtime_touched {
+                                        if let Some(inferred) = infer_runtime_from_url(&modal.url) {
+                                            modal.runtime = inferred;
+                                        }
+                                    }
+                                    if url_edit.lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                    {
+                                        actions.enter_in_singleline = true;
+                                    }
+                                    ui.end_row();
                                 }
-                                if url_edit.lost_focus()
-                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                {
-                                    actions.enter_in_singleline = true;
-                                }
-                                ui.end_row();
 
                                 if let Some(u_err) = &modal.url_error {
                                     ui.label("");
@@ -2459,6 +2772,7 @@ impl DesktopApp {
                                     ui.end_row();
                                 }
 
+                                if !modal.is_database_shell_url() {
                                 grid_required_label(ui, "流量配置");
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(field_w, metrics::CONTROL_H),
@@ -2560,8 +2874,9 @@ impl DesktopApp {
                                     );
                                     ui.end_row();
                                 }
+                                }
 
-                                grid_label(ui, "运行时");
+                                grid_label(ui, "载荷");
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(field_w, metrics::CONTROL_H),
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -2583,7 +2898,7 @@ impl DesktopApp {
                                             .max(90.0);
                                         let prev_rt = modal.runtime;
                                         egui::ComboBox::from_id_salt("sf_runtime")
-                                            .selected_text(modal.runtime.as_str())
+                                            .selected_text(shell_runtime_label(modal.runtime))
                                             .width(rt_w)
                                             .show_ui(ui, |ui| {
                                                 for rt in [
@@ -2591,14 +2906,11 @@ impl DesktopApp {
                                                     RuntimeKind::NetFramework,
                                                     RuntimeKind::NetCore,
                                                     RuntimeKind::NodeJs,
-                                                    RuntimeKind::Php,
-                                                    RuntimeKind::Asp,
-                                                    RuntimeKind::Aspx,
                                                 ] {
                                                     ui.selectable_value(
                                                         &mut modal.runtime,
                                                         rt,
-                                                        rt.as_str(),
+                                                        shell_runtime_label(rt),
                                                     );
                                                 }
                                             });
@@ -2633,7 +2945,14 @@ impl DesktopApp {
                                 );
                                 ui.end_row();
 
-                                grid_label(ui, "连接密码");
+                                grid_label(
+                                    ui,
+                                    if modal.is_database_shell_url() {
+                                        "数据库用户名"
+                                    } else {
+                                        "连接密码"
+                                    },
+                                );
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(field_w, metrics::CONTROL_H),
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -2642,11 +2961,16 @@ impl DesktopApp {
                                         let eye_w = metrics::CONTROL_H;
                                         let rand_w = 46.0;
                                         let input_w = (field_w - eye_w - rand_w - 8.0).max(100.0);
+                                        let is_db_shell = modal.is_database_shell_url();
                                         let pw_edit = ui.add_sized(
                                             egui::vec2(input_w, metrics::CONTROL_H),
                                             egui::TextEdit::singleline(&mut modal.password)
                                                 .vertical_align(egui::Align::Center)
-                                                .hint_text("连接鉴权密码"),
+                                                .hint_text(if is_db_shell {
+                                                    "数据库用户名，例如 sa"
+                                                } else {
+                                                    "连接鉴权密码"
+                                                }),
                                         );
                                         if pw_edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2669,7 +2993,14 @@ impl DesktopApp {
                                 );
                                 ui.end_row();
 
-                                grid_label(ui, "通信密钥");
+                                grid_label(
+                                    ui,
+                                    if modal.is_database_shell_url() {
+                                        "数据库密码"
+                                    } else {
+                                        "通信密钥"
+                                    },
+                                );
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(field_w, metrics::CONTROL_H),
                                     egui::Layout::left_to_right(egui::Align::Center),
@@ -2678,11 +3009,16 @@ impl DesktopApp {
                                         let eye_w = metrics::CONTROL_H;
                                         let rand_w = 46.0;
                                         let input_w = (field_w - eye_w - rand_w - 8.0).max(100.0);
+                                        let is_db_shell = modal.is_database_shell_url();
                                         let sk_edit = ui.add_sized(
                                             egui::vec2(input_w, metrics::CONTROL_H),
                                             egui::TextEdit::singleline(&mut modal.secret_key)
                                                 .vertical_align(egui::Align::Center)
-                                                .hint_text("16 字符密钥"),
+                                                .hint_text(if is_db_shell {
+                                                    "数据库登录密码"
+                                                } else {
+                                                    "16 字符密钥"
+                                                }),
                                         );
                                         if sk_edit.lost_focus()
                                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2809,8 +3145,9 @@ impl DesktopApp {
                                             );
                                             ui.add_sized(
                                                 egui::vec2(port_drag_w, metrics::CONTROL_H),
-                                                egui::DragValue::new(&mut modal.proxy_port)
-                                                    .range(0..=65535),
+                                                egui::TextEdit::singleline(&mut modal.proxy_port)
+                                                    .vertical_align(egui::Align::Center)
+                                                    .hint_text("1080"),
                                             );
                                         },
                                     );
@@ -3106,6 +3443,45 @@ impl DesktopApp {
                 },
             );
             ui.add_space(4.0);
+        }
+
+        if modal.db_mode {
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let busy = modal.saving || modal.test_pending.is_some();
+                    let action_label = if modal.is_edit { "修改" } else { "添加" };
+                    if ui
+                        .add_enabled_ui(
+                            !busy,
+                            |ui| primary_button(ui, palette, action_label),
+                        )
+                        .inner
+                        .clicked()
+                        || (!modal.saving && enter_in_singleline)
+                    {
+                        *submit_save = true;
+                    }
+                    if ui
+                        .add_enabled_ui(!busy, |ui| secondary_button(ui, palette, "测试连接"))
+                        .inner
+                        .clicked()
+                    {
+                        *submit_test = true;
+                    }
+                    if modal.saving {
+                        ui.spinner();
+                        ui.label(
+                            egui::RichText::new("保存中...")
+                                .size(metrics::FONT_SM)
+                                .color(palette.text_muted),
+                        );
+                    }
+                },
+            );
+            return;
         }
 
         ui.allocate_ui_with_layout(
@@ -3753,6 +4129,13 @@ struct ShellFormModal {
     url: String,
     url_error: Option<String>,
     c2_error: Option<String>,
+    db_mode: bool,
+    db_host: String,
+    db_port: String,
+    db_kind: String,
+    db_group: String,
+    db_service_name: String,
+    db_service_type: String,
     runtime: RuntimeKind,
     runtime_touched: bool,
     encoding: TextEncoding,
@@ -3761,7 +4144,7 @@ struct ShellFormModal {
     secret_key: String,
     proxy_kind: String,
     proxy_host: String,
-    proxy_port: u16,
+    proxy_port: String,
     proxy_username: String,
     proxy_password: String,
     proxy_error: Option<String>,
@@ -3785,6 +4168,52 @@ struct ShellFormModal {
 }
 
 impl ShellFormModal {
+    fn is_database_shell_url(&self) -> bool {
+        ws_core::model::is_database_shell_url(&self.url)
+    }
+
+    fn new_database_shell() -> Self {
+        let mut modal = Self::new_create();
+        modal.db_mode = true;
+        modal.db_host = "127.0.0.1".to_string();
+        modal.db_port = "1433".to_string();
+        modal.db_kind = "SQL Server".to_string();
+        modal.db_service_name = "ORCL".to_string();
+        modal.db_service_type = "SID".to_string();
+        modal.db_group = "/".to_string();
+        modal.url = "jdbc:sqlserver://127.0.0.1:1433".to_string();
+        modal.runtime = RuntimeKind::NetFramework;
+        modal.runtime_touched = true;
+        modal.encoding = TextEncoding::Auto;
+        modal.proxy_kind = "off".to_string();
+        modal.proxy_host = "127.0.0.1".to_string();
+        modal.proxy_port = "1080".to_string();
+        modal.c2_profile.clear();
+        modal.password = "sa".to_string();
+        modal.secret_key = String::new();
+        modal.remark = "备注".to_string();
+        modal
+    }
+
+    fn compose_database_shell_url(&self) -> String {
+        let host = self.db_host.trim();
+        if host.to_ascii_lowercase().starts_with("jdbc:") {
+            return host.to_string();
+        }
+        let port = self.db_port.trim().parse::<u16>().unwrap_or(1433);
+        if self.db_kind == "Oracle" {
+            let service = self.db_service_name.trim();
+            if self.db_service_type == "SID" {
+                return format!("jdbc:oracle:thin:@{}:{}:{}", host, port, service);
+            }
+            return format!("jdbc:oracle:thin:@//{}:{}/{}", host, port, service);
+        }
+        if host.contains('\\') {
+            return format!("jdbc:sqlserver://{host}");
+        }
+        format!("jdbc:sqlserver://{host}:{}", port)
+    }
+
     fn new_create() -> Self {
         let def = ShellProfile::default();
         Self {
@@ -3794,6 +4223,13 @@ impl ShellFormModal {
             url: String::new(),
             url_error: None,
             c2_error: None,
+            db_mode: false,
+            db_host: "127.0.0.1".to_string(),
+            db_port: "1433".to_string(),
+            db_kind: "SQL Server".to_string(),
+            db_group: "/".to_string(),
+            db_service_name: "ORCL".to_string(),
+            db_service_type: "SID".to_string(),
             runtime: def.runtime,
             runtime_touched: false,
             encoding: TextEncoding::Utf8,
@@ -3802,7 +4238,7 @@ impl ShellFormModal {
             secret_key: String::new(),
             proxy_kind: def.proxy.kind,
             proxy_host: def.proxy.host,
-            proxy_port: def.proxy.port,
+            proxy_port: def.proxy.port.to_string(),
             proxy_username: def.proxy.username,
             proxy_password: String::new(),
             proxy_error: None,
@@ -3849,6 +4285,15 @@ impl ShellFormModal {
             url: p.url.clone(),
             url_error: None,
             c2_error: None,
+            db_mode: ws_core::model::is_sqlserver_database_url(&p.url),
+            db_host: parse_jdbc_sqlserver_host(&p.url).unwrap_or_else(|| p.url.clone()),
+            db_port: parse_jdbc_sqlserver_port(&p.url)
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "1433".to_string()),
+            db_kind: "SQL Server".to_string(),
+            db_group: "/".to_string(),
+            db_service_name: "ORCL".to_string(),
+            db_service_type: "SID".to_string(),
             runtime: p.runtime,
             runtime_touched: true,
             encoding: p.encoding,
@@ -3857,7 +4302,7 @@ impl ShellFormModal {
             secret_key: p.auth.secret_key.clone(),
             proxy_kind: p.proxy.kind.clone(),
             proxy_host: p.proxy.host.clone(),
-            proxy_port: p.proxy.port,
+            proxy_port: p.proxy.port.to_string(),
             proxy_username: p.proxy.username.clone(),
             proxy_password: p.proxy.password.clone(),
             proxy_error: None,
@@ -3933,18 +4378,41 @@ impl ShellFormModal {
         self.c2_error = None;
         self.proxy_error = None;
 
+        if self.db_mode {
+            self.url = self.compose_database_shell_url();
+        }
         let u = self.url.trim();
+        let is_db_shell = ws_core::model::is_database_shell_url(u);
         if u.is_empty() {
             self.url_error = Some("目标地址不能为空".to_string());
+        } else if is_db_shell {
+            if !ws_core::model::is_sqlserver_database_url(u) {
+                self.url_error = Some(
+                    "Oracle 数据库 Shell 暂未实现，当前仅支持 SQL Server".to_string(),
+                );
+            } else if self.password.trim().is_empty() || self.secret_key.trim().is_empty() {
+                self.url_error = Some("请填写数据库用户名与数据库密码".to_string());
+            } else if self
+                .db_port
+                .trim()
+                .parse::<u16>()
+                .map(|p| p == 0)
+                .unwrap_or(true)
+            {
+                self.url_error = Some("端口必须是 1-65535".to_string());
+            }
         } else if !(u.starts_with("http://") || u.starts_with("https://")) {
             self.url_error = Some("目标地址必须以 http:// 或 https:// 开头".to_string());
         }
 
-        if self.c2_profile.trim().is_empty() {
+        if !is_db_shell && self.c2_profile.trim().is_empty() {
             self.c2_error = Some("请选择流量配置 (C2 Profile)".to_string());
         }
 
-        if self.proxy_kind != "off" && (self.proxy_host.trim().is_empty() || self.proxy_port == 0) {
+        let proxy_port_num = self.proxy_port.trim().parse::<u16>().unwrap_or(0);
+        if self.proxy_kind != "off"
+            && (self.proxy_host.trim().is_empty() || proxy_port_num == 0)
+        {
             self.proxy_error = Some("启用代理时主机与端口均不能为空".to_string());
         }
 
@@ -3983,14 +4451,32 @@ impl ShellFormModal {
             }
         }
 
+        let url = if self.db_mode {
+            self.compose_database_shell_url()
+        } else {
+            self.url.trim().to_string()
+        };
+        let is_sqlserver_db = ws_core::model::is_sqlserver_database_url(&url);
         ShellProfile {
             id: self.id.clone(),
-            url: self.url.trim().to_string(),
-            runtime: self.runtime,
+            url,
+            runtime: if is_sqlserver_db {
+                RuntimeKind::NetFramework
+            } else {
+                self.runtime
+            },
             // 载荷、服务端模式与加密链全部由流量配置 (C2Profile) 决定；这两个字段仅保留历史兼容默认值。
             server_mode: ServerMode::Mini,
-            payload: "wsnext".to_string(),
-            cryption: "xor".to_string(),
+            payload: if is_sqlserver_db {
+                "dbshell".to_string()
+            } else {
+                "wsnext".to_string()
+            },
+            cryption: if is_sqlserver_db {
+                "db".to_string()
+            } else {
+                "xor".to_string()
+            },
             encoding: self.encoding,
             auth: ShellAuth {
                 password: self.password.clone(),
@@ -4000,11 +4486,15 @@ impl ShellFormModal {
             headers,
             req_left: String::new(),
             req_right: String::new(),
-            c2_profile: self.c2_profile.trim().to_string(),
+            c2_profile: if is_sqlserver_db {
+                String::new()
+            } else {
+                self.c2_profile.trim().to_string()
+            },
             proxy: ProxyConfig {
                 kind: self.proxy_kind.clone(),
                 host: self.proxy_host.trim().to_string(),
-                port: self.proxy_port,
+                port: self.proxy_port.trim().parse::<u16>().unwrap_or(0),
                 username: self.proxy_username.trim().to_string(),
                 password: self.proxy_password.clone(),
             },
@@ -4025,10 +4515,49 @@ impl ShellFormModal {
     }
 }
 
+fn parse_jdbc_sqlserver_host(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let prefix = "jdbc:sqlserver://";
+    if !trimmed.to_ascii_lowercase().starts_with(prefix) {
+        return None;
+    }
+    let rest = &trimmed[prefix.len()..];
+    if rest.contains(';') || rest.contains('\\') {
+        return None;
+    }
+    let host = rest.rsplit_once(':').map(|(h, _)| h).unwrap_or(rest).trim();
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+fn parse_jdbc_sqlserver_port(url: &str) -> Option<u16> {
+    let trimmed = url.trim();
+    let prefix = "jdbc:sqlserver://";
+    if !trimmed.to_ascii_lowercase().starts_with(prefix) {
+        return None;
+    }
+    let rest = &trimmed[prefix.len()..];
+    if rest.contains(';') || rest.contains('\\') {
+        return None;
+    }
+    rest.rsplit_once(':')
+        .and_then(|(_, p)| p.trim().parse::<u16>().ok())
+}
+
 fn infer_runtime_from_url(url: &str) -> Option<RuntimeKind> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("jdbc:sqlserver:") {
+        return Some(RuntimeKind::NetFramework);
+    }
+    if lower.starts_with("jdbc:oracle:") {
+        return Some(RuntimeKind::Java);
     }
     let without_frag = trimmed.split('#').next().unwrap_or(trimmed);
     let without_query = without_frag.split('?').next().unwrap_or(without_frag);
@@ -4048,6 +4577,18 @@ fn infer_runtime_from_url(url: &str) -> Option<RuntimeKind> {
         "asp" => Some(RuntimeKind::Asp),
         "js" | "mjs" | "cjs" | "node" => Some(RuntimeKind::NodeJs),
         _ => None,
+    }
+}
+
+fn shell_runtime_label(rt: RuntimeKind) -> &'static str {
+    match rt {
+        RuntimeKind::Java => "Java",
+        RuntimeKind::NetFramework => ".NET Framework",
+        RuntimeKind::NetCore => ".NET Core",
+        RuntimeKind::NodeJs => "Node.js",
+        RuntimeKind::Php => "PHP",
+        RuntimeKind::Asp => "ASP",
+        RuntimeKind::Aspx => "ASPX",
     }
 }
 
@@ -4217,7 +4758,7 @@ BAZ=qux"
             .into();
         modal.proxy_kind = "socks5".into();
         modal.proxy_host = "127.0.0.1".into();
-        modal.proxy_port = 1080;
+        modal.proxy_port = "1080".to_string();
         modal.remark = "tomcat-local".into();
         modal.note = "local test note".into();
         assert!(modal.validate());
@@ -4234,6 +4775,23 @@ BAZ=qux"
         assert_eq!(p.proxy.port, 1080);
         assert_eq!(p.remark, "tomcat-local");
         assert_eq!(p.note, "local test note");
+    }
+
+    #[test]
+    fn shell_form_modal_supports_sqlserver_database_shell() {
+        let mut modal = ShellFormModal::new_database_shell();
+        assert!(modal.url.starts_with("jdbc:sqlserver://"));
+        modal.url = "jdbc:sqlserver://127.0.0.1:1433;databaseName=master".into();
+        modal.password = "sa".into();
+        modal.secret_key = "SqlServer@2026".into();
+        assert!(modal.validate());
+        let p = modal.to_shell_profile();
+        assert_eq!(p.runtime, RuntimeKind::NetFramework);
+        assert_eq!(p.payload, "dbshell");
+        assert_eq!(p.cryption, "db");
+        assert!(p.c2_profile.is_empty());
+        assert_eq!(p.auth.password, "sa");
+        assert_eq!(p.auth.secret_key, "SqlServer@2026");
     }
 
     #[test]
@@ -4483,7 +5041,7 @@ BAZ=qux"
             let mut modal = ShellFormModal::from_clone(&full);
             modal.proxy_kind = "socks5".to_string();
             modal.proxy_host = "127.0.0.1".to_string();
-            modal.proxy_port = 1080;
+            modal.proxy_port = "1080".to_string();
             modal.headers_text = "User-Agent: custom\nInvalidHeaderLine".to_string();
 
             for tab in [ShellFormTab::Core, ShellFormTab::Extra] {

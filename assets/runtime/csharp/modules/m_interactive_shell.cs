@@ -55,7 +55,14 @@ namespace Kx7Qm
                 if (program.Length == 0)
                 {
                     psi.FileName = win ? "cmd.exe" : "/bin/sh";
-                    if (win) psi.Arguments = "/Q";
+                    if (win)
+                    {
+                        // /K suppresses the startup banner; /D skips AutoRun; PROMPT=$h
+                        // renders an invisible backspace prompt so no remote prompt text
+                        // leaks into the scrollback (the desktop renders its own prompt).
+                        psi.Arguments = "/D /Q /K";
+                        psi.EnvironmentVariables["PROMPT"] = "$h";
+                    }
                 }
                 else
                 {

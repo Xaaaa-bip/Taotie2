@@ -97,6 +97,55 @@ fn artifact_gz(flavor: DotnetFlavor, id: &str) -> Option<&'static [u8]> {
     runtime_plugin(flavor).artifact_gz(id)
 }
 
+/// All .NET Framework runtime artifact ids (core/common/modules).
+const FRAMEWORK_ARTIFACT_IDS: &[&str] = &[
+    "core",
+    "common",
+    "m_avscan",
+    "m_bof",
+    "m_cmdexec",
+    "m_database",
+    "m_enumdatabaseconn",
+    "m_evalcode",
+    "m_fileman",
+    "m_ghostwebshell",
+    "m_http_proxy",
+    "m_info",
+    "m_interactive_shell",
+    "m_kingdee",
+    "m_machinekey",
+    "m_memoryspider",
+    "m_memshell",
+    "m_mimikatz",
+    "m_peexec",
+    "m_policyprobe",
+    "m_portscan",
+    "m_presets",
+    "m_process_inject",
+    "m_reflective_dll",
+    "m_screen",
+    "m_sharpweb",
+    "m_shellcode",
+    "m_socks5",
+    "m_taskmanager",
+    "m_tcp_proxy",
+    "m_tokenmanager",
+    "m_zip",
+];
+
+/// Gzip-compressed bytes for a .NET Framework runtime artifact id.
+pub(crate) fn framework_artifact_gz(id: &str) -> Option<&'static [u8]> {
+    artifact_gz_framework(id)
+}
+
+/// Resolve a frame entry's gzip payload back to its runtime artifact id.
+pub(crate) fn framework_artifact_id_from_gz(gz: &[u8]) -> Option<&'static str> {
+    FRAMEWORK_ARTIFACT_IDS
+        .iter()
+        .copied()
+        .find(|id| artifact_gz_framework(id) == Some(gz))
+}
+
 fn artifact_gz_netcore(id: &str) -> Option<&'static [u8]> {
     match id {
         "core" => {

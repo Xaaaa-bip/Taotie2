@@ -1,6 +1,6 @@
 # Genshin Impact
 
-纯 Rust 实现的 WebShell 管理与后渗透工作台，提供多语言载荷与运行时、C2Profile 流量加密链、载荷生成器、Java/C# 代码混淆、插件体系、后渗透模块，以及基于 `eframe` / `egui 0.31` 的原生桌面客户端。
+纯 Rust 实现的 WebShell 管理与后渗透工作台，提供多语言（Java / C# / .NET Core / Node.js）载荷与运行时、C2Profile 流量加密链、载荷生成器、Java/C# 代码混淆、插件体系、后渗透模块，以及基于 `eframe` / `egui 0.31` 的原生桌面客户端。
 
 > 本项目仅用于获得明确授权的安全测试、教学靶场与自有资产运维场景。
 
@@ -13,20 +13,23 @@
   - Java / JSP / JSPX：自研 `zq7kx` 运行时与模块，WSNP v1 协议；支持 Java 内存马注入（`filter` / `servlet` / `listener` / `valve` 等组件，含流量模板内存马）。
   - .NET Framework：`ASPX / ASHX / ASMX / SOAP` 动态加载器，`Kx7Qm` 核心与按需模块（`relay_core.dll` + `relay_m_*.dll`）。
   - .NET Core：`cshtml`（ASP.NET Core Razor）载荷与 `relay_core.dll` + 23 个按需 `relay_m_*.dll` 模块。
+  - SQL Server 数据库 Shell：通过 SQL Server CLR 将 .NET 运行时承载在数据库进程内，直接以数据库连接作为载荷通道（`jdbc:sqlserver://host:port;databaseName=库名`，数据库用户名填入连接密码、数据库密码填入通信密钥）；自动注册 CLR 加载器/运行时/按需模块程序集并调用 `WSN_DB_CALL` 分发 WSNP 请求，命令/文件/进程等操作以 SQL Server 服务账号权限运行；需要 `sa`/sysadmin 以启用 CLR 与数据库 `TRUSTWORTHY`。目标菜单「新建数据库 Shell...」可直接创建。
+  - Node.js：单文件 CommonJS `.js` 载荷（独立 `node payload.js` 启动 HTTP 服务，或 `require` 挂载到 Express / 原生 `http` 路由），核心载荷仅包含协议分发与信道解析，加密链实现按所选流量模板实际使用的步骤生成（不使用的链步骤不会写入，简单 xor 载荷约 14KB）；8 个基础模块（`info / cmdexec / filemanager / taskmanager / interactive_shell / portscan / database / zip`）由驱动按需下发并动态加载（首次调用或目标 Node 进程重启后自动重发）；支持常见加密链组合（`xor / rc4 / base64 / hex / url / gzip / json / form / aes128 / aes256`）；SQLite 使用 Node 内置 `node:sqlite` 或 `sqlite3` CLI，MySQL / PostgreSQL / MSSQL / Oracle 使用目标端可选的 `mysql2` / `pg` / `mssql` / `oracledb` 驱动；不含后渗透模块。
   - 统一的操作模型：基础信息、命令执行、交互终端、文件管理、数据库、网络与隧道、代码执行、内存马、后渗透等。
 - **流量加密与 C2Profile**
   - 请求 / 响应可组合链：`xor`、`rc4`、`aes128`、`aes256`、`base64`、`hex`、`url`、`gzip`、`json`、`xml`、`form`、`datauri`、`pngidat`、`gifdata`、`pdfstream` 等。
   - 支持 Query、Header、Cookie、Form、原始 Body 等信道载体，以及业务化流量样例与实际 Content-Type。
 - **载荷生成器**
-  - 模板按语言分类：Java（`jsp / jspx`）与 C#（`aspx / ashx / asmx / soap`）。
+  - 模板按语言分类：Java（`jsp / jspx`）、C#（`aspx / ashx / asmx / soap`）、.NET Core（`cshtml`）与 Node.js（`js`）。
   - 支持 C2Profile 驱动的请求 / 响应信道生成。
   - JSP 混淆处理器链；C# 代码混淆（默认开启）：字符串 Base64 解码、标识符 `\uXXXX` Unicode 转义、Unicode 空白插入、大小写混用与随机注释。
 - **后渗透与工作台模块**
   - C# / .NET Core 运行时：屏幕截图、杀软识别、内存凭据扫描、SharpWeb 浏览器凭据、Mimikatz 封装（Java / .NET 通用 Shellcode 注入）、Potato 提权、Token 管理、进程注入（Ghosting / Herpaderping / Hollowing / Scrunner / Inline）、LSASS 转储、RDP 配置、数据库提供程序加载、BOF / 反射 DLL / Shellcode / Mimikatz / SharpWeb / PolicyProbe / Presets 等。
   - Java 运行时：BOF / 反射 DLL / Shellcode 加载、内存马注入、ClassLoader、Token 管理、目标 JVM 进程管理等。
+  - Node.js 运行时：仅提供基础管理模块（命令执行、文件管理、进程管理、交互终端、端口扫描、数据库、压缩包），不显示后渗透工具。
   - 插件预设与通用后渗透编排；新增 OA 配置读取与 AES 解密插件 `oa.config.decrypt`（通过目标 shell 扫描配置、自动发现 AES key/iv 并解密字段或整份加密配置）。
 - **插件体系（运行时族 + 外部热加载）**
-  - `ws-family` 运行时族注册表：每个族（`java` / `csharp` / `net_core`）自带容器、加密链、运行时模块与工具清单；桌面侧栏/页签、生成器与运行时能力均按族自动过滤，不支持的模块不会出现。
+  - `ws-family` 运行时族注册表：每个族（`java` / `csharp` / `net_core` / `nodejs`）自带容器、加密链、运行时模块与工具清单；桌面侧栏/页签、生成器与运行时能力均按族自动过滤，不支持的模块不会出现。
   - 外部插件热加载：插件目录 `%APPDATA%\ws-next\plugins\<id>\` 放入 `plugin.toml` 即可，支持 **sidecar**（任意语言，按行 JSON-RPC）与 **native cdylib**（`ws_plugin_call_v2` C ABI）两种入口；后台轮询目录变化并原子替换快照，支持启用/禁用、重载与插件管理页。
   - 外部插件可通过宿主回调 `host.shell`（sidecar）或 `WsHostApi::shell_exec`（native）在目标 Shell 会话上执行 `file_list` / `file_read` / `cmd` 等操作；示例见 `examples/plugins/oa-config-decrypt/`（热加载 native 插件，扫描并解密目标上的 OA 配置文件）。
 - **自动化接口与桌面增强**
@@ -49,9 +52,9 @@ Genshin Impact/
 │   ├── ws-protocol/         # 线协议编解码
 │   ├── ws-traffic/          # C2Profile 与流量编解码链
 │   ├── ws-transport/        # HTTP 传输、Cookie、重试与 SOAP
-│   ├── ws-runtime/          # Java / .NET 等运行时驱动（WSNP / Dotnet）
+│   ├── ws-runtime/          # Java / .NET / Node.js 等运行时驱动（WSNP / Dotnet / Node）
 │   ├── ws-shell/            # Shell 会话与统一操作集
-│   ├── ws-generator/        # Java / C# / .NET Core 载荷生成、混淆与模板处理
+│   ├── ws-generator/        # Java / C# / .NET Core / Node.js 载荷生成、混淆与模板处理
 │   ├── ws-family/           # 运行时族插件注册表（容器 / 加密 / 模块 / 工具）
 │   ├── ws-plugin/           # 内置插件、外部插件宿主（热加载）与任务管理
 │   ├── ws-storage/          # SQLite 仓储与审计
@@ -82,7 +85,7 @@ Genshin Impact/
 sudo apt-get install -y libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev   libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev   libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev pkg-config
 ```
 
-- 运行已生成的载荷 / 驱动无需额外 JDK 或 .NET SDK；如需重新编译 Java / C# 运行时，请使用对应语言的传统工具链（JDK、.NET Framework `csc`、MinGW-w64 gcc）。
+- 运行已生成的载荷 / 驱动无需额外 JDK、.NET SDK 或 npm 依赖；如需重新编译 Java / C# 运行时，请使用对应语言的传统工具链（JDK、.NET Framework `csc`、MinGW-w64 gcc）。
 
 ## 构建
 
@@ -123,9 +126,9 @@ cargo test --manifest-path apps/ws-desktop/Cargo.toml
 | --- | --- |
 | ![Profiles Dark](assets/screenshots/profiles_dark.png) | ![Generator Dark](assets/screenshots/generator_dark.png) |
 
-| 文件管理（暗色） | 数据库（暗色） |
-| --- | --- |
-| ![File Manager](assets/screenshots/file_manager_dark.png) | ![Database](assets/screenshots/database_dark.png) |
+| 文件管理（暗色） | 数据库（暗色） | 新建目标（暗色） |
+| --- | --- | --- |
+| ![File Manager](assets/screenshots/file_manager_dark.png) | ![Database](assets/screenshots/database_dark.png) | ![New Target](assets/screenshots/shell_form_dark.png) |
 
 ## 快速使用
 
@@ -140,7 +143,7 @@ cargo run --manifest-path apps/ws-desktop/Cargo.toml
 - 用户名：`admin`
 - 密码：`admin123`
 
-启动后可在「载荷生成」页面选择 Java / C# / .NET Core 模板、配置流量模板与凭据、生成并保存载荷，再在「目标」中新建 Shell 连接；顶栏「插件管理」可管理运行时族与热加载外部插件。
+启动后可在「载荷生成」页面选择 Java / C# / .NET Core / Node.js 模板、配置流量模板与凭据、生成并保存载荷，再在「目标」中新建 Shell 连接；顶栏「插件管理」可管理运行时族与热加载外部插件。
 
 ### CLI 生成载荷
 
@@ -190,14 +193,45 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. 桌面客户端的 `fmt` / `clippy` / `test`
-5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.5`：
-   - `Genshin-Impact-1.5-windows-x64.zip`
-   - `Genshin-Impact-1.5-linux-x64.tar.gz`
-   - `Genshin-Impact-1.5-linux-x86.tar.gz`（i686 32 位）
-   - `Genshin-Impact-1.5-macos-x64.tar.gz`（Intel）
-   - `Genshin-Impact-1.5-macos-arm64.tar.gz`（Apple Silicon）
+5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.6`：
+   - `Genshin-Impact-1.6-windows-x64.zip`
+   - `Genshin-Impact-1.6-linux-x64.tar.gz`
+   - `Genshin-Impact-1.6-linux-x86.tar.gz`（i686 32 位）
+   - `Genshin-Impact-1.6-macos-x64.tar.gz`（Intel）
+   - `Genshin-Impact-1.6-macos-arm64.tar.gz`（Apple Silicon）
 
 ## 更新日志
+
+### 1.6 (2026-12-29)
+
+#### 运行时与载荷
+
+- 新增 **SQL Server 数据库 Shell**：目标菜单新增「新建数据库 Shell...」，支持 `jdbc:sqlserver://host:port;databaseName=db`（也支持 `host\SQLEXPRESS` 命名实例）；连接密码字段填数据库用户名、通信密钥填数据库密码。客户端通过 Rust TDS（`tiberius`）连接 SQL Server，自动在目标库启用 CLR/部署 CLR 加载器与 .NET 运行时/按需模块程序集（`WSN_DB_*` 命名，`CREATE FUNCTION dbo.WSN_DB_CALL`），CLR 内复用现有 `Kx7Qm.Runtime` 与 C# 模块分发 WSNP v1 请求；已在本机 SQL Server 2022 Express 实测连接、命令执行、文件读写、进程列表等。
+
+- 修复 SQL Server 数据库 Shell 交互终端提示符重复：Windows 路径提示符比较改为忽略大小写（cmd 输出 `C:\Windows\System32>` 与运行时 `C:\Windows\system32> ` 大小写不一致）；C# 交互终端默认 cmd 改用 `/D /Q /K` 并通过 `PROMPT=$h` 隐藏远端提示符、避免启动横幅混入输出；终端解析支持退格擦除；数据库 Shell 连接时自动检测并 `ALTER ASSEMBLY` 更新本地已部署的旧运行时模块程序集。
+
+- 修复 Java 目标数据库面板连接 SQL Server 等外部数据库失败：Java `DatabaseModule` 现在会按 JDBC URL 主动通过 payload ClassLoader `Class.forName` 加载目标类路径（如 `WEB-INF/lib`）中已有但未注册的驱动类（覆盖 MySQL/MariaDB/PostgreSQL/SQL Server/Oracle/H2/SQLite/达梦/人大金仓等），「驱动」检测也会列出目标已有驱动；桌面端驱动选择支持 Java JAR 并同时下发 `driverJarBase64/driverJarName`；随载荷内置 `mssql-jdbc-12.8.1.jre8.jar`，SQL Server JDBC URL 默认补全 `encrypt=false;trustServerCertificate=true` 兼容自签证书。
+
+- 兼容低版本 SQL Server / 老 JVM：Java 数据库模块在 `mssql` 场景同时下发微软 JDBC 驱动与 `jtds-1.2.8.jar`；当 `jdbc:sqlserver://` 连接失败时自动转换为 jTDS URL 重试，覆盖 SQL Server 2000/2005/2008 等旧版本以及无法加载高版本驱动的旧 JVM；用户手动指定驱动 JAR 时优先使用用户驱动不再覆盖。
+
+- Java 数据库内置驱动对齐哥斯拉：新增内置 `sqljdbc41.jar`（Microsoft JDBC 4.1 / Java 7，适配旧版 SQL Server）与 `ojdbc5.jar`（Oracle 11.2 / Java 5）；SQL Server 依次尝试 `mssql-jdbc-12.8.1.jre8` → `sqljdbc41` → `jtds-1.2.8`，Oracle 自动下发 `ojdbc5`；支持三驱动槽位（`driverJar*` / `fallbackJar*` / `fallbackJar2*`），修复「驱动」检测对嵌套 `connection` 中已上传 JAR 未加载的问题，Oracle 测试连接默认改用 `SELECT 1 FROM dual`。
+
+- 增强 C# / .NET Core 数据库模块主动加载：按数据库类型主动从目标 `AppDomain.BaseDirectory`、`bin`、当前目录及入口程序集目录 `Assembly.Load`/`LoadFrom` 目标已有但未加载的 provider DLL（如 `System.Data.SqlClient.dll`、`Microsoft.Data.SqlClient.dll`、`Npgsql.dll`、`MySql.Data.dll`、`MySqlConnector.dll`、`System.Data.SQLite.dll`、`Oracle.ManagedDataAccess.dll`、`DmProvider.dll`、`Kdbndp.dll`、`System.Data.Odbc/OleDb`），AssemblyResolve 依赖解析同步覆盖这些目录；「驱动」检测会主动探测并列出可用的 `DbProviderFactory`；Oracle 测试连接默认改用 `SELECT 1 FROM dual`。
+
+- 首页左侧筛选栏调整：「运行时」更名为「载荷」，载荷分组仅保留 Java / .NET Framework / .NET Core / Node.js（移除 PHP / ASP / ASPX 项）；下方新增「数据库」分组，支持按全部数据库 Shell 或具体类型（SQL Server / Oracle / MySQL / PostgreSQL）筛选；数据库 Shell 不再计入载荷分类，列表中「载荷」列显示数据库类型。
+
+- 新建/编辑 WebShell 目标窗口的「运行时」字段更名为「载荷」，下拉选项移除 PHP / ASP / ASPX，仅保留 Java / .NET Framework / .NET Core / Node.js，并显示友好名称。
+
+- 新增 **Node.js** 运行时支持：生成单文件 CommonJS `server.js` 载荷，支持 `xor / rc4 / base64 / hex / url / gzip / json / form / aes128 / aes256` 流量链组合与 C2Profile 请求/响应载体（raw / form / url / query / header / cookie 及响应 body / header / cookie）。
+- Node.js 运行时模块：`info`、`cmdexec`、`filemanager`、`taskmanager`、`interactive_shell`、`portscan`、`database`、`zip`；不提供任何后渗透模块。
+- Node.js 基础模块按需动态加载：生成的 `server.js` 仅保留核心协议/信道，并只生成流量模板实际用到的加密链步骤实现（不内嵌模块实现，简单 xor 载荷约 14KB）；`NodeJsDriver` 在首次调用某模块时以 gzip+hex 形式随请求下发 `assets/runtime/nodejs/modules/<module>.js` 源码，载荷动态注册到内存模块表；若目标 Node 进程重启导致模块缓存丢失，载荷返回 `MODULE_NOT_FOUND`，驱动会自动重发模块源码并重试。
+- 修复 Node.js 实测发现的问题：`zip_list/zip_compress/zip_extract` 模块别名方法丢失；form/url 载体按原始百分号字节解析避免 UTF-8 破坏二进制密文；`url` 链步骤对齐 Java `URLEncoder/URLDecoder` 字节语义；桌面端口扫描/单端口探测对 Node 目标适配原生 `portscan` 模块并统一输出结构；文件管理支持 `setattr` 与分块上传追加写入。
+- 修复 Windows 命令执行：Node.js `cmdexec` 使用 `windowsVerbatimArguments` 调用 `cmd.exe`，兼容桌面命令模板 `cmd /c "{command}"` 等嵌套引号写法；命令输出按配置编码解码并在 UTF-8 非法时自动回退 GBK。
+- 修复进程结束：`normalize_module_call` 不再把 `taskmanager.kill` 强制改写成 `taskmanager.list`，桌面进程管理会检查 `success` 字段并在结束失败时提示错误。
+- 修复 Node.js 文件上传：写入前自动创建缺失的父目录；覆盖只读文件遇到 `EPERM` 时自动清除只读属性后重试；目标目录无写权限（如非管理员写 `C:\` 根目录）时返回明确的 `permission denied` 提示。
+- Node.js 数据库模块支持 SQLite（Node 内置 `node:sqlite`，回退 `sqlite3` CLI）以及可选 npm 驱动 `mysql2` / `mysql` / `pg` / `mssql` / `oracledb`，缺少驱动时返回明确错误。
+- Node.js 压缩包模块使用 Node 内置 `zlib` 纯 JS 实现 ZIP 列表 / 压缩 / 解压；交互终端模块基于 `child_process` 管道；端口扫描模块基于 `net` 并发探测。
+- 桌面端生成器新增 Node.js（`.js`）模板分类；Node.js 语言下自动隐藏包含不支持链步骤的流量模板（如 `pdfstream_stego` / `pngidat_stego` / `gifdata_stego` / `biz_soap_order_xml` 等），后端生成时同样拒绝不兼容模板并给出具体步骤；Node.js 目标工作台隐藏“后渗透”页签，网络扫描自动走原生 `portscan` 模块，文件管理支持 ZIP 操作与分块上传追加写入。
 
 ### 1.5 (2026-12-28)
 

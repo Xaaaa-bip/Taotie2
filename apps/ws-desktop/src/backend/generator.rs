@@ -35,6 +35,16 @@ pub(crate) fn generator_catalog(core: &BackendCore) -> BackendResult<GeneratorCa
         .map(|s| s.to_string())
         .collect();
     let c2_profiles = crate::backend::profiles::list_profile_names_with_samples(core)?;
+    let nodejs_c2_profiles = c2_profiles
+        .iter()
+        .filter(|name| {
+            crate::backend::profiles::resolve_profile_body(core, name)
+                .ok()
+                .and_then(|body| ws_traffic::C2Profile::parse(name, &body).ok())
+                .is_some_and(|profile| ws_generator::nodejs_profile_supported(&profile))
+        })
+        .cloned()
+        .collect();
 
     Ok(GeneratorCatalog {
         templates,
@@ -42,6 +52,7 @@ pub(crate) fn generator_catalog(core: &BackendCore) -> BackendResult<GeneratorCa
         java_loader_codecs,
         processors,
         c2_profiles,
+        nodejs_c2_profiles,
     })
 }
 

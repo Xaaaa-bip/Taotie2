@@ -8,6 +8,19 @@ use crate::task::TaskHandle;
 
 use super::{invoke_module_method, meta, param_object_or_empty, param_str};
 
+/// Basic modules implemented by the Node.js payload runtime (no post-exploitation).
+pub const NODEJS_MODULES: &[&str] = &[
+    "info",
+    "cmdexec",
+    "filemanager",
+    "fileman",
+    "taskmanager",
+    "interactive_shell",
+    "portscan",
+    "database",
+    "zip",
+];
+
 // ---------------------------------------------------------------------------
 // Node.js runtime plugins
 // ---------------------------------------------------------------------------
@@ -50,7 +63,7 @@ impl Plugin for NodejsModulePlugin {
             AccessMode::Mutating,
             schema_object(
                 json!({
-                    "module": { "type": "string" },
+                    "module": { "type": "string", "enum": NODEJS_MODULES },
                     "method": { "type": "string" },
                     "args": { "type": "object", "default": {} }
                 }),
@@ -66,10 +79,11 @@ impl Plugin for NodejsModulePlugin {
         _task: &TaskHandle,
     ) -> Result<PluginOutput> {
         let module = param_str(&params, "module")?;
-        if module.trim().is_empty() {
-            return Err(WsError::Validation(
-                "parameter 'module' cannot be empty".into(),
-            ));
+        if !NODEJS_MODULES.contains(&module.as_str()) {
+            return Err(WsError::Validation(format!(
+                "unsupported nodejs module: {module} (available: {})",
+                NODEJS_MODULES.join(", ")
+            )));
         }
         let method = param_str(&params, "method")?;
         if method.trim().is_empty() {

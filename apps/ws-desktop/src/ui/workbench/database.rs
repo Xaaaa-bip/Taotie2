@@ -91,20 +91,18 @@ fn conn_value(cfg: &DbConnConfig) -> Value {
     if !path.is_empty() {
         if let Ok(bytes) = std::fs::read(path) {
             if let Some(obj) = v.as_object_mut() {
-                obj.insert(
-                    "driverDllBase64".to_string(),
-                    Value::String(base64::engine::general_purpose::STANDARD.encode(&bytes)),
-                );
-                obj.insert(
-                    "driverDllName".to_string(),
-                    Value::String(
-                        std::path::Path::new(path)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("provider.dll")
-                            .to_string(),
-                    ),
-                );
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                let file_name = std::path::Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("provider.dll")
+                    .to_string();
+                // C# modules consume providerBase64/driverDllBase64, while the Java
+                // runtime loads JDBC drivers from driverJarBase64/driverJarName.
+                obj.insert("driverDllBase64".to_string(), Value::String(encoded.clone()));
+                obj.insert("driverDllName".to_string(), Value::String(file_name.clone()));
+                obj.insert("driverJarBase64".to_string(), Value::String(encoded));
+                obj.insert("driverJarName".to_string(), Value::String(file_name));
             }
         }
     }
@@ -2267,6 +2265,8 @@ fn render_cfg_modal(
             ws_family::FamilyId::CSharp | ws_family::FamilyId::NetCore
         )
     });
+    let is_java_target = ws_family::family_for_runtime(&runtime_lower)
+        .is_some_and(|f| matches!(f.id, ws_family::FamilyId::Java));
 
     let ctx = ui.ctx().clone();
     let screen = ctx.screen_rect();
@@ -2413,18 +2413,36 @@ fn render_cfg_modal(
                     );
                     ui.end_row();
 
-                    ui.label("驱动 DLL (C#，可选):");
+                    let (driver_label, driver_hint, pick_label, filter_name, filter_exts) =
+                        if is_java_target {
+                            (
+                                "驱动 JAR (Java，可选):",
+                                "mssql-jdbc.jar / ojdbc.jar / postgresql.jar ...",
+                                "选择 JAR",
+                                "Java Driver JAR",
+                                &["jar"][..],
+                            )
+                        } else {
+                            (
+                                "驱动 DLL (C#，可选):",
+                                "MySql.Data.dll / Npgsql.dll / DmProvider.dll ...",
+                                "选择 DLL",
+                                ".NET Assembly",
+                                &["dll", "exe"][..],
+                            )
+                        };
+                    ui.label(driver_label);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.add(
                             egui::TextEdit::singleline(&mut st.cfg_draft.driver_dll_path)
                                 .vertical_align(Align::Center)
                                 .desired_width(180.0)
-                                .hint_text("MySql.Data.dll / Npgsql.dll / DmProvider.dll ..."),
+                                .hint_text(driver_hint),
                         );
-                        if secondary_button(ui, palette, "选择 DLL").clicked() {
+                        if secondary_button(ui, palette, pick_label).clicked() {
                             if let Some(p) = rfd::FileDialog::new()
-                                .add_filter(".NET Assembly", &["dll", "exe"])
+                                .add_filter(filter_name, filter_exts)
                                 .pick_file()
                             {
                                 st.cfg_draft.driver_dll_path = p.display().to_string();

@@ -51,16 +51,21 @@ namespace Kx7Qm
                     try
                     {
                         string simple = new AssemblyName(e.Name).Name + ".dll";
-                        string[] dirs;
+                        List<string> dirList = new List<string>();
                         lock (ProviderSync)
                         {
-                            dirs = StagedDirs.ToArray();
+                            dirList.AddRange(StagedDirs);
                         }
-                        for (int i = 0; i < dirs.Length; i++)
+                        string[] extra = ProviderSearchDirs();
+                        for (int i = 0; i < extra.Length; i++) AddSearchDir(dirList, extra[i]);
+                        for (int i = 0; i < dirList.Count; i++)
                         {
                             try
                             {
-                                string[] files = Directory.GetFiles(dirs[i], "*.dll");
+                                string direct = Path.Combine(dirList[i], simple);
+                                if (File.Exists(direct)) return Assembly.LoadFrom(direct);
+                                if (!Directory.Exists(dirList[i])) continue;
+                                string[] files = Directory.GetFiles(dirList[i], "*.dll");
                                 for (int j = 0; j < files.Length; j++)
                                 {
                                     if (string.Equals(Path.GetFileName(files[j]), simple, StringComparison.OrdinalIgnoreCase))
@@ -69,19 +74,214 @@ namespace Kx7Qm
                             }
                             catch (Exception) { }
                         }
-                        string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                        if (baseDir != null && baseDir.Length > 0)
-                        {
-                            string candidate = Path.Combine(baseDir, simple);
-                            if (File.Exists(candidate)) return Assembly.LoadFrom(candidate);
-                            string binCandidate = Path.Combine(Path.Combine(baseDir, "bin"), simple);
-                            if (File.Exists(binCandidate)) return Assembly.LoadFrom(binCandidate);
-                        }
                     }
                     catch (Exception) { }
                     return null;
                 };
             }
+        }
+
+        private static void AddSearchDir(List<string> dirs, string dir)
+        {
+            if (dirs == null || dir == null) return;
+            string trimmed = dir.Trim();
+            if (trimmed.Length == 0) return;
+            try
+            {
+                string full = Path.GetFullPath(trimmed);
+                for (int i = 0; i < dirs.Count; i++)
+                {
+                    if (string.Equals(dirs[i], full, StringComparison.OrdinalIgnoreCase)) return;
+                }
+                if (Directory.Exists(full)) dirs.Add(full);
+            }
+            catch (Exception) { }
+        }
+
+        private static string[] ProviderSearchDirs()
+        {
+            List<string> dirs = new List<string>();
+            string baseDir = null;
+            try { baseDir = AppDomain.CurrentDomain.BaseDirectory; } catch (Exception) { }
+            AddSearchDir(dirs, baseDir);
+            if (!string.IsNullOrEmpty(baseDir)) AddSearchDir(dirs, Path.Combine(baseDir, "bin"));
+            string cwd = null;
+            try { cwd = Environment.CurrentDirectory; } catch (Exception) { }
+            AddSearchDir(dirs, cwd);
+            if (!string.IsNullOrEmpty(cwd)) AddSearchDir(dirs, Path.Combine(cwd, "bin"));
+            try
+            {
+                Assembly entry = Assembly.GetEntryAssembly();
+                if (entry != null)
+                {
+                    string loc = entry.Location;
+                    if (!string.IsNullOrEmpty(loc)) AddSearchDir(dirs, Path.GetDirectoryName(loc));
+                }
+            }
+            catch (Exception) { }
+            return dirs.ToArray();
+        }
+
+        private static void AddCandidate(List<string> list, string name)
+        {
+            if (list == null || name == null) return;
+            string n = name.Trim();
+            if (n.Length == 0) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i], n, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            list.Add(n);
+        }
+
+        private static string ExtractAssemblyName(string typeName)
+        {
+            if (typeName == null) return "";
+            int comma = typeName.IndexOf(',');
+            if (comma < 0) return "";
+            string rest = typeName.Substring(comma + 1).Trim();
+            int next = rest.IndexOf(',');
+            if (next >= 0) rest = rest.Substring(0, next).Trim();
+            return rest;
+        }
+
+        private static string[] ProviderAssemblyCandidates(string provider, string explicitFactory)
+        {
+            List<string> list = new List<string>();
+            string p = (provider ?? "").Trim();
+            string h = p.ToLowerInvariant();
+            if (h.IndexOf("mysql") >= 0 || h.IndexOf("mariadb") >= 0)
+            {
+                AddCandidate(list, "MySql.Data");
+                AddCandidate(list, "MySqlConnector");
+            }
+            if (h.IndexOf("postgres") >= 0 || h.IndexOf("pgsql") >= 0 || h.IndexOf("npgsql") >= 0)
+            {
+                AddCandidate(list, "Npgsql");
+            }
+            if (h.IndexOf("sqlserver") >= 0 || h.IndexOf("sqlclient") >= 0 || h.IndexOf("mssql") >= 0)
+            {
+                AddCandidate(list, "System.Data.SqlClient");
+                AddCandidate(list, "Microsoft.Data.SqlClient");
+                AddCandidate(list, "System.Data");
+            }
+            if (h.IndexOf("sqlite") >= 0)
+            {
+                AddCandidate(list, "System.Data.SQLite");
+                AddCandidate(list, "Microsoft.Data.Sqlite");
+            }
+            if (h.IndexOf("oracle") >= 0)
+            {
+                AddCandidate(list, "Oracle.ManagedDataAccess");
+                AddCandidate(list, "Oracle.DataAccess");
+                AddCandidate(list, "System.Data.OracleClient");
+                AddCandidate(list, "System.Data");
+            }
+            if (h.IndexOf("kingbase") >= 0 || h.IndexOf("kdbndp") >= 0)
+            {
+                AddCandidate(list, "Kdbndp");
+            }
+            if (h == "dm" || h.IndexOf("dmprovider") >= 0 || h.IndexOf("dameng") >= 0 || h.IndexOf("dmclient") >= 0)
+            {
+                AddCandidate(list, "DmProvider");
+                AddCandidate(list, "Dm");
+            }
+            if (h.IndexOf("odbc") >= 0)
+            {
+                AddCandidate(list, "System.Data.Odbc");
+                AddCandidate(list, "System.Data");
+            }
+            if (h.IndexOf("oledb") >= 0)
+            {
+                AddCandidate(list, "System.Data.OleDb");
+                AddCandidate(list, "System.Data");
+            }
+            if (p.IndexOf(',') >= 0) AddCandidate(list, ExtractAssemblyName(p));
+            if (explicitFactory != null && explicitFactory.IndexOf(',') >= 0)
+                AddCandidate(list, ExtractAssemblyName(explicitFactory));
+            AddCandidate(list, p);
+            return list.ToArray();
+        }
+
+        private static Assembly FindLoadedAssembly(string name)
+        {
+            if (name == null) return null;
+            try
+            {
+                Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < asms.Length; i++)
+                {
+                    try
+                    {
+                        AssemblyName an = asms[i].GetName();
+                        if (an != null && string.Equals(an.Name, name, StringComparison.OrdinalIgnoreCase))
+                            return asms[i];
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        private static Assembly TryLoadProviderAssembly(string name)
+        {
+            if (name == null) return null;
+            string n = name.Trim();
+            if (n.Length == 0) return null;
+            Assembly loaded = FindLoadedAssembly(n);
+            if (loaded != null) return loaded;
+            try
+            {
+                Assembly a = Assembly.Load(new AssemblyName(n));
+                if (a != null) return a;
+            }
+            catch (Exception) { }
+            string[] dirs = ProviderSearchDirs();
+            for (int i = 0; i < dirs.Length; i++)
+            {
+                try
+                {
+                    string path = Path.Combine(dirs[i], n + ".dll");
+                    if (!File.Exists(path)) continue;
+                    try { return Assembly.LoadFrom(path); }
+                    catch (Exception)
+                    {
+                        try { return Assembly.Load(File.ReadAllBytes(path)); }
+                        catch (Exception) { }
+                    }
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        private static void ProactiveLoadProviders(string provider, string explicitFactory)
+        {
+            string[] names = ProviderAssemblyCandidates(provider, explicitFactory);
+            for (int i = 0; i < names.Length; i++)
+            {
+                try { TryLoadProviderAssembly(names[i]); } catch (Exception) { }
+            }
+        }
+
+        private static readonly string[] KNOWN_PROVIDER_TYPES = new string[] {
+            "mysql", "postgres", "sqlserver", "sqlite", "oracle", "dm", "kingbase", "odbc", "oledb"
+        };
+
+        private static string ProviderNameForType(string type)
+        {
+            string t = (type ?? "").ToLowerInvariant();
+            if (t == "mysql" || t == "mariadb") return "MySql.Data.MySqlClient";
+            if (t == "postgres" || t == "postgresql" || t == "pgsql") return "Npgsql";
+            if (t == "sqlserver" || t == "mssql") return "System.Data.SqlClient";
+            if (t == "sqlite") return "System.Data.SQLite";
+            if (t == "oracle") return "Oracle.ManagedDataAccess.Client";
+            if (t == "dm") return "Dm";
+            if (t == "kingbase") return "Kdbndp";
+            if (t == "odbc") return "System.Data.Odbc";
+            if (t == "oledb") return "System.Data.OleDb";
+            return t;
         }
 
         private static byte[] MaybeGunzip(byte[] data)
@@ -381,6 +581,7 @@ namespace Kx7Qm
         private static DbProviderFactory FindFactory(string provider, Dictionary<string, object> m)
         {
             string explicitFactory = Pick(m, new string[] { "providerFactory", "factory", "providerType", "driverClassName" }, "");
+            ProactiveLoadProviders(provider, explicitFactory);
             if (explicitFactory.Length > 0)
             {
                 try
@@ -427,18 +628,64 @@ namespace Kx7Qm
         public object drivers(IDictionary<string, object> args)
         {
             List<object> list = new List<object>();
+            Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             try { EnsureProviderLoaded(Config(args)); } catch (Exception) { }
+            for (int k = 0; k < KNOWN_PROVIDER_TYPES.Length; k++)
+            {
+                try { ProactiveLoadProviders(ProviderNameForType(KNOWN_PROVIDER_TYPES[k]), ""); }
+                catch (Exception) { }
+            }
             try
             {
                 DataTable dt = DbProviderFactories.GetFactoryClasses();
                 for (int i = 0; i < dt.Rows.Count; i++)
                 {
+                    string inv = Convert.ToString(dt.Rows[i]["InvariantName"]);
+                    if (!string.IsNullOrEmpty(inv) && seen.ContainsKey(inv)) continue;
+                    if (!string.IsNullOrEmpty(inv)) seen[inv] = true;
                     Dictionary<string, object> m = new Dictionary<string, object>();
                     m["name"] = Convert.ToString(dt.Rows[i]["Name"]);
-                    m["type"] = Convert.ToString(dt.Rows[i]["InvariantName"]);
+                    m["type"] = inv;
                     m["source"] = Convert.ToString(dt.Rows[i]["Description"]);
                     m["version"] = "";
                     list.Add(m);
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                Assembly[] asms = AppDomain.CurrentDomain.GetAssemblies();
+                for (int i = 0; i < asms.Length; i++)
+                {
+                    string asmName = "";
+                    try { asmName = asms[i].GetName().Name; } catch (Exception) { continue; }
+                    string lowerAsm = (asmName ?? "").ToLowerInvariant();
+                    if (lowerAsm.IndexOf("sqlclient") < 0 && lowerAsm.IndexOf("mysql") < 0
+                        && lowerAsm.IndexOf("npgsql") < 0 && lowerAsm.IndexOf("sqlite") < 0
+                        && lowerAsm.IndexOf("oracle") < 0 && lowerAsm.IndexOf("dmprovider") < 0
+                        && lowerAsm.IndexOf("kdbndp") < 0 && lowerAsm.IndexOf("odbc") < 0
+                        && lowerAsm.IndexOf("oledb") < 0 && !lowerAsm.Equals("system.data")
+                        && !lowerAsm.Equals("dm")) continue;
+                    Type[] types = null;
+                    try { types = asms[i].GetTypes(); }
+                    catch (ReflectionTypeLoadException rtle) { types = rtle.Types; }
+                    catch (Exception) { }
+                    if (types == null) continue;
+                    for (int t = 0; t < types.Length; t++)
+                    {
+                        Type ty = types[t];
+                        if (ty == null || ty.IsAbstract || !typeof(DbProviderFactory).IsAssignableFrom(ty)) continue;
+                        if (ty == typeof(DbProviderFactory)) continue;
+                        string full = ty.FullName ?? ty.Name;
+                        if (seen.ContainsKey(full)) continue;
+                        seen[full] = true;
+                        Dictionary<string, object> m = new Dictionary<string, object>();
+                        m["name"] = ty.Name;
+                        m["type"] = full;
+                        m["source"] = asmName;
+                        m["version"] = "";
+                        list.Add(m);
+                    }
                 }
             }
             catch (Exception) { }
@@ -456,8 +703,12 @@ namespace Kx7Qm
         public object test(IDictionary<string, object> args)
         {
             Dictionary<string, object> m = Config(args);
-            string sql = Pick(m, new string[] { "sql", "query" }, "SELECT 1");
-            return ExecuteSql(m, sql, false);
+            string explicitSql = Pick(m, new string[] { "sql", "query" }, "");
+            if (explicitSql.Length == 0)
+            {
+                explicitSql = ResolveDbType(m) == "oracle" ? "SELECT 1 FROM dual" : "SELECT 1";
+            }
+            return ExecuteSql(m, explicitSql, false);
         }
 
         public object databases(IDictionary<string, object> args)

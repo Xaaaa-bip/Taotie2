@@ -701,7 +701,8 @@ mod tests {
                 "wsnext/csharp/payload.tpl".to_string(),
                 "wsnext/java/memshell/payload.tpl".to_string(),
                 "wsnext/java/payload.tpl".to_string(),
-                "wsnext/net_core/payload.tpl".to_string()
+                "wsnext/net_core/payload.tpl".to_string(),
+                "wsnext/nodejs/payload.tpl".to_string()
             ]
         );
     }

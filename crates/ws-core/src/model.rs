@@ -369,6 +369,22 @@ impl Default for ShellProfile {
     }
 }
 
+/// Whether the shell URL selects a database-shell transport (`jdbc:...`) rather
+/// than an HTTP WebShell endpoint.
+pub fn is_database_shell_url(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("jdbc:")
+}
+
+pub fn is_sqlserver_database_url(url: &str) -> bool {
+    url.trim()
+        .to_ascii_lowercase()
+        .starts_with("jdbc:sqlserver:")
+}
+
+pub fn is_oracle_database_url(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with("jdbc:oracle:")
+}
+
 impl ShellProfile {
     pub fn validate(&self) -> Result<()> {
         if self.id.trim().is_empty() {
@@ -377,14 +393,23 @@ impl ShellProfile {
         if self.url.trim().is_empty() {
             return Err(WsError::Validation("shell url is empty".into()));
         }
-        if !self.url.starts_with("http://") && !self.url.starts_with("https://") {
-            return Err(WsError::Validation(format!(
-                "shell url must be http(s): {}",
-                self.url
-            )));
-        }
-        if self.cryption.trim().is_empty() {
-            return Err(WsError::Validation("cryption is empty".into()));
+        if is_database_shell_url(&self.url) {
+            if !is_sqlserver_database_url(&self.url) && !is_oracle_database_url(&self.url) {
+                return Err(WsError::Validation(format!(
+                    "unsupported database shell url (supported: jdbc:sqlserver / jdbc:oracle): {}",
+                    self.url
+                )));
+            }
+        } else {
+            if !self.url.starts_with("http://") && !self.url.starts_with("https://") {
+                return Err(WsError::Validation(format!(
+                    "shell url must be http(s): {}",
+                    self.url
+                )));
+            }
+            if self.cryption.trim().is_empty() {
+                return Err(WsError::Validation("cryption is empty".into()));
+            }
         }
         if self.chunk.upload_bytes == 0 || self.chunk.download_bytes == 0 {
             return Err(WsError::Validation("chunk size must be > 0".into()));

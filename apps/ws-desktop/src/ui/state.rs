@@ -858,6 +858,7 @@ pub enum UiEvent {
     CloseAllToolWindows,
     FocusMainWindow,
     OpenCreateShellModal,
+    OpenCreateDatabaseShellModal,
     OpenCreateShellModalPrefilled {
         pass: String,
         key: String,

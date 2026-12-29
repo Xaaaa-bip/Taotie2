@@ -49,6 +49,8 @@ argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "macros"] }
 tower-http = { version = "0.6", features = ["cors", "limit"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+tiberius = { version = "0.12.3", default-features = false, features = ["rustls", "sql-browser-tokio"] }
 base64 = "0.22"
 hex = "0.4"
 encoding_rs = "0.8"

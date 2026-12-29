@@ -681,15 +681,15 @@ async fn invoke_language_plugins_over_fake_session() {
             session.clone(),
             "nodejs.module",
             json!({
-                "module": "vm_eval",
-                "method": "run"
+                "module": "zip",
+                "method": "list"
             }),
             &tasks,
         )
         .await
         .unwrap();
-    assert_eq!(out["module"], "vm_eval");
-    assert_eq!(out["params"]["method"], "run");
+    assert_eq!(out["module"], "zip");
+    assert_eq!(out["params"]["method"], "list");
     assert_eq!(out["params"]["args"], json!({}));
 }
 

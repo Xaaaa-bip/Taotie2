@@ -886,6 +886,50 @@ fn generator_catalog_compose_and_save() {
     assert!(cat.java_loader_codecs.is_empty());
     assert!(cat.processors.iter().any(|p| p == "jsp_escapes"));
     assert!(cat.c2_profiles.iter().any(|p| p == "default_json"));
+    assert!(cat
+        .nodejs_c2_profiles
+        .iter()
+        .any(|p| p == "default_json"));
+    assert!(cat
+        .nodejs_c2_profiles
+        .iter()
+        .any(|p| p == "biz_oa_attachment_upload"));
+    assert!(cat
+        .nodejs_c2_profiles
+        .iter()
+        .any(|p| p == "biz_login_aes_hex"));
+    for bad in [
+        "pdfstream_stego",
+        "pngidat_stego",
+        "gifdata_stego",
+        "biz_report_pdf",
+        "biz_media_gif",
+        "biz_soap_order_xml",
+    ] {
+        assert!(
+            !cat.nodejs_c2_profiles.iter().any(|p| p == bad),
+            "Node.js profile list must hide {bad}"
+        );
+    }
+    let mut node_vars = BTreeMap::new();
+    node_vars.insert("key".to_string(), "test-key".to_string());
+    node_vars.insert("pass".to_string(), "test-pass".to_string());
+    let err = handle
+        .generate_payload(GeneratePayloadRequest {
+            template: "wsnext/nodejs/payload.tpl".to_string(),
+            codec: Some("xor".to_string()),
+            c2_profile: Some("biz_soap_order_xml".to_string()),
+            obfuscate: false,
+            csharp_obfuscate: None,
+            processor: None,
+            filename: Some("server.js".to_string()),
+            vars: node_vars,
+            replacements: Vec::new(),
+        })
+        .wait_blocking()
+        .expect_err("Node.js + xml profile must be rejected");
+    let msg = err.to_string();
+    assert!(msg.contains("does not support chain step") && msg.contains("xml"), "{msg}");
 
     // Built-in stego samples must look like business traffic: no password bind-key leak,
     // and real response Content-Types for PDF/PNG/GIF.

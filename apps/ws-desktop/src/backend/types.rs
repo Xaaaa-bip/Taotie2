@@ -364,6 +364,9 @@ pub struct GeneratorCatalog {
     pub processors: Vec<String>,
     /// C2 profile names (stored + built-in samples) available for payload binding.
     pub c2_profiles: Vec<String>,
+    /// Subset of `c2_profiles` compatible with the Node.js payload template.
+    #[serde(default)]
+    pub nodejs_c2_profiles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

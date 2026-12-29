@@ -7,6 +7,7 @@ use ws_core::model::{RuntimeKind, ShellProfile};
 
 use crate::dotnet::DotnetWsDriver;
 use crate::json_driver::JsonDriver;
+use crate::node::NodeJsDriver;
 use crate::traits::RuntimeDriver;
 use crate::wsnp::WsDriver;
 
@@ -75,6 +76,7 @@ impl DriverRegistry {
             DriverKind::Wsnp => match runtime {
                 RuntimeKind::NetCore => Arc::new(DotnetWsDriver::netcore()),
                 RuntimeKind::NetFramework | RuntimeKind::Aspx => Arc::new(DotnetWsDriver::new()),
+                RuntimeKind::NodeJs => Arc::new(NodeJsDriver::new()),
                 _ => Arc::new(WsDriver::new()),
             },
             DriverKind::Json => Arc::new(JsonDriver),
@@ -95,6 +97,12 @@ impl DriverRegistry {
     }
 
     pub fn driver_for_profile(&self, profile: &ShellProfile) -> Arc<dyn RuntimeDriver> {
+        if ws_core::model::is_sqlserver_database_url(&profile.url) {
+            return Arc::new(DotnetWsDriver::new());
+        }
+        if ws_core::model::is_oracle_database_url(&profile.url) {
+            return Arc::new(WsDriver::new());
+        }
         let kind = select_driver_kind(profile);
         self.driver_by_kind(kind, profile.runtime)
     }

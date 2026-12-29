@@ -229,7 +229,13 @@ impl WorkbenchNavMemory {
             TopWorkbenchGroup::TaskManager => WorkbenchTab::TaskManager,
             TopWorkbenchGroup::PostExHub => self
                 .last_postex
-                .unwrap_or_else(|| postex_items_for_runtime(runtime_lower)[0].0),
+                .filter(|tab| postex_items_for_runtime(runtime_lower).iter().any(|(t, _)| t == tab))
+                .or_else(|| {
+                    postex_items_for_runtime(runtime_lower)
+                        .first()
+                        .map(|(tab, _)| *tab)
+                })
+                .unwrap_or(WorkbenchTab::BaseInfo),
             TopWorkbenchGroup::AuditAndNote => self.last_audit_note,
         }
     }
@@ -341,7 +347,11 @@ pub fn render(
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
                     ui.horizontal(|ui| {
+                        let has_postex = !postex_items_for_runtime(&runtime_lower).is_empty();
                         for &group in TopWorkbenchGroup::ALL {
+                            if group == TopWorkbenchGroup::PostExHub && !has_postex {
+                                continue;
+                            }
                             if wb_border_card_tab(
                                 ui,
                                 &palette,
@@ -762,6 +772,17 @@ fn render_postex_hub(
     let mut items = postex_items_for_runtime(runtime_lower);
     if crate::ui::plugins::external::available_for_target(state, shell_id) {
         items.push((WorkbenchTab::ExternalTools, "外部插件"));
+    }
+    if items.is_empty() {
+        let _ = centered_empty_state(
+            ui,
+            &palette,
+            Some(IconKind::Info),
+            "当前运行时没有后渗透插件",
+            "Node.js 运行时仅支持基础管理模块（命令执行、文件管理、进程管理、交互终端、端口扫描、数据库、压缩包）。",
+            None,
+        );
+        return;
     }
     let primary_count = 6usize.min(items.len());
 

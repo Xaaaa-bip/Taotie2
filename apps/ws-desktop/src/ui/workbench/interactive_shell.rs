@@ -92,6 +92,13 @@ pub(crate) struct AnsiSpan {
     pub(crate) color: Option<AnsiColor>,
 }
 
+/// Windows paths in shell prompts are case-insensitive: cmd.exe may render
+/// `C:\Windows\System32>` while the runtime reports `C:\Windows\system32> `.
+fn ends_with_ignore_ascii_case(text: &str, suffix: &str) -> bool {
+    text.len() >= suffix.len()
+        && text.as_bytes()[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix.as_bytes())
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TerminalSessionBuffer {
     clean_text: String,
@@ -122,7 +129,7 @@ impl TerminalSessionBuffer {
         self.pending_esc.clear();
     }
 
-    fn push_clean_chunk(&mut self, chunk: &str, color: Option<AnsiColor>) {
+    fn push_clean_plain(&mut self, chunk: &str, color: Option<AnsiColor>) {
         if chunk.is_empty() {
             return;
         }
@@ -137,6 +144,51 @@ impl TerminalSessionBuffer {
             }
         }
         self.spans.push(AnsiSpan { start, end, color });
+    }
+
+    fn backspace_clean(&mut self) {
+        let Some(last) = self.clean_text.chars().next_back() else {
+            return;
+        };
+        // Backspace never erases across a line break.
+        if last == '\n' || last == '\r' {
+            return;
+        }
+        let new_len = self.clean_text.len() - last.len_utf8();
+        self.clean_text.truncate(new_len);
+        let mut trimmed = Vec::with_capacity(self.spans.len());
+        for span in &self.spans {
+            if span.start >= new_len {
+                continue;
+            }
+            let new_end = span.end.min(new_len);
+            if span.start < new_end {
+                trimmed.push(AnsiSpan {
+                    start: span.start,
+                    end: new_end,
+                    color: span.color,
+                });
+            }
+        }
+        self.spans = trimmed;
+    }
+
+    fn push_clean_chunk(&mut self, chunk: &str, color: Option<AnsiColor>) {
+        if chunk.is_empty() {
+            return;
+        }
+        if chunk.as_bytes().contains(&0x08) {
+            let mut parts = chunk.split('\x08');
+            if let Some(first) = parts.next() {
+                self.push_clean_plain(first, color);
+            }
+            for part in parts {
+                self.backspace_clean();
+                self.push_clean_plain(part, color);
+            }
+            return;
+        }
+        self.push_clean_plain(chunk, color);
     }
 
     pub(crate) fn append_output(&mut self, raw: &str) {
@@ -172,7 +224,9 @@ impl TerminalSessionBuffer {
         // Strip up to two duplicate prompts at the tail (older runtimes may echo them).
         for _ in 0..2 {
             let trimmed_len = self.clean_text.trim_end_matches([' ', '\t', '\r']).len();
-            if trimmed_len >= p.len() && self.clean_text[..trimmed_len].ends_with(p) {
+            if trimmed_len >= p.len()
+                && ends_with_ignore_ascii_case(&self.clean_text[..trimmed_len], p)
+            {
                 let cut = trimmed_len - p.len();
                 self.clean_text.truncate(cut);
                 let mut trimmed = Vec::with_capacity(self.spans.len());
@@ -865,7 +919,7 @@ impl InteractiveShellState {
         if !clean.is_empty()
             && !clean.ends_with('\n')
             && !prompt.is_empty()
-            && last_line.trim_end().ends_with(prompt)
+            && ends_with_ignore_ascii_case(last_line.trim_end(), prompt)
         {
             buf.append_output(&format!(
                 " {cmd}
@@ -1953,6 +2007,61 @@ mod tests {
     use super::*;
     use crate::backend::{BackendHandle, PublicShellProfile, ShellProfile};
     use crate::ui::theme::ThemeMode;
+
+    #[test]
+    fn windows_prompt_strip_and_echo_match_ignore_ascii_case() {
+        let prompt = "C:\\Windows\\system32> ";
+        let mut st = InteractiveShellState {
+            active_terminal_id: Some("win-sess".to_string()),
+            prompt: prompt.to_string(),
+            ..Default::default()
+        };
+        st.append_status_line_for("win-sess", "[已启动会话]");
+        st.echo_local_command("win-sess", prompt, "whoami");
+        assert_eq!(
+            st.buffer_for("win-sess").unwrap().clean_text(),
+            "[已启动会话]\nC:\\Windows\\system32> whoami\n"
+        );
+
+        // cmd.exe renders the path with different casing than the runtime prompt.
+        st.apply_poll(TerminalPollResult {
+            terminal_id: "win-sess".to_string(),
+            output: "\r\nnt service\\mssql$sqlexpress\r\n\r\nC:\\Windows\\System32>".to_string(),
+            cursor: 64,
+            running: true,
+            exit_code: None,
+            prompt: prompt.to_string(),
+            closed: false,
+        });
+        let text = st.buffer_for("win-sess").unwrap().clean_text();
+        assert_eq!(
+            text,
+            "[已启动会话]\nC:\\Windows\\system32> whoami\n\nnt service\\mssql$sqlexpress\n\n"
+        );
+        assert!(!text.ends_with("C:\\Windows\\System32>"));
+        assert!(!text.ends_with("C:\\Windows\\system32>"));
+
+        // A trailing prompt that was not stripped (e.g. after switching runtime)
+        // still gets the locally echoed command appended on the same line.
+        let mut echo = TerminalSessionBuffer::default();
+        echo.append_output("hello\r\nC:\\Windows\\System32>");
+        let mut st2 = InteractiveShellState {
+            active_terminal_id: Some("win-sess-2".to_string()),
+            ..Default::default()
+        };
+        st2.session_buffers.insert("win-sess-2".to_string(), echo);
+        st2.echo_local_command("win-sess-2", prompt, "dir");
+        assert_eq!(
+            st2.buffer_for("win-sess-2").unwrap().clean_text(),
+            "hello\nC:\\Windows\\System32> dir\n"
+        );
+
+        // cmd.exe with PROMPT=$h emits `\b \b` as an invisible prompt; backspace
+        // must erase the overwrite space without crossing line breaks.
+        let mut hidden = TerminalSessionBuffer::default();
+        hidden.append_output("\u{8} \u{8}HI\r\n\r\n\u{8} \u{8}");
+        assert_eq!(hidden.clean_text(), "HI\n\n");
+    }
 
     #[test]
     fn interactive_shell_ansi_strip_equal_len_and_isolated_session_buffers_and_prompt_visible() {

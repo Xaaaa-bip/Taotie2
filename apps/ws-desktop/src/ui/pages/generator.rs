@@ -56,6 +56,7 @@ enum TemplateLanguage {
     Java,
     CSharp,
     NetCore,
+    NodeJs,
 }
 
 impl TemplateLanguage {
@@ -63,6 +64,7 @@ impl TemplateLanguage {
         TemplateLanguage::Java,
         TemplateLanguage::CSharp,
         TemplateLanguage::NetCore,
+        TemplateLanguage::NodeJs,
     ];
 
     fn family(self) -> &'static ws_family::FamilySpec {
@@ -74,6 +76,7 @@ impl TemplateLanguage {
             TemplateLanguage::Java => ws_family::FamilyId::Java,
             TemplateLanguage::CSharp => ws_family::FamilyId::CSharp,
             TemplateLanguage::NetCore => ws_family::FamilyId::NetCore,
+            TemplateLanguage::NodeJs => ws_family::FamilyId::NodeJs,
         }
     }
 
@@ -82,6 +85,7 @@ impl TemplateLanguage {
             ws_family::FamilyId::Java => TemplateLanguage::Java,
             ws_family::FamilyId::CSharp => TemplateLanguage::CSharp,
             ws_family::FamilyId::NetCore => TemplateLanguage::NetCore,
+            ws_family::FamilyId::NodeJs => TemplateLanguage::NodeJs,
         }
     }
 
@@ -213,6 +217,7 @@ fn template_sort_key(tpl: &str) -> (String, u8, String) {
 pub(crate) const SELF_DEVELOPED_TEMPLATE: &str = "wsnext/java/payload.tpl";
 pub(crate) const SELF_DEVELOPED_CSHARP_TEMPLATE: &str = "wsnext/csharp/payload.tpl";
 pub(crate) const SELF_DEVELOPED_NETCORE_TEMPLATE: &str = "wsnext/net_core/payload.tpl";
+pub(crate) const SELF_DEVELOPED_NODEJS_TEMPLATE: &str = "wsnext/nodejs/payload.tpl";
 
 /// Self-developed JSP obfuscation modes exposed in the generator.
 pub(crate) const JSP_OBFUSCATION_OPTIONS: &[(&str, &str)] = &[
@@ -370,6 +375,7 @@ fn first_template_for_category(
         let preferred = match lang {
             TemplateLanguage::CSharp => SELF_DEVELOPED_CSHARP_TEMPLATE,
             TemplateLanguage::NetCore => SELF_DEVELOPED_NETCORE_TEMPLATE,
+            TemplateLanguage::NodeJs => SELF_DEVELOPED_NODEJS_TEMPLATE,
             TemplateLanguage::Java => SELF_DEVELOPED_TEMPLATE,
         };
         if lang.matches(preferred) && catalog.templates.iter().any(|t| t == preferred) {
@@ -749,17 +755,13 @@ fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
                     .unwrap_or_default();
                 let need_select = page.selected_template.is_empty()
                     || !cat.templates.contains(&page.selected_template);
-                if !cat.c2_profiles.is_empty()
-                    && (page.selected_c2_profile.is_empty()
-                        || !cat.c2_profiles.contains(&page.selected_c2_profile))
-                {
-                    page.selected_c2_profile = cat.c2_profiles[0].clone();
-                }
                 page.filtered_processors = cat.processors.clone();
                 page.catalog = Some(cat);
                 if need_select && !default_tpl.is_empty() {
                     select_template(state, page, default_tpl);
                 }
+                let current_tpl = page.selected_template.clone();
+                sync_c2_profile_for_template(page, &current_tpl);
             }
             Err(e) => {
                 page.catalog_error = Some(e.to_string());
@@ -838,6 +840,8 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
     }
     let is_self_developed = tpl == SELF_DEVELOPED_TEMPLATE
         || tpl == SELF_DEVELOPED_CSHARP_TEMPLATE
+        || tpl == SELF_DEVELOPED_NETCORE_TEMPLATE
+        || tpl == SELF_DEVELOPED_NODEJS_TEMPLATE
         || tpl.starts_with("wsnext/");
     if is_memshell_template(&tpl) {
         sync_memshell_output(page);
@@ -884,6 +888,7 @@ fn select_template(state: &mut DesktopAppState, page: &mut GeneratorPageState, t
     }
 
     sync_processors_for_filename(state, page);
+    sync_c2_profile_for_template(page, &tpl);
     page.pending_tpl_source = Some(state.backend.get_template_source(&tpl));
     fetch_decode_source(state, page);
 }
@@ -903,6 +908,28 @@ fn fetch_decode_source(state: &mut DesktopAppState, page: &mut GeneratorPageStat
         if exists {
             page.pending_decode_source = Some(state.backend.get_template_source(decode_key));
         }
+    }
+}
+
+/// C2 profiles usable for the given template language. Node.js hides profiles
+/// containing chain steps the Node payload template cannot implement.
+fn available_c2_profiles(catalog: Option<&GeneratorCatalog>, tpl: &str) -> Vec<String> {
+    let Some(cat) = catalog else {
+        return Vec::new();
+    };
+    if template_language(tpl) == Some(TemplateLanguage::NodeJs) {
+        cat.nodejs_c2_profiles.clone()
+    } else {
+        cat.c2_profiles.clone()
+    }
+}
+
+fn sync_c2_profile_for_template(page: &mut GeneratorPageState, tpl: &str) {
+    let profiles = available_c2_profiles(page.catalog.as_ref(), tpl);
+    if profiles.is_empty() {
+        page.selected_c2_profile.clear();
+    } else if !profiles.contains(&page.selected_c2_profile) {
+        page.selected_c2_profile = profiles[0].clone();
     }
 }
 
@@ -1394,7 +1421,8 @@ fn render_generator_params(
                 Some(TemplateLanguage::Java) => (0u8, "Java"),
                 Some(TemplateLanguage::CSharp) => (1u8, "C#"),
                 Some(TemplateLanguage::NetCore) => (2u8, ".NET Core"),
-                _ => (3u8, "其他"),
+                Some(TemplateLanguage::NodeJs) => (3u8, "Node.js"),
+                _ => (4u8, "其他"),
             };
             let key = format!("{lang_label} · {root}");
             grouped.entry((rank, key)).or_default().push(tpl.clone());
@@ -1574,18 +1602,27 @@ fn render_generator_params(
 
         // 流量配置
         field_label(ui, palette, "流量配置", false, false);
-        let profiles = page
+        let all_profiles = page
             .catalog
             .as_ref()
             .map(|c| c.c2_profiles.clone())
             .unwrap_or_default();
+        let profiles = available_c2_profiles(page.catalog.as_ref(), &page.selected_template);
+        if !profiles.is_empty() && !profiles.contains(&page.selected_c2_profile) {
+            page.selected_c2_profile = profiles[0].clone();
+            page.mark_params_dirty();
+        }
         if profiles.is_empty() {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
-                    RichText::new("暂无 C2Profile，请先配置")
-                        .size(metrics::FONT_SM)
-                        .color(palette.text_muted),
+                    RichText::new(if all_profiles.is_empty() {
+                        "暂无 C2Profile，请先配置"
+                    } else {
+                        "当前模板没有可用的流量配置"
+                    })
+                    .size(metrics::FONT_SM)
+                    .color(palette.text_muted),
                 );
                 if secondary_button(ui, palette, "去配置")
                     .on_hover_text("打开「流量配置」窗口新建或保存流量配置")
@@ -1605,12 +1642,26 @@ fn render_generator_params(
                 .selected_text(RichText::new(sel_label).monospace().size(metrics::FONT_SM))
                 .width(field_w)
                 .show_ui(ui, |ui| {
-                    for name in profiles {
-                        ui.selectable_value(&mut page.selected_c2_profile, name.clone(), name);
+                    for name in &profiles {
+                        ui.selectable_value(
+                            &mut page.selected_c2_profile,
+                            name.clone(),
+                            name,
+                        );
                     }
                 });
             if page.selected_c2_profile != prev_profile {
                 page.mark_params_dirty();
+            }
+            if template_language(&page.selected_template) == Some(TemplateLanguage::NodeJs)
+                && profiles.len() < all_profiles.len()
+            {
+                let hidden = all_profiles.len() - profiles.len();
+                ui.label(
+                    RichText::new(format!("已隐藏 {hidden} 个 Node.js 不支持的流量模板"))
+                        .size(metrics::FONT_XS)
+                        .color(palette.text_muted),
+                );
             }
         }
     });
@@ -2636,6 +2687,7 @@ mod tests {
             java_loader_codecs: Vec::new(),
             processors: vec!["none".to_string()],
             c2_profiles: vec!["default_json".to_string()],
+            nodejs_c2_profiles: vec!["default_json".to_string()],
         };
         assert_eq!(
             first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::Java)
@@ -2666,6 +2718,10 @@ mod tests {
             template_language("custom/Pages/Index.cshtml"),
             Some(TemplateLanguage::NetCore)
         );
+        assert_eq!(
+            template_language("wsnext/nodejs/payload.tpl"),
+            Some(TemplateLanguage::NodeJs)
+        );
         assert_eq!(template_language("custom/anything.tpl"), None);
 
         assert_eq!(TemplateLanguage::Java.file_types(), &["jsp", "jspx"]);
@@ -2692,6 +2748,7 @@ mod tests {
             java_loader_codecs: vec![],
             processors: vec!["none".to_string()],
             c2_profiles: Vec::new(),
+            nodejs_c2_profiles: Vec::new(),
         };
         assert_eq!(
             first_template_for_category(&cat, TemplateCategory::Shell, TemplateLanguage::CSharp)
@@ -2798,6 +2855,7 @@ mod tests {
             java_loader_codecs: vec![],
             processors: vec!["none".to_string()],
             c2_profiles: Vec::new(),
+            nodejs_c2_profiles: Vec::new(),
         };
         page.catalog = Some(cat);
         page.selected_template = "custom/java/server.tpl".to_string();
@@ -2824,6 +2882,7 @@ mod tests {
             java_loader_codecs: vec![],
             processors: vec!["none".to_string()],
             c2_profiles: Vec::new(),
+            nodejs_c2_profiles: Vec::new(),
         };
         assert_eq!(
             template_decode_codecs(Some(&cat), "custom/java/server.tpl"),
@@ -2860,6 +2919,7 @@ mod tests {
                 java_loader_codecs: vec![],
                 processors: vec!["none".to_string()],
                 c2_profiles: Vec::new(),
+                nodejs_c2_profiles: Vec::new(),
             }),
             ..Default::default()
         };
@@ -2874,6 +2934,48 @@ mod tests {
             page.selected_template == "custom/java/server.tpl"
                 || page.selected_template == SELF_DEVELOPED_TEMPLATE
         );
+    }
+
+    #[test]
+    fn nodejs_template_filters_unsupported_c2_profiles() {
+        let cat = GeneratorCatalog {
+            templates: vec![
+                SELF_DEVELOPED_TEMPLATE.to_string(),
+                SELF_DEVELOPED_NODEJS_TEMPLATE.to_string(),
+            ],
+            codecs: vec!["xor".to_string()],
+            java_loader_codecs: Vec::new(),
+            processors: vec!["none".to_string()],
+            c2_profiles: vec![
+                "pdfstream_stego".to_string(),
+                "default_json".to_string(),
+                "biz_oa_attachment_upload".to_string(),
+            ],
+            nodejs_c2_profiles: vec![
+                "default_json".to_string(),
+                "biz_oa_attachment_upload".to_string(),
+            ],
+        };
+        assert_eq!(
+            available_c2_profiles(
+                Some(&cat),
+                SELF_DEVELOPED_NODEJS_TEMPLATE
+            ),
+            vec!["default_json", "biz_oa_attachment_upload"]
+        );
+        assert_eq!(
+            available_c2_profiles(Some(&cat), SELF_DEVELOPED_TEMPLATE).len(),
+            3
+        );
+        let mut page = GeneratorPageState {
+            selected_c2_profile: "pdfstream_stego".to_string(),
+            catalog: Some(cat),
+            ..Default::default()
+        };
+        sync_c2_profile_for_template(&mut page, SELF_DEVELOPED_NODEJS_TEMPLATE);
+        assert_eq!(page.selected_c2_profile, "default_json");
+        sync_c2_profile_for_template(&mut page, SELF_DEVELOPED_TEMPLATE);
+        assert_eq!(page.selected_c2_profile, "default_json");
     }
 
     #[test]

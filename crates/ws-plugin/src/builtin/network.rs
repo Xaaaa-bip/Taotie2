@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use ws_core::model::RuntimeKind;
 use ws_core::{Result, WsError};
 use ws_shell::{Operation, OperationResult};
 
@@ -324,6 +325,77 @@ impl Plugin for NetworkPortScanPlugin {
         let ports = parse_ports(&ports_spec)?;
         let timeout_ms = param_timeout_ms(&params, DEFAULT_SCAN_TIMEOUT_MS)?;
 
+        // Node.js payloads implement a native concurrent `portscan` module instead of
+        // the JVM/C# `tcp_proxy` module used by other runtimes.
+        if ctx.session.client.profile.runtime == RuntimeKind::NodeJs {
+            let params_json = json!({
+                "method": "scan",
+                "args": {
+                    "host": host,
+                    "ports": ports_spec,
+                    "timeoutMs": timeout_ms,
+                }
+            })
+            .to_string();
+            let res = ctx
+                .exec(Operation::ModuleInvoke {
+                    module: "portscan".into(),
+                    params_json,
+                })
+                .await?;
+            let data = match res {
+                OperationResult::Json { json } => serde_json::from_str::<Value>(&json)?,
+                other => {
+                    return Err(WsError::Session(format!(
+                        "unexpected portscan result: {other:?}"
+                    )))
+                }
+            };
+            if data.get("success").and_then(Value::as_bool) == Some(false) {
+                return Ok(PluginOutput::Json(data));
+            }
+            let raw_rows = data
+                .get("results")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut open_ports: Vec<u16> = Vec::new();
+            let mut open_rows: Vec<Value> = Vec::new();
+            for row in raw_rows {
+                if let Some(port) = row.get("port").and_then(Value::as_u64) {
+                    let port = port as u16;
+                    if !open_ports.contains(&port) {
+                        open_ports.push(port);
+                        let mut normalized = row;
+                        normalized["open"] = Value::Bool(true);
+                        open_rows.push(normalized);
+                    }
+                }
+            }
+            let mut closed_ports = Vec::new();
+            let mut results: Vec<Value> = Vec::new();
+            for port in &ports {
+                if open_ports.contains(port) {
+                    if let Some(row) = open_rows
+                        .iter()
+                        .find(|r| r.get("port").and_then(Value::as_u64) == Some(u64::from(*port)))
+                    {
+                        results.push(row.clone());
+                    }
+                } else {
+                    closed_ports.push(*port);
+                    results.push(json!({ "port": port, "open": false }));
+                }
+            }
+            task.progress(1, Some(1), "done");
+            return Ok(PluginOutput::Json(json!({
+                "host": host,
+                "open": open_ports,
+                "closed": closed_ports,
+                "results": results,
+            })));
+        }
+
         let total = ports.len() as u64;
         let mut open = Vec::new();
         let mut closed = Vec::new();
@@ -410,6 +482,59 @@ impl Plugin for NetworkTcpProbePlugin {
         let host = param_host(&params)?;
         let port = param_port(&params, "port")?;
         let timeout_ms = param_timeout_ms(&params, DEFAULT_PROBE_TIMEOUT_MS)?;
+
+        if ctx.session.client.profile.runtime == RuntimeKind::NodeJs {
+            let params_json = json!({
+                "method": "scan",
+                "args": {
+                    "host": host,
+                    "ports": format!("{port}"),
+                    "timeoutMs": timeout_ms,
+                    "threads": 1,
+                }
+            })
+            .to_string();
+            let res = ctx
+                .exec(Operation::ModuleInvoke {
+                    module: "portscan".into(),
+                    params_json,
+                })
+                .await?;
+            let data = match res {
+                OperationResult::Json { json } => serde_json::from_str::<Value>(&json)?,
+                other => {
+                    return Err(WsError::Session(format!(
+                        "unexpected tcp probe result: {other:?}"
+                    )))
+                }
+            };
+            let ok = data.get("success").and_then(Value::as_bool) != Some(false)
+                && data
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .is_some_and(|rows| !rows.is_empty());
+            let mut out = json!({ "ok": ok, "host": host, "port": port });
+            if ok {
+                if let Some(first) = data
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .and_then(|rows| rows.first())
+                {
+                    if let Some(latency) = first.get("latencyMs") {
+                        out["latencyMs"] = latency.clone();
+                    }
+                }
+            } else if let Some(err) = data
+                .get("error")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                out["error"] = Value::String(err.to_string());
+            } else {
+                out["error"] = Value::String("connection refused or timed out".to_string());
+            }
+            return Ok(PluginOutput::Json(out));
+        }
 
         let outcome = probe_tcp_port(ctx, &host, port, timeout_ms).await;
         let mut out = json!({ "ok": outcome.ok });

@@ -48,6 +48,7 @@ pub fn family_ui_plugins(family: ws_family::FamilyId) -> &'static [ToolUiPlugin]
         ws_family::FamilyId::Java => java::PLUGINS,
         ws_family::FamilyId::CSharp => csharp::PLUGINS,
         ws_family::FamilyId::NetCore => netcore::PLUGINS,
+        ws_family::FamilyId::NodeJs => &[],
     }
 }
 

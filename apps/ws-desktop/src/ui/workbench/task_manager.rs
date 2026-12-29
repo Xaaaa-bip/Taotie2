@@ -752,8 +752,22 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                     }
                     st.raw_output = pretty_json(&v);
                     st.pending_kill = None;
-                    toast_ok = Some("已发送结束进程请求".to_string());
-                    do_refresh = true;
+                    if v.get("success").and_then(serde_json::Value::as_bool) == Some(false) {
+                        let detail = v
+                            .get("error")
+                            .and_then(serde_json::Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| {
+                                v.get("output")
+                                    .and_then(serde_json::Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                            })
+                            .unwrap_or("系统拒绝结束该进程");
+                        toast_err = Some(format!("结束进程失败: {}", detail.trim()));
+                    } else {
+                        toast_ok = Some("已发送结束进程请求".to_string());
+                        do_refresh = true;
+                    }
                 }
                 Err(e) => toast_err = Some(format!("结束进程失败: {e}")),
             }
@@ -836,16 +850,17 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                 .selected_text(module_display_label(&st.module_name))
                 .width(150.0)
                 .show_ui(ui, |ui| {
-                    let module_choices: &[&str] = if runtime == Some(RuntimeKind::NetCore) {
-                        &["taskmanager"]
-                    } else {
-                        &[
-                            "taskmanager",
-                            "taskmanager_win_x64",
-                            "taskmanager_linux",
-                            "taskmanager_win_x86",
-                        ]
-                    };
+                    let module_choices: &[&str] =
+                        if matches!(runtime, Some(RuntimeKind::NetCore | RuntimeKind::NodeJs)) {
+                            &["taskmanager"]
+                        } else {
+                            &[
+                                "taskmanager",
+                                "taskmanager_win_x64",
+                                "taskmanager_linux",
+                                "taskmanager_win_x86",
+                            ]
+                        };
                     for m in module_choices {
                         if ui
                             .selectable_value(
