@@ -36,6 +36,64 @@ use crate::ui::workbench::common::{
     wb_table_cell_bg_hover, workbench_table_frame, SplitPaneSpec,
 };
 
+const BINARY_HEX_PREVIEW_BYTES: usize = 4096;
+const BINARY_HEX_FULL_MAX_BYTES: usize = 256 * 1024;
+
+fn format_binary_preview(bytes: &[u8], total_size: usize, full: bool) -> String {
+    let limit = if full {
+        BINARY_HEX_FULL_MAX_BYTES
+    } else {
+        BINARY_HEX_PREVIEW_BYTES
+    };
+    let shown = bytes.len().min(limit);
+    let mut out = String::with_capacity(shown * 4 + 160);
+    out.push_str(&format!(
+        "[二进制文件: {}]\n",
+        format_bytes(total_size as u64)
+    ));
+    if bytes.len() < total_size {
+        out.push_str(&format!(
+            "仅读取前 {}（文件总大小 {}）\n",
+            format_bytes(bytes.len() as u64),
+            format_bytes(total_size as u64)
+        ));
+    }
+    out.push_str(&format!(
+        "\n十六进制（显示 {} 字节）:\n\n",
+        format_bytes(shown as u64)
+    ));
+    for (row, chunk) in bytes[..shown].chunks(16).enumerate() {
+        out.push_str(&format!("{:08x}  ", row * 16));
+        for i in 0..16 {
+            if i < chunk.len() {
+                out.push_str(&format!("{:02x} ", chunk[i]));
+            } else {
+                out.push_str("   ");
+            }
+            if i == 7 {
+                out.push(' ');
+            }
+        }
+        out.push_str(" |");
+        for &b in chunk {
+            out.push(if (0x20..=0x7e).contains(&b) {
+                b as char
+            } else {
+                '.'
+            });
+        }
+        out.push_str("|\n");
+    }
+    if shown < bytes.len() {
+        out.push_str(&format!(
+            "\n... 未显示剩余 {}（当前预览上限 {}）\n",
+            format_bytes((bytes.len() - shown) as u64),
+            format_bytes(limit as u64)
+        ));
+    }
+    out
+}
+
 const FM_FOOTER_H: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +288,7 @@ struct FileManagerState {
     preview_text: String,
     preview_raw_bytes: Vec<u8>,
     preview_is_binary: bool,
+    preview_hex_full: bool,
     preview_truncated: bool,
     preview_size: usize,
     preview_dirty: bool,
@@ -294,6 +353,7 @@ impl Default for FileManagerState {
             preview_text: String::new(),
             preview_raw_bytes: Vec::new(),
             preview_is_binary: false,
+            preview_hex_full: false,
             preview_truncated: false,
             preview_size: 0,
             preview_dirty: false,
@@ -331,6 +391,7 @@ impl FileManagerState {
         self.preview_text.clear();
         self.preview_raw_bytes.clear();
         self.preview_is_binary = false;
+        self.preview_hex_full = false;
         self.preview_truncated = false;
         self.preview_size = 0;
         self.preview_dirty = false;
@@ -775,16 +836,11 @@ pub fn render(ui: &mut Ui, shell_id: &str, state: &mut DesktopAppState) {
                         st.preview_text = text;
                     } else {
                         st.preview_is_binary = true;
-                        let preview_hex: String = st
-                            .preview_raw_bytes
-                            .iter()
-                            .take(256)
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<Vec<_>>()
-                            .join(" ");
-                        st.preview_text = format!(
-                            "[二进制文件: {}]\n\n前 256 字节十六进制:\n{preview_hex}",
-                            format_bytes(file.size as u64)
+                        st.preview_hex_full = false;
+                        st.preview_text = format_binary_preview(
+                            &st.preview_raw_bytes,
+                            file.size,
+                            st.preview_hex_full,
                         );
                     }
                 }
@@ -3324,6 +3380,24 @@ fn render_inline_editor(ui: &mut Ui, frame: &mut FmFrameCtx<'_>) {
 
             if st.preview_is_binary {
                 status_badge(ui, &palette, "二进制只读", BadgeTone::Neutral);
+                if st.preview_raw_bytes.len() > BINARY_HEX_PREVIEW_BYTES {
+                    let label = if st.preview_hex_full {
+                        "仅显示前 4 KB"
+                    } else {
+                        "显示全部十六进制"
+                    };
+                    if secondary_button(ui, &palette, label)
+                        .on_hover_text("切换二进制十六进制预览范围")
+                        .clicked()
+                    {
+                        st.preview_hex_full = !st.preview_hex_full;
+                        st.preview_text = format_binary_preview(
+                            &st.preview_raw_bytes,
+                            st.preview_size,
+                            st.preview_hex_full,
+                        );
+                    }
+                }
             } else if st.preview_truncated {
                 status_badge(ui, &palette, "仅读取前 5 MB（只读）", BadgeTone::Warning);
             } else if st.preview_dirty {

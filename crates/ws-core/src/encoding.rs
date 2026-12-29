@@ -83,6 +83,25 @@ pub fn sniff_text_encoding(bytes: &[u8], preferred: TextEncoding) -> Option<Text
             preferred
         });
     }
+    // UTF-16 BOM text contains NUL bytes for ASCII characters; detect it before the
+    // binary NUL/control-char heuristics. `decode_text(Auto)` already strips the BOM.
+    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        let (cow, _, had_errors) = if bytes.starts_with(&[0xFF, 0xFE]) {
+            encoding_rs::UTF_16LE.decode(&bytes[2..])
+        } else {
+            encoding_rs::UTF_16BE.decode(&bytes[2..])
+        };
+        let text = cow.into_owned();
+        let total = text.chars().count();
+        let ctrl = text
+            .chars()
+            .filter(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            .count();
+        if !had_errors && !text.contains('\u{FFFD}') && (total == 0 || ctrl * 100 <= total) {
+            return Some(TextEncoding::Auto);
+        }
+        return None;
+    }
     let sample = &bytes[..bytes.len().min(8192)];
     if sample.contains(&0) {
         return None;
@@ -146,6 +165,31 @@ mod tests {
         assert_eq!(take_base64_from("QUJD</x>"), "QUJD");
         assert_eq!(take_base64_from("YWJjZA==</x>"), "YWJjZA==");
         assert_eq!(take_base64_from("data:xxx"), "data");
+    }
+
+    #[test]
+    fn utf16_bom_text_is_not_binary() {
+        let text = "hello 中文\r\nline2";
+        let mut le = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            le.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(
+            sniff_text_encoding(&le, TextEncoding::Auto),
+            Some(TextEncoding::Auto)
+        );
+        assert_eq!(decode_text(&le, TextEncoding::Auto), text);
+        let mut be = vec![0xFE, 0xFF];
+        for u in text.encode_utf16() {
+            be.extend_from_slice(&u.to_be_bytes());
+        }
+        assert_eq!(
+            sniff_text_encoding(&be, TextEncoding::Auto),
+            Some(TextEncoding::Auto)
+        );
+        assert_eq!(decode_text(&be, TextEncoding::Auto), text);
+        // Genuine binary data is still rejected.
+        assert!(sniff_text_encoding(&[0x4d, 0x5a, 0x00, 0x01, 0x02], TextEncoding::Auto).is_none());
     }
 
     #[test]
