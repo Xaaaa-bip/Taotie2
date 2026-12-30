@@ -573,6 +573,10 @@ impl DesktopApp {
                     self.state.open_page(page);
                 }
                 UiEvent::OpenTool(kind) => {
+                    let was_open = self.state.is_tool_window_open(kind);
+                    if kind == ToolWindowKind::Generator && !was_open {
+                        crate::ui::next::pages::generator::clear_generation_result(&mut self.state);
+                    }
                     self.state.open_tool(kind);
                 }
                 UiEvent::OpenWorkbench { shell_id, tab } => {

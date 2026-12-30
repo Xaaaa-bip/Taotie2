@@ -377,7 +377,7 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     if let Some(err) = page.error_message.clone() {
-        ui.row().fill().items_center().px(12).gap(8).children(|ui| {
+        ui.row().w_fill().items_center().px(12).gap(8).children(|ui| {
             ui.text(err.as_str()).text_sm().text_color(palette.danger);
             ui.spacer();
             if ui.button("关闭").outline().small().clicked() {

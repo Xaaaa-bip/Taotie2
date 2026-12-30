@@ -1055,7 +1055,7 @@ impl DesktopAppState {
         };
         Self {
             backend,
-            theme: ThemeMode::Dark,
+            theme: ThemeMode::Light,
             shells: Vec::new(),
             shell_states: BTreeMap::new(),
             selected_shell_id: None,

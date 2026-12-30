@@ -1,6 +1,8 @@
 //! cpui desktop UI: window shell, global pages, workbench, and shared components.
 
 pub mod app;
+pub mod code_editor;
+pub mod code_highlight;
 pub mod components;
 pub mod fonts;
 pub mod pages;

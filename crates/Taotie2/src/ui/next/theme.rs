@@ -32,8 +32,8 @@ pub mod metrics {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
-    #[default]
     Dark,
+    #[default]
     Light,
 }
 
@@ -58,8 +58,8 @@ impl ThemeMode {
 
     pub fn from_str_lossy(s: &str) -> Self {
         match s.trim().to_ascii_lowercase().as_str() {
-            "light" => ThemeMode::Light,
-            _ => ThemeMode::Dark,
+            "dark" => ThemeMode::Dark,
+            _ => ThemeMode::Light,
         }
     }
 

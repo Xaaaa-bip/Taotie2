@@ -621,26 +621,35 @@ pub fn render_window(ui: &mut Ui<'_>, state: &mut DesktopAppState, modal: &mut S
 /// Tab strip: db mode shows a single tab; the normal form shows 基础配置/请求与附加
 fn render_tabs(ui: &mut Ui<'_>, palette: &Palette, modal: &mut ShellFormModal) {
     let core_err = modal.tab_has_error(ShellFormTab::Core);
-    if modal.db_mode {
-        let opts = [(ShellFormTab::Core, "基础配置")];
-        ui.row().fill().items_center().children(|ui| {
-            ui.tabs(&mut modal.tab, &opts).line();
-            if modal.url_error.is_some() {
-                ui.row().size(4.0, 4.0).rounded_full().bg(palette.danger);
-            }
+    // Keep the tab strip a fixed height (cpui line tabs use the 32px control height);
+    // using `.fill()` here would make the row share the remaining window height and
+    // consume most of the dialog.
+    const TAB_STRIP_H: f32 = 32.0;
+    ui.column()
+        .w_fill()
+        .h(TAB_STRIP_H)
+        .bg(palette.bg_surface)
+        .px(10)
+        .children(|ui| {
+            ui.row().w_fill().h_fill().items_center().children(|ui| {
+                if modal.db_mode {
+                    let opts = [(ShellFormTab::Core, "基础配置")];
+                    ui.tabs(&mut modal.tab, &opts).line();
+                    if modal.url_error.is_some() {
+                        ui.row().size(4.0, 4.0).rounded_full().bg(palette.danger);
+                    }
+                } else {
+                    let opts = [
+                        (ShellFormTab::Core, "基础配置"),
+                        (ShellFormTab::Extra, "请求与附加"),
+                    ];
+                    ui.tabs(&mut modal.tab, &opts).line();
+                    if core_err {
+                        ui.row().size(4.0, 4.0).rounded_full().bg(palette.danger);
+                    }
+                }
+            });
         });
-    } else {
-        let opts = [
-            (ShellFormTab::Core, "基础配置"),
-            (ShellFormTab::Extra, "请求与附加"),
-        ];
-        ui.row().fill().items_center().children(|ui| {
-            ui.tabs(&mut modal.tab, &opts).line();
-            if core_err {
-                ui.row().size(4.0, 4.0).rounded_full().bg(palette.danger);
-            }
-        });
-    }
     // The line tabs already draw their underline; a full hairline right under the
     // strip matches the egui layout (hline immediately below the tab bar).
     components::hline(ui, palette);
@@ -1097,7 +1106,7 @@ fn render_core_form(
 /// Extra tab: 自定义请求头 / 环境变量 / 工作区笔记
 fn render_extra_form(ui: &mut Ui<'_>, palette: &Palette, modal: &mut ShellFormModal) {
     // 自定义请求头 + right-aligned 清空 / 默认请求头 buttons.
-    ui.row().fill().items_center().children(|ui| {
+    ui.row().w_fill().items_center().children(|ui| {
         ui.text("自定义请求头").text_sm().muted();
         ui.spacer();
         let has_headers = !modal.headers_text.trim().is_empty();

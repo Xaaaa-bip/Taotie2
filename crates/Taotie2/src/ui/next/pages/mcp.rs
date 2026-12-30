@@ -8,6 +8,8 @@ use cpui::{TableColumn, Ui};
 use crate::backend::{
     BackendHandle, McpClientConfigResult, McpMetadataSnapshot, McpToolInfo, PendingResult,
 };
+use crate::ui::next::code_editor;
+use crate::ui::next::code_highlight::CodeLang;
 use crate::ui::next::components::{self, BadgeTone};
 use crate::ui::next::state::{DesktopAppState, UiEvent};
 use crate::ui::next::theme::{metrics, Palette};
@@ -466,7 +468,7 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     if let Some(err) = page.error_message.clone() {
-        ui.row().fill().items_center().px(12).gap(8).children(|ui| {
+        ui.row().w_fill().items_center().px(12).gap(8).children(|ui| {
             ui.text(err.as_str()).text_sm().text_color(palette.danger);
             ui.spacer();
             if ui.button("关闭").outline().small().clicked() {
@@ -764,7 +766,7 @@ fn render_tool_inspector_pane(
         };
 
         // Tab strip: Schema / Call example + copy on the right.
-        ui.row().fill().items_center().gap(6).children(|ui| {
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
             let a = ui.button("参数 Schema");
             let a = if page.inspector_tab == InspectorCodeTab::Schema {
                 a.primary()
@@ -791,7 +793,7 @@ fn render_tool_inspector_pane(
         components::hline(ui, palette);
         ui.column().h(4).w_fill();
 
-        code_block(ui, palette, &code);
+        code_block(ui, palette, _id, &code, CodeLang::Json);
         let _ = do_copy_code;
         if do_copy_code {
             state.emit_event(UiEvent::CopyText(code.clone()));
@@ -1212,7 +1214,7 @@ fn render_config_right_pane(
         };
 
         // Tab strip.
-        ui.row().fill().items_center().gap(6).children(|ui| {
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
             let tabs: [(McpConfigCodeTab, &str); 5] = [
                 (McpConfigCodeTab::ClaudeCode, "Claude Code"),
                 (McpConfigCodeTab::Codex, "Codex"),
@@ -1251,7 +1253,12 @@ fn render_config_right_pane(
         components::hline(ui, palette);
         ui.column().h(4).w_fill();
 
-        code_block(ui, palette, &code);
+        let code_lang = match page.config_tab {
+            McpConfigCodeTab::Codex => CodeLang::CStyle,
+            McpConfigCodeTab::Yaml => CodeLang::Yaml,
+            _ => CodeLang::Json,
+        };
+        code_block(ui, palette, _id, &code, code_lang);
     });
 
     if do_copy_code {
@@ -1295,25 +1302,26 @@ fn save_page_state(state: &mut DesktopAppState, page: McpPageState) {
     *state.pages_store.get_or_default::<McpPageState>(STATE_KEY) = page;
 }
 
-/// Read-only code block: terminal surface, mono lines, no wrap by default.
-fn code_block(ui: &mut Ui<'_>, palette: &Palette, code: &str) {
+/// Read-only syntax-highlighted code block.
+fn code_block(ui: &mut Ui<'_>, palette: &Palette, id_salt: &str, code: &str, lang: CodeLang) {
+    let mut text = code.to_string();
     ui.column()
         .fill()
         .bg(palette.terminal_bg)
         .border(1.0, palette.border)
         .rounded(4.0)
-        .p(8)
         .children(|ui| {
-            ui.scroll().fill().children(|ui| {
-                ui.column().fill().gap(0).children(|ui| {
-                    for line in code.lines() {
-                        ui.text(line)
-                            .mono()
-                            .text_sm()
-                            .text_color(palette.text_primary);
-                    }
-                });
-            });
+            code_editor::render(
+                ui,
+                palette,
+                id_salt,
+                &mut text,
+                lang,
+                false,
+                true,
+                true,
+                "",
+            );
         });
 }
 

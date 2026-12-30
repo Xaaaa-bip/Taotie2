@@ -2,7 +2,25 @@
 
 use cpui::Ui;
 
+pub mod audit;
+pub mod base_info;
+pub mod cmd_exec;
+pub mod code_runner;
+pub mod common;
+pub mod database;
+pub mod external;
+pub mod file_manager;
+pub mod interactive_shell;
+pub mod network;
+pub mod note;
+pub mod port_forward;
+pub mod post_ex;
+pub mod repeater;
+pub mod task_manager;
+pub mod tunnels;
+
 use crate::backend::PublicShellProfile;
+use crate::ui::next::components;
 use crate::ui::next::state::{DesktopAppState, TargetConnState, UiEvent, WorkbenchTab};
 use crate::ui::next::theme::{metrics, Palette};
 
@@ -219,22 +237,64 @@ pub fn render_target_window(ui: &mut Ui<'_>, state: &mut DesktopAppState, shell_
             .fill()
             .bg(palette.bg_surface)
             .children(|ui| match active_group {
+                TopWorkbenchGroup::BaseInfo => {
+                    base_info::render(ui, shell_id, state);
+                }
+                TopWorkbenchGroup::CmdExec => {
+                    cmd_exec::render(ui, shell_id, state);
+                }
+                TopWorkbenchGroup::InteractiveShell => {
+                    interactive_shell::render(ui, shell_id, state);
+                }
+                TopWorkbenchGroup::Database => {
+                    database::render(ui, shell_id, state);
+                }
+                TopWorkbenchGroup::FileManager => {
+                    file_manager::render(ui, shell_id, state);
+                }
+                TopWorkbenchGroup::TaskManager => {
+                    task_manager::render(ui, shell_id, state);
+                }
                 TopWorkbenchGroup::NetworkSuite => {
                     render_sub_tab_bar(ui, &palette, NETWORK_SUB_TABS, &mut active_tab);
-                    render_module_placeholder(ui, &palette, active_tab);
+                    match active_tab {
+                        WorkbenchTab::PortForward => {
+                            port_forward::render(ui, shell_id, state);
+                        }
+                        WorkbenchTab::Tunnels => {
+                            tunnels::render(ui, shell_id, state);
+                        }
+                        WorkbenchTab::Network => {
+                            network::render(ui, shell_id, state);
+                        }
+                        WorkbenchTab::Repeater => {
+                            repeater::render(ui, shell_id, state);
+                        }
+                        _ => render_module_placeholder(ui, &palette, active_tab),
+                    }
                 }
                 TopWorkbenchGroup::AuditAndNote => {
                     render_sub_tab_bar(ui, &palette, AUDIT_NOTE_SUB_TABS, &mut active_tab);
-                    render_module_placeholder(ui, &palette, active_tab);
+                    match active_tab {
+                        WorkbenchTab::Audit => audit::render(ui, shell_id, state),
+                        WorkbenchTab::Note => note::render(ui, shell_id, state),
+                        _ => render_module_placeholder(ui, &palette, active_tab),
+                    }
                 }
                 TopWorkbenchGroup::PostExHub => {
-                    render_postex_hub(ui, &palette, &mut active_tab);
-                }
-                _ => {
-                    render_module_placeholder(ui, &palette, active_tab);
+                    render_postex_hub(ui, &palette, &mut active_tab, state, shell_id);
                 }
             });
     });
+
+    if let Some(target_tab) = common::take_tab_switch(state, shell_id) {
+        active_tab = target_tab;
+        let nav = state
+            .workbench_store
+            .get_or_default::<WorkbenchNavMemory>(shell_id);
+        nav.record(active_tab);
+        state.record_domain_tab(shell_id, active_tab);
+    }
 
     // Persist any sub-tab switches.
     *state.active_workbench_tab(shell_id) = active_tab;
@@ -338,6 +398,37 @@ fn render_target_header(
     hover_lines.push(tech_meta.clone());
     let full_hover = hover_lines.join("\n");
 
+    let close_label = if is_online { "断开" } else { "关闭" };
+    let header_avail = (ui.available_width() - 20.0).max(200.0);
+    let measure = |text: &str, size: f32| -> f32 {
+        ui.font_system()
+            .measure(cpui::Font::ui(size), text)
+            .ceil()
+    };
+    let btn_w = |text: &str| measure(text, metrics::FONT_SM) + 18.0;
+    let right_w = btn_w("测试") + btn_w("刷新") + btn_w("编辑") + btn_w(close_label)
+        + 6.0 * 4.0
+        + 1.0;
+    let left_budget = (header_avail - right_w - 6.0).max(140.0);
+    let min_title_w = 80.0;
+    let menu_w = measure("▼", metrics::FONT_SM) + 16.0;
+    let badge_w = measure(&badge_text, metrics::FONT_SM) + 18.0;
+    let base_left = 8.0 + menu_w + badge_w + 3.0 * 6.0 + min_title_w;
+    let extras_budget = (left_budget - base_left).max(0.0);
+    let host_natural = host_identity
+        .as_ref()
+        .map(|s| measure(s, metrics::FONT_SM) + 6.0)
+        .unwrap_or(0.0);
+    let meta_natural = measure(&tech_meta, metrics::FONT_SM) + 6.0;
+    let show_host = host_natural > 0.0 && host_natural <= extras_budget;
+    let used_host = if show_host { host_natural } else { 0.0 };
+    let show_meta = meta_natural <= extras_budget - used_host;
+    let used_meta = if show_meta { meta_natural } else { 0.0 };
+    let title_budget = (left_budget - (base_left - min_title_w) - used_host - used_meta)
+        .max(56.0);
+    let title_natural = measure(&display_title, metrics::FONT_MD + 2.0) + 20.0;
+    let title_w = title_natural.min(title_budget).max(56.0);
+
     ui.column()
         .w_fill()
         .h(metrics::TOOLBAR_H)
@@ -352,6 +443,7 @@ fn render_target_header(
                         .font_semibold()
                         .text_color(palette.text_primary)
                         .truncate()
+                        .w(title_w)
                         .tooltip(full_hover.clone());
 
                     // Target switcher menu.
@@ -387,10 +479,20 @@ fn render_target_header(
                         });
                     });
 
-                    if let Some(ident) = host_identity.as_deref() {
-                        ui.text(ident).text_sm().text_color(palette.text_muted);
+                    if let Some(ident) = host_identity.as_deref().filter(|_| show_host) {
+                        ui.text(ident)
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .truncate()
+                            .tooltip(ident);
                     }
-                    ui.text(tech_meta).text_sm().text_color(palette.text_muted);
+                    if show_meta {
+                        ui.text(tech_meta.as_str())
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .truncate()
+                            .tooltip(tech_meta.as_str());
+                    }
                     {
                         let mut badge = ui.badge(badge_text);
                         badge = match badge_tone {
@@ -406,8 +508,10 @@ fn render_target_header(
                     }
                 });
 
+                ui.spacer();
+
                 // Right: actions.
-                ui.row().justify_end().gap(6).children(|ui| {
+                ui.row().gap(6).items_center().children(|ui| {
                     if ui.button("测试").outline().small().clicked() {
                         state.emit_event(UiEvent::OpenTestShellModal(shell_id.to_string()));
                     }
@@ -490,8 +594,59 @@ fn render_sub_tab_bar(
     ui.column().w_fill().h(1.0).bg(palette.border);
 }
 
-fn render_postex_hub(ui: &mut Ui<'_>, palette: &Palette, active_tab: &mut WorkbenchTab) {
-    // Left rail: post-exploitation module list; right: module placeholder.
+fn postex_tab_for_tool_id(id: &str) -> Option<WorkbenchTab> {
+    Some(match id {
+        "code_runner" => WorkbenchTab::CodeRunner,
+        "java_tools" => WorkbenchTab::JavaTools,
+        "jvm_child_process" => WorkbenchTab::JvmChildProcess,
+        "memshell_injector" => WorkbenchTab::MemshellInjector,
+        "memory_spider" => WorkbenchTab::MemorySpider,
+        "csharp_tools" => WorkbenchTab::CSharpTools,
+        "bof_loader" => WorkbenchTab::BofLoader,
+        "reflective_dll" => WorkbenchTab::ReflectiveDll,
+        "shellcode_loader" => WorkbenchTab::ShellcodeLoader,
+        "potato_tool" => WorkbenchTab::PotatoTool,
+        "mimikatz" => WorkbenchTab::Mimikatz,
+        "net_recon" => WorkbenchTab::NetRecon,
+        "useradd" => WorkbenchTab::Useradd,
+        _ => return None,
+    })
+}
+
+fn postex_items_for_runtime(runtime_lower: &str) -> Vec<(WorkbenchTab, &'static str)> {
+    ws_family::tools_for_runtime(runtime_lower)
+        .into_iter()
+        .filter_map(|spec| Some((postex_tab_for_tool_id(spec.id)?, spec.title)))
+        .collect()
+}
+
+fn render_postex_hub(
+    ui: &mut Ui<'_>,
+    palette: &Palette,
+    active_tab: &mut WorkbenchTab,
+    state: &mut DesktopAppState,
+    shell_id: &str,
+) {
+    let runtime_lower = state
+        .find_shell(shell_id)
+        .map(|s| format!("{:?}", s.runtime).to_ascii_lowercase())
+        .unwrap_or_default();
+    let mut items = postex_items_for_runtime(&runtime_lower);
+    if external::available_for_target(state, shell_id) {
+        items.push((WorkbenchTab::ExternalTools, "外部插件"));
+    }
+    if items.is_empty() {
+        ui.column().fill().p(24).children(|ui| {
+            ui.text("当前运行时没有后渗透插件")
+                .font_semibold()
+                .text_color(palette.text_primary);
+            ui.text("Node.js 运行时仅支持基础管理模块（命令执行、文件管理、进程管理、交互终端、端口扫描、数据库、压缩包）。")
+                .text_sm()
+                .text_color(palette.text_muted);
+        });
+        return;
+    }
+    let primary_count = 6usize.min(items.len());
     ui.row().fill().children(|ui| {
         ui.column()
             .w(metrics::SIDEBAR_NAV_W)
@@ -510,23 +665,48 @@ fn render_postex_hub(ui: &mut Ui<'_>, palette: &Palette, active_tab: &mut Workbe
                             .text_color(palette.text_muted);
                     });
                 ui.column().w_fill().h(1.0).bg(palette.divider);
-                ui.column().fill().p(4).gap(2).children(|ui| {
-                    for &tab in WorkbenchTab::POST_EX_TABS {
-                        let active = *active_tab == tab;
-                        let mut button = ui.button(tab.label()).small();
-                        if active {
-                            button = button.primary();
-                        } else {
-                            button = button.ghost();
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().p(4).gap(2).children(|ui| {
+                        for (idx, &(tab, label)) in items.iter().enumerate() {
+                            if idx == primary_count
+                                && primary_count > 0
+                                && primary_count < items.len()
+                            {
+                                components::hline(ui, palette);
+                                ui.text("其他运行时")
+                                    .text_sm()
+                                    .text_color(palette.text_muted);
+                            }
+                            let active = *active_tab == tab;
+                            let button = ui.button(label).small();
+                            let button = if active { button.primary() } else { button.ghost() };
+                            if button.clicked() {
+                                *active_tab = tab;
+                            }
                         }
-                        if button.clicked() {
-                            *active_tab = tab;
-                        }
-                    }
+                    });
                 });
             });
         ui.column().fill().bg(palette.bg_surface).children(|ui| {
-            render_module_placeholder(ui, palette, *active_tab);
+            match *active_tab {
+                WorkbenchTab::CodeRunner => code_runner::render(ui, shell_id, state),
+                WorkbenchTab::JavaTools => post_ex::render_java(ui, shell_id, state),
+                WorkbenchTab::JvmChildProcess => post_ex::render_jvm_process(ui, shell_id, state),
+                WorkbenchTab::CSharpTools => post_ex::render_csharp(ui, shell_id, state),
+                WorkbenchTab::BofLoader => post_ex::render_bof(ui, shell_id, state),
+                WorkbenchTab::ReflectiveDll => post_ex::render_reflective_dll(ui, shell_id, state),
+                WorkbenchTab::ShellcodeLoader => post_ex::render_shellcode(ui, shell_id, state),
+                WorkbenchTab::MemshellInjector => {
+                    post_ex::render_memshell_injector(ui, shell_id, state)
+                }
+                WorkbenchTab::MemorySpider => post_ex::render_memory_spider(ui, shell_id, state),
+                WorkbenchTab::PotatoTool => post_ex::render_potato(ui, shell_id, state),
+                WorkbenchTab::Mimikatz => post_ex::render_mimikatz(ui, shell_id, state),
+                WorkbenchTab::NetRecon => post_ex::render_netrecon(ui, shell_id, state),
+                WorkbenchTab::Useradd => post_ex::render_useradd(ui, shell_id, state),
+                WorkbenchTab::ExternalTools => external::render(ui, shell_id, state),
+                _ => render_module_placeholder(ui, palette, *active_tab),
+            }
         });
     });
 }

@@ -6,6 +6,8 @@ use cpui::Ui;
 use serde_json::Value;
 
 use crate::backend::{ExternalPluginsSnapshot, PendingResult};
+use crate::ui::next::code_editor;
+use crate::ui::next::code_highlight::CodeLang;
 use crate::ui::next::components::{self, BadgeTone};
 use crate::ui::next::state::DesktopAppState;
 
@@ -262,7 +264,7 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     .text_sm()
                     .muted();
             } else {
-                ui.row().fill().gap(6).children(|ui| {
+                ui.row().w_fill().gap(6).children(|ui| {
                     for t in &tools {
                         let selected = page.selected_tool.as_deref() == Some(t.id.as_str());
                         let label = format!("{} ({})", t.name, t.id);
@@ -296,7 +298,25 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                         }
                         ui.column().h(4).w_fill();
                         ui.text("参数 JSON").text_sm().muted();
-                        ui.textarea(&mut page.invoke_args).multiline(5).mono();
+                        ui.column()
+                            .w_fill()
+                            .h(112.0)
+                            .bg(palette.code_bg)
+                            .border(1.0, palette.border)
+                            .rounded(2.0)
+                            .children(|ui| {
+                                code_editor::render(
+                                    ui,
+                                    &palette,
+                                    "plugins_invoke_args",
+                                    &mut page.invoke_args,
+                                    CodeLang::Json,
+                                    true,
+                                    true,
+                                    true,
+                                    "{}",
+                                );
+                            });
                         ui.column().h(4).w_fill();
                         if ui.button("调用").primary().clicked() {
                             do_invoke = true;
