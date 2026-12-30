@@ -7,8 +7,7 @@ use serde_json::Value;
 
 use crate::backend::{ExternalPluginsSnapshot, PendingResult};
 use crate::ui::next::components::{self, BadgeTone};
-use crate::ui::next::state::{DesktopAppState, ModuleStateStore};
-use crate::ui::next::theme::Palette;
+use crate::ui::next::state::DesktopAppState;
 
 const STATE_KEY: &str = "plugins_page_state";
 
