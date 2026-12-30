@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod home;
+pub mod plugins;
 
 use cpui::Ui;
 
@@ -14,6 +15,7 @@ pub fn render(ui: &mut Ui<'_>, page: PageKind, state: &mut DesktopAppState) {
     match page {
         PageKind::Home => home::render(ui, state),
         PageKind::About => about::render(ui, state),
+        PageKind::Plugins => plugins::render(ui, state),
         _ => migration_placeholder(ui, state, page_title(page)),
     }
 }
