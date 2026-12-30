@@ -1871,6 +1871,7 @@ fn render_generator_params_footer(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_code_area(
     ui: &mut Ui<'_>,
     palette: &Palette,

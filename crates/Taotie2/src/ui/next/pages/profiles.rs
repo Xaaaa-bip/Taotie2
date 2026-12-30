@@ -1767,10 +1767,9 @@ fn render_left_sidebar(
                             page.request_switch(PendingSwitch::SavedProfile(name.clone()), state);
                         }
                         ui.context_menu(&resp).children(|ui| {
-                            if ui.menu_item("载入编辑").clicked() {
-                                if !selected || !page.dirty {
-                                    ctx_action = Some("edit".to_string());
-                                }
+                            if ui.menu_item("载入编辑").clicked() && (!selected || !page.dirty)
+                            {
+                                ctx_action = Some("edit".to_string());
                             }
                             if ui.menu_item("复制为新配置").clicked() {
                                 ctx_action = Some("duplicate".to_string());

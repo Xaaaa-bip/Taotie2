@@ -847,7 +847,9 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
             let prev_module = st.module_name.clone();
             let mut chosen_module = prev_module.clone();
             if !module_opts.iter().any(|(v, _)| *v == chosen_module) {
-                module_opts.first().map(|(v, _)| chosen_module = v.clone());
+                if let Some((v, _)) = module_opts.first() {
+                    chosen_module = v.clone();
+                }
             }
             ui.select(&mut chosen_module, &module_opts).w(150.0).small();
             if chosen_module != prev_module {

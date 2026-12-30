@@ -1605,6 +1605,7 @@ fn render_tree_node_list(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_right_pane(
     ui: &mut Ui<'_>,
     shell_id: &str,

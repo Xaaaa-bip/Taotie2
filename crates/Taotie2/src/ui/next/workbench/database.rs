@@ -692,6 +692,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     render_cfg_modal(ui, shell_id, &palette, state, &backend, &cfgs_key);
 }
 
+#[allow(clippy::collapsible_if)]
 fn render_left_tree(
     ui: &mut Ui<'_>,
     shell_id: &str,

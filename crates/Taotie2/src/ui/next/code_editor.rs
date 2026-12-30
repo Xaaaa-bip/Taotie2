@@ -344,6 +344,11 @@ fn redo(st: &mut EditorState, text: &mut String) -> bool {
 ///
 /// The caller owns the outer background/border; this widget fills the remaining area.
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::redundant_closure_call,
+    clippy::needless_borrow,
+    clippy::collapsible_if
+)]
 pub fn render(
     ui: &mut Ui<'_>,
     palette: &Palette,

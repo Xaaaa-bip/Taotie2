@@ -180,26 +180,27 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     // Error banners (audit + task errors share one strip row each).
-    for err in [page.audit_error.clone(), page.task_error.clone()] {
-        if let Some(err) = err {
-            ui.row()
-                .w_fill()
-                .items_center()
-                .px(12)
-                .gap(8)
-                .children(|ui| {
-                    ui.text(err.as_str()).text_sm().text_color(palette.danger);
-                    ui.spacer();
-                    if ui.button("关闭").outline().small().clicked() {
-                        if page.audit_error.is_some() {
-                            page.audit_error = None;
-                        } else {
-                            page.task_error = None;
-                        }
+    for err in [page.audit_error.clone(), page.task_error.clone()]
+        .into_iter()
+        .flatten()
+    {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .px(12)
+            .gap(8)
+            .children(|ui| {
+                ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                ui.spacer();
+                if ui.button("关闭").outline().small().clicked() {
+                    if page.audit_error.is_some() {
+                        page.audit_error = None;
+                    } else {
+                        page.task_error = None;
                     }
-                });
-            break;
-        }
+                }
+            });
+        break;
     }
 
     match page.active_tab {
@@ -410,12 +411,10 @@ fn render_audit_tab(
             ui.text("条数:").text_sm().muted();
             ui.combobox(&mut page.audit_limit, &limit_opts).w(76.0);
 
-            if has_audit_filter {
-                if ui.button("重置").ghost().small().clicked() {
-                    page.audit_search.clear();
-                    page.audit_status_filter.clear();
-                    page.audit_shell_filter.clear();
-                }
+            if has_audit_filter && ui.button("重置").ghost().small().clicked() {
+                page.audit_search.clear();
+                page.audit_status_filter.clear();
+                page.audit_shell_filter.clear();
             }
 
             ui.spacer();
@@ -741,11 +740,9 @@ fn render_tasks_tab(
                 .placeholder("搜索任务 ID / 类型 / 消息");
             ui.combobox(&mut page.task_state_filter, &state_opts)
                 .w(105.0);
-            if has_task_filter {
-                if ui.button("重置").ghost().small().clicked() {
-                    page.task_search.clear();
-                    page.task_state_filter.clear();
-                }
+            if has_task_filter && ui.button("重置").ghost().small().clicked() {
+                page.task_search.clear();
+                page.task_state_filter.clear();
             }
             ui.spacer();
             if running_cnt > 0 {
@@ -1188,12 +1185,10 @@ fn render_transfers_tab(
                 .w(88.0);
             ui.combobox(&mut page.transfer_status_filter, &status_opts)
                 .w(98.0);
-            if has_tr_filter {
-                if ui.button("重置").ghost().small().clicked() {
-                    page.transfer_search.clear();
-                    page.transfer_dir_filter.clear();
-                    page.transfer_status_filter.clear();
-                }
+            if has_tr_filter && ui.button("重置").ghost().small().clicked() {
+                page.transfer_search.clear();
+                page.transfer_dir_filter.clear();
+                page.transfer_status_filter.clear();
             }
             ui.spacer();
             if active_cnt > 0 {

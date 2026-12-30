@@ -473,10 +473,7 @@ fn highlight_cstyle(text: &str, sql: bool) -> Vec<HighlightSpan> {
                 .map_or(bytes.len(), |n| i + 4 + n + 4);
             push_span(&mut out, i, end, TokenKind::Comment);
             i = end;
-        } else if text[i..].starts_with("<%") {
-            push_span(&mut out, i, i + 2, TokenKind::Tag);
-            i += 2;
-        } else if text[i..].starts_with("%>") {
+        } else if text[i..].starts_with("<%") || text[i..].starts_with("%>") {
             push_span(&mut out, i, i + 2, TokenKind::Tag);
             i += 2;
         } else if text[i..].starts_with("<?") {

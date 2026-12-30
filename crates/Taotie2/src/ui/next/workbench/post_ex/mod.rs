@@ -1596,8 +1596,8 @@ pub(crate) fn render_console_pane(
                         if ui.button("复制").outline().small().clicked() {
                             do_copy = true;
                         }
-                        if !raw.is_empty() {
-                            if ui
+                        if !raw.is_empty()
+                            && ui
                                 .button(if *show_raw {
                                     "控制台"
                                 } else {
@@ -1606,9 +1606,8 @@ pub(crate) fn render_console_pane(
                                 .outline()
                                 .small()
                                 .clicked()
-                            {
-                                do_toggle_raw = true;
-                            }
+                        {
+                            do_toggle_raw = true;
                         }
                     }
                     if *show_raw
@@ -1947,7 +1946,6 @@ pub use shellcode::{
 pub use useradd::render_useradd;
 
 /// Extract the fully-qualified class name from raw Java `.class` bytes.
-
 pub(crate) fn class_name_from_class_bytes(bytes: &[u8]) -> Option<String> {
     if bytes.len() < 10 || !bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]) {
         return None;
