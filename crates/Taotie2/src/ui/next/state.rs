@@ -521,6 +521,7 @@ pub enum PageKind {
     Mcp,
     Plugins,
     AuditTasks,
+    Tasks,
     Settings,
     About,
 }
@@ -534,6 +535,7 @@ impl PageKind {
             PageKind::Mcp => "page:mcp",
             PageKind::Plugins => "page:plugins",
             PageKind::AuditTasks => "page:audit-tasks",
+            PageKind::Tasks => "page:tasks",
             PageKind::Settings => "page:settings",
             PageKind::About => "page:about",
         }
@@ -547,6 +549,7 @@ impl PageKind {
             PageKind::Mcp => "MCP 服务",
             PageKind::Plugins => "插件管理",
             PageKind::AuditTasks => "审计与任务",
+            PageKind::Tasks => "任务与传输",
             PageKind::Settings => "系统设置",
             PageKind::About => "关于",
         }
@@ -559,7 +562,8 @@ impl PageKind {
             "profiles" | "profile" | "c2" | "c2profile" => Some(PageKind::Profiles),
             "mcp" => Some(PageKind::Mcp),
             "plugins" | "plugin" => Some(PageKind::Plugins),
-            "audit" | "tasks" | "audit-tasks" => Some(PageKind::AuditTasks),
+            "audit" | "audit-tasks" => Some(PageKind::AuditTasks),
+            "tasks" | "transfers" | "task" | "drawer" => Some(PageKind::Tasks),
             "settings" | "setting" => Some(PageKind::Settings),
             "about" => Some(PageKind::About),
             _ => None,
@@ -567,7 +571,7 @@ impl PageKind {
     }
 }
 
-/// Independent singleton tool OS windows spawned via `ctx.show_viewport_immediate`.
+/// Global tool destinations mapped to main-window page tabs (menu/CLI shortcuts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ToolWindowKind {
     Generator,
@@ -656,6 +660,7 @@ impl ToolWindowKind {
             PageKind::Mcp => Some(ToolWindowKind::Mcp),
             PageKind::Plugins => Some(ToolWindowKind::Plugins),
             PageKind::AuditTasks => Some(ToolWindowKind::AuditTasks),
+            PageKind::Tasks => Some(ToolWindowKind::Tasks),
             PageKind::Settings => Some(ToolWindowKind::Settings),
             PageKind::About => Some(ToolWindowKind::About),
         }
@@ -668,7 +673,7 @@ impl ToolWindowKind {
             ToolWindowKind::Mcp => Some(PageKind::Mcp),
             ToolWindowKind::Plugins => Some(PageKind::Plugins),
             ToolWindowKind::AuditTasks => Some(PageKind::AuditTasks),
-            ToolWindowKind::Tasks => None,
+            ToolWindowKind::Tasks => Some(PageKind::Tasks),
             ToolWindowKind::Settings => Some(PageKind::Settings),
             ToolWindowKind::About => Some(PageKind::About),
         }
@@ -695,7 +700,6 @@ pub enum ModalOwner {
     #[default]
     Main,
     Target(String),
-    Tool(ToolWindowKind),
 }
 
 #[derive(Debug, Clone)]
@@ -703,13 +707,6 @@ pub struct OpenTargetWindow {
     pub shell_id: String,
     pub title: String,
     pub active_tab: WorkbenchTab,
-    pub focus_requested: bool,
-    pub cascade_index: usize,
-}
-
-#[derive(Debug, Clone)]
-pub struct OpenToolWindow {
-    pub kind: ToolWindowKind,
     pub focus_requested: bool,
     pub cascade_index: usize,
 }
@@ -852,10 +849,9 @@ pub enum UiEvent {
     CopyShellLink(String),
     ImportShellLink(String),
     CloseTargetWindow(String),
-    CloseToolWindow(ToolWindowKind),
     FocusTargetWindow(String),
     CloseAllTargetWindows,
-    CloseAllToolWindows,
+    CloseAllTabs,
     FocusMainWindow,
     OpenCreateShellModal,
     OpenCreateDatabaseShellModal,
@@ -992,8 +988,6 @@ pub struct DesktopAppState {
 
     /// Open independent OS windows for connected targets (`ShellManage`, Window 2+).
     pub open_target_windows: BTreeMap<String, OpenTargetWindow>,
-    /// Open singleton independent OS windows for global tools.
-    pub open_tool_windows: BTreeMap<ToolWindowKind, OpenToolWindow>,
     /// Viewport currently rendering so newly emitted toasts land inside the active window.
     pub current_viewport_owner: ModalOwner,
     pub main_focus_requested: bool,
@@ -1070,7 +1064,6 @@ impl DesktopAppState {
             active_workbench_tabs: BTreeMap::new(),
             last_domain_tabs: BTreeMap::new(),
             open_target_windows: BTreeMap::new(),
-            open_tool_windows: BTreeMap::new(),
             current_viewport_owner: ModalOwner::Main,
             main_focus_requested: false,
             next_cascade_index: 0,
@@ -1134,8 +1127,9 @@ impl DesktopAppState {
         self.open_target_windows.len()
     }
 
+    /// Extra open windows/tabs besides the fixed Home tab (target windows + closable tabs).
     pub fn open_window_total(&self) -> usize {
-        self.open_target_windows.len() + self.open_tool_windows.len()
+        self.open_target_windows.len() + self.tabs.iter().filter(|t| t.closable).count()
     }
 
     pub fn ordered_open_target_ids(&self) -> Vec<String> {
@@ -1152,8 +1146,26 @@ impl DesktopAppState {
         self.open_target_windows.contains_key(shell_id)
     }
 
+    pub fn is_page_open(&self, page: PageKind) -> bool {
+        self.tabs
+            .iter()
+            .any(|t| matches!(&t.kind, WorkspaceTabKind::Page(p) if *p == page))
+    }
+
+    /// The global page shown in the main window's active tab (Home if none).
+    pub fn active_page(&self) -> PageKind {
+        self.tabs
+            .iter()
+            .find(|t| t.id == self.active_tab_id)
+            .and_then(|t| match &t.kind {
+                WorkspaceTabKind::Page(page) => Some(*page),
+                WorkspaceTabKind::Workbench { .. } => None,
+            })
+            .unwrap_or(PageKind::Home)
+    }
+
     pub fn is_tool_window_open(&self, kind: ToolWindowKind) -> bool {
-        self.open_tool_windows.contains_key(&kind)
+        kind.to_page().is_some_and(|page| self.is_page_open(page))
     }
 
     pub fn select_single_shell(&mut self, id: Option<String>) {
@@ -1301,46 +1313,42 @@ impl DesktopAppState {
     }
 
     pub fn open_page(&mut self, page: PageKind) {
-        if page == PageKind::Home {
-            self.active_tab_id = PageKind::Home.tab_id().to_string();
-            self.main_focus_requested = true;
-            return;
+        let tab_id = page.tab_id();
+        if !self.tabs.iter().any(|tab| tab.id == tab_id) {
+            self.tabs.push(WorkspaceTab {
+                id: tab_id.to_string(),
+                title: page.title().to_string(),
+                kind: WorkspaceTabKind::Page(page),
+                closable: page != PageKind::Home,
+            });
         }
-        if let Some(kind) = ToolWindowKind::from_page(page) {
-            self.open_tool(kind);
-        }
-    }
-
-    pub fn open_tool(&mut self, kind: ToolWindowKind) {
-        if kind == ToolWindowKind::Tasks {
+        self.active_tab_id = tab_id.to_string();
+        if page == PageKind::Tasks {
             self.tasks_drawer_open = true;
         }
-        if let Some(existing) = self.open_tool_windows.get_mut(&kind) {
-            existing.focus_requested = true;
-        } else {
-            let cascade_index = self.next_cascade_index;
-            self.next_cascade_index = self.next_cascade_index.wrapping_add(1);
-            self.open_tool_windows.insert(
-                kind,
-                OpenToolWindow {
-                    kind,
-                    focus_requested: true,
-                    cascade_index,
-                },
-            );
+        self.main_focus_requested = true;
+    }
+
+    /// Global tools are main-window tabs; kept as a compatibility entry for events/CLI.
+    pub fn open_tool(&mut self, kind: ToolWindowKind) {
+        if let Some(page) = kind.to_page() {
+            self.open_page(page);
         }
     }
 
     pub fn close_tool_window(&mut self, kind: ToolWindowKind) {
-        self.open_tool_windows.remove(&kind);
-        if kind == ToolWindowKind::Tasks {
-            self.tasks_drawer_open = false;
+        if let Some(page) = kind.to_page() {
+            self.close_tab(page.tab_id());
         }
     }
 
-    pub fn close_all_tool_windows(&mut self) {
-        self.open_tool_windows.clear();
+    /// Closes every closable tab, leaving the fixed Home tab active.
+    pub fn close_all_tabs(&mut self) {
+        self.tabs.retain(|tab| !tab.closable);
         self.tasks_drawer_open = false;
+        if !self.tabs.iter().any(|tab| tab.id == self.active_tab_id) {
+            self.active_tab_id = PageKind::Home.tab_id().to_string();
+        }
     }
 
     pub fn open_workbench(&mut self, shell_id: &str, tab: Option<WorkbenchTab>) {
@@ -1397,7 +1405,11 @@ impl DesktopAppState {
         if !self.tabs[idx].closable {
             return;
         }
+        let was_tasks = matches!(&self.tabs[idx].kind, WorkspaceTabKind::Page(PageKind::Tasks));
         self.tabs.remove(idx);
+        if was_tasks {
+            self.tasks_drawer_open = false;
+        }
         if self.active_tab_id == tab_id {
             let fallback_idx = idx.saturating_sub(1).min(self.tabs.len().saturating_sub(1));
             self.active_tab_id = self
@@ -1849,8 +1861,11 @@ mod tests {
         state.open_tool(ToolWindowKind::Tasks);
         assert!(state.is_tool_window_open(ToolWindowKind::Generator));
         assert!(state.is_tool_window_open(ToolWindowKind::Tasks));
+        assert_eq!(state.active_page(), PageKind::Tasks);
+        assert_eq!(state.tabs.len(), 3);
         state.close_tool_window(ToolWindowKind::Tasks);
         assert!(!state.is_tool_window_open(ToolWindowKind::Tasks));
+        assert_eq!(state.active_page(), PageKind::Generator);
     }
 
     #[test]
@@ -2042,14 +2057,17 @@ mod tests {
         state.open_tool(ToolWindowKind::Settings);
         assert!(state.tasks_drawer_open);
         assert_eq!(state.open_window_total(), 5);
+        assert_eq!(state.active_page(), PageKind::Settings);
 
         state.close_all_target_windows();
         assert!(state.ordered_open_target_ids().is_empty());
         assert_eq!(state.open_window_total(), 2);
 
-        state.close_all_tool_windows();
+        state.close_all_tabs();
         assert_eq!(state.open_window_total(), 0);
         assert!(!state.tasks_drawer_open);
+        assert_eq!(state.tabs.len(), 1);
+        assert_eq!(state.active_page(), PageKind::Home);
 
         // Single-shell selection sync & pruning against current shells list.
         let make_shell = |id: &str| {

@@ -1,14 +1,14 @@
 //! cpui desktop application controller: window lifecycle, UI event pump, and
 //! cross-window orchestration.
 //!
-//! Window model (1:1 with the egui viewport architecture):
-//! - `Window::MAIN`      — menu bar + command bar + home page + status bar + log drawer
-//! - `target-{shell_id}` — per-target workbench windows
-//! - `tool-{kind}`       — singleton global tool windows (generator/profiles/mcp/...)
+//! Window model:
+//! - `Window::MAIN`      — menu bar + command bar + global page tabs + status bar + log drawer
+//! - `target-{shell_id}` — per-target shell workbench windows
+//! - `shell_form`        — new / edit / clone target shell form
 //!
-//! Phase notes: the shell form / test / zip / shortcuts modals are being ported
-//! in a follow-up batch; their menu entries stay live and report migration
-//! status until then.
+//! Every global page (generator/profiles/mcp/plugins/audit/tasks/settings/about) lives
+//! in a closable tab inside the main window; only interaction with a target shell opens
+//! its own OS window.
 
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ use crate::backend::{BackendHandle, PendingResult, ShellTestResult};
 use crate::ui::next::shell_form::ShellFormModal;
 use crate::ui::next::state::{
     BatchTestProgress, DesktopAppState, LogLevel, ModalOwner, PageKind, TargetConnState, ToastItem,
-    ToastLevel, ToolWindowKind, UiEvent,
+    ToastLevel, ToolWindowKind, UiEvent, WorkspaceTabKind,
 };
 use crate::ui::next::theme::{self, palette};
 use crate::ui::next::{pages, shell_form, statusbar, topbar, workbench};
@@ -29,6 +29,8 @@ const SETTING_THEME_KEY: &str = "theme";
 const EXPORT_DIALOG_KEY: &str = "desktop_export_shells";
 const IMPORT_DIALOG_KEY: &str = "desktop_import_shells";
 const DELETE_DIALOG_KEY: &str = "desktop_delete_shell";
+const CLOSE_DIALOG_KEY: &str = "desktop_close_prompt";
+const MAIN_TAB_BAR_H: f32 = 32.0;
 
 /// CLI/env overrides parsed before launch.
 #[derive(Debug, Default, Clone)]
@@ -94,6 +96,13 @@ struct ShellFormLoad {
     rx: PendingResult<ws_core::model::ShellProfile>,
 }
 
+/// Action chosen in the main-window close prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseAction {
+    MinimizeToTaskbar,
+    Quit,
+}
+
 /// Delete confirmation dialog state (destructive action guard).
 struct DeleteConfirm {
     shell_id: String,
@@ -119,6 +128,8 @@ pub struct DesktopApp {
     delete_modal: Option<DeleteConfirm>,
     export_requested: bool,
     import_requested: bool,
+    close_prompt_open: bool,
+    pending_close_action: Option<CloseAction>,
     /// Open target shell form window (新建 / 编辑 / 克隆 / 数据库 Shell).
     shell_form: Option<ShellFormModal>,
     shell_form_focus_requested: bool,
@@ -185,6 +196,8 @@ impl DesktopApp {
             delete_modal: None,
             export_requested: false,
             import_requested: false,
+            close_prompt_open: false,
+            pending_close_action: None,
             shell_form: None,
             shell_form_focus_requested: false,
             pending_shell_form_load: None,
@@ -196,10 +209,6 @@ impl DesktopApp {
 
     fn target_window(shell_id: &str) -> Window {
         Window::named(format!("target-{shell_id}"))
-    }
-
-    fn tool_window(kind: ToolWindowKind) -> Window {
-        Window::named(format!("tool-{}", kind.id()))
     }
 
     fn shell_form_window() -> Window {
@@ -216,17 +225,6 @@ impl DesktopApp {
                 return WindowOwner::Target(shell_id.clone());
             }
         }
-        for kind in self
-            .state
-            .open_tool_windows
-            .keys()
-            .copied()
-            .collect::<Vec<_>>()
-        {
-            if *window == Self::tool_window(kind) {
-                return WindowOwner::Tool(kind);
-            }
-        }
         if self.shell_form.is_some() && *window == Self::shell_form_window() {
             return WindowOwner::ShellForm;
         }
@@ -237,7 +235,6 @@ impl DesktopApp {
 enum WindowOwner {
     Main,
     Target(String),
-    Tool(ToolWindowKind),
     ShellForm,
     Unknown,
 }
@@ -570,12 +567,20 @@ impl DesktopApp {
         for ev in events {
             match ev {
                 UiEvent::OpenPage(page) => {
+                    if matches!(page, PageKind::AuditTasks | PageKind::Tasks) {
+                        self.state.pending_tasks = Some(self.state.backend.list_tasks());
+                        self.state.pending_transfers = Some(self.state.backend.list_transfers());
+                    }
                     self.state.open_page(page);
                 }
                 UiEvent::OpenTool(kind) => {
                     let was_open = self.state.is_tool_window_open(kind);
                     if kind == ToolWindowKind::Generator && !was_open {
                         crate::ui::next::pages::generator::clear_generation_result(&mut self.state);
+                    }
+                    if matches!(kind, ToolWindowKind::AuditTasks | ToolWindowKind::Tasks) {
+                        self.state.pending_tasks = Some(self.state.backend.list_tasks());
+                        self.state.pending_transfers = Some(self.state.backend.list_transfers());
                     }
                     self.state.open_tool(kind);
                 }
@@ -595,9 +600,6 @@ impl DesktopApp {
                 UiEvent::CloseTargetWindow(shell_id) => {
                     self.state.close_target_window(&shell_id);
                 }
-                UiEvent::CloseToolWindow(kind) => {
-                    self.state.close_tool_window(kind);
-                }
                 UiEvent::FocusTargetWindow(shell_id) => {
                     if let Some(win) = self.state.open_target_windows.get_mut(&shell_id) {
                         win.focus_requested = true;
@@ -608,8 +610,8 @@ impl DesktopApp {
                 UiEvent::CloseAllTargetWindows => {
                     self.state.close_all_target_windows();
                 }
-                UiEvent::CloseAllToolWindows => {
-                    self.state.close_all_tool_windows();
+                UiEvent::CloseAllTabs => {
+                    self.state.close_all_tabs();
                 }
                 UiEvent::FocusMainWindow => {
                     self.state.main_focus_requested = true;
@@ -930,22 +932,6 @@ impl DesktopApp {
             desired.push((Self::target_window(&shell_id), options));
         }
 
-        for kind in self
-            .state
-            .open_tool_windows
-            .keys()
-            .copied()
-            .collect::<Vec<_>>()
-        {
-            let [w, h] = kind.default_size();
-            let [min_w, min_h] = kind.min_size();
-            let options = cpui::Options::new(kind.window_title())
-                .size(w, h)
-                .min_size(min_w, min_h)
-                .appearance(appearance_for(self.state.theme));
-            desired.push((Self::tool_window(kind), options));
-        }
-
         if let Some(modal) = &self.shell_form {
             let title = if modal.db_mode {
                 "Shell Setting"
@@ -984,16 +970,50 @@ impl DesktopApp {
                 app.focus_window(Self::target_window(shell_id));
             }
         }
-        for (kind, tool) in self.state.open_tool_windows.iter_mut() {
-            if std::mem::take(&mut tool.focus_requested) {
-                app.focus_window(Self::tool_window(*kind));
-            }
-        }
         if self.shell_form_focus_requested {
             app.focus_window(Self::shell_form_window());
             self.shell_form_focus_requested = false;
         }
     }
+}
+
+fn render_main_tabs(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
+    let palette = state.palette();
+    ui.column()
+        .w_fill()
+        .h(MAIN_TAB_BAR_H)
+        .bg(palette.bg_base)
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h_fill()
+                .px(8)
+                .gap(4)
+                .items_center()
+                .children(|ui| {
+                    let tabs = state.tabs.clone();
+                    for tab in &tabs {
+                        let active = state.active_tab_id == tab.id;
+                        ui.row().gap(2).items_center().children(|ui| {
+                            let mut btn = ui.button(tab.title.as_str()).small();
+                            btn = if active { btn.primary() } else { btn.ghost() };
+                            if btn.clicked() {
+                                if let WorkspaceTabKind::Page(page) = &tab.kind {
+                                    state.emit_event(UiEvent::OpenPage(*page));
+                                }
+                            }
+                            if tab.closable {
+                                let close =
+                                    ui.button("×").ghost().small().tooltip("关闭标签页");
+                                if close.clicked() {
+                                    state.emit_event(UiEvent::CloseTab(tab.id.clone()));
+                                }
+                            }
+                        });
+                    }
+                });
+        });
+    ui.column().w_fill().h(1.0).bg(palette.border);
 }
 
 fn appearance_for(mode: theme::ThemeMode) -> Appearance {
@@ -1025,6 +1045,27 @@ impl App for DesktopApp {
         self.poll_futures();
         self.process_ui_events();
 
+        match self.pending_close_action.take() {
+            Some(CloseAction::Quit) => {
+                self.close_prompt_open = false;
+                app.quit();
+                return;
+            }
+            Some(CloseAction::MinimizeToTaskbar) => {
+                self.close_prompt_open = false;
+                self.state.main_focus_requested = false;
+                for win in self.state.open_target_windows.values_mut() {
+                    win.focus_requested = false;
+                }
+                self.shell_form_focus_requested = false;
+                let windows = app.windows().to_vec();
+                for window in windows {
+                    app.minimize_window(window);
+                }
+            }
+            None => {}
+        }
+
         self.sync_windows(app);
 
         if app.windows().is_empty() {
@@ -1033,19 +1074,21 @@ impl App for DesktopApp {
     }
 
     fn close_requested(&mut self, window: Window) -> bool {
-        // Removing the state entry first keeps the next sync pass consistent.
+        // The main window close button opens the minimize/exit prompt instead of
+        // closing immediately; target windows and the shell form close normally.
         match self.owner_of(&window) {
+            WindowOwner::Main => {
+                self.close_prompt_open = true;
+                return false;
+            }
             WindowOwner::Target(shell_id) => {
                 self.state.close_target_window(&shell_id);
-            }
-            WindowOwner::Tool(kind) => {
-                self.state.close_tool_window(kind);
             }
             WindowOwner::ShellForm => {
                 self.shell_form = None;
                 self.shell_form_focus_requested = false;
             }
-            _ => {}
+            WindowOwner::Unknown => {}
         }
         true
     }
@@ -1069,11 +1112,6 @@ impl App for DesktopApp {
                 self.state.current_viewport_owner = ModalOwner::Target(shell_id.clone());
                 workbench::render_target_window(ui, &mut self.state, &shell_id);
                 self.render_toasts(ui, ModalOwner::Target(shell_id));
-            }
-            WindowOwner::Tool(kind) => {
-                self.state.current_viewport_owner = ModalOwner::Tool(kind);
-                pages::render_tool_window(ui, &mut self.state, kind);
-                self.render_toasts(ui, ModalOwner::Tool(kind));
             }
             WindowOwner::ShellForm => {
                 self.state.current_viewport_owner = ModalOwner::Main;
@@ -1127,17 +1165,20 @@ impl DesktopApp {
         }
 
         ui.column().fill().children(|ui| {
-            // Top: menu bar + command bar.
+            // Top: menu bar + command bar + global page tab strip.
             topbar::render(ui, &mut self.state);
-            // Middle: home page fills the remaining area.
+            render_main_tabs(ui, &mut self.state);
+            // Middle: active tab page fills the remaining area.
             ui.column().fill().children(|ui| {
-                pages::render(ui, PageKind::Home, &mut self.state);
+                let page = self.state.active_page();
+                pages::render(ui, page, &mut self.state);
             });
             // Bottom: status strip (+ optional log drawer).
             statusbar::render(ui, &mut self.state);
         });
 
         self.render_delete_dialog(ui);
+        self.render_close_prompt_dialog(ui);
         self.render_toasts(ui, ModalOwner::Main);
     }
 
@@ -1195,24 +1236,86 @@ impl DesktopApp {
     }
 
     fn render_delete_dialog(&mut self, ui: &mut Ui<'_>) {
-        let Some(modal) = self.delete_modal.as_mut() else {
-            return;
-        };
-        let mut description = format!("即将删除目标配置，删除后无法恢复：\n{}", modal.url);
-        if let Some(err) = &modal.error {
-            description = format!("{description}\n\n删除失败：{err}");
+        let mut cancelled = false;
+        {
+            let Some(modal) = self.delete_modal.as_mut() else {
+                return;
+            };
+            if !modal.deleting && !ui.is_dialog_open(DELETE_DIALOG_KEY) {
+                ui.open_dialog(DELETE_DIALOG_KEY);
+            }
+            let mut description = format!("即将删除目标配置，删除后无法恢复：\n{}", modal.url);
+            if let Some(err) = &modal.error {
+                description = format!("{description}\n\n删除失败：{err}");
+            }
+            let dialog = ui
+                .alert_dialog(DELETE_DIALOG_KEY, format!("删除目标「{}」", modal.label))
+                .description(description)
+                .confirm("删除")
+                .danger();
+            if dialog.confirmed() && !modal.deleting {
+                modal.deleting = true;
+                modal.error = None;
+                let id = modal.shell_id.clone();
+                let pending = self.state.backend.delete_shell(&id);
+                self.pending_delete_shell = Some((id, ModalOwner::Main, pending));
+            }
+            if !modal.deleting && ui.dialog_dismissed(DELETE_DIALOG_KEY) {
+                cancelled = true;
+            }
         }
-        let dialog = ui
-            .alert_dialog(DELETE_DIALOG_KEY, format!("删除目标「{}」", modal.label))
-            .description(description)
-            .confirm("删除")
-            .danger();
-        if dialog.confirmed() && !modal.deleting {
-            modal.deleting = true;
-            modal.error = None;
-            let id = modal.shell_id.clone();
-            let pending = self.state.backend.delete_shell(&id);
-            self.pending_delete_shell = Some((id, ModalOwner::Main, pending));
+        if cancelled {
+            self.delete_modal = None;
+        }
+    }
+
+    fn render_close_prompt_dialog(&mut self, ui: &mut Ui<'_>) {
+        if self.close_prompt_open && !ui.is_dialog_open(CLOSE_DIALOG_KEY) {
+            ui.open_dialog(CLOSE_DIALOG_KEY);
+        }
+        enum Choice {
+            Cancel,
+            Minimize,
+            Quit,
+        }
+        let mut choice: Option<Choice> = None;
+        let _ = ui.dialog(CLOSE_DIALOG_KEY).title("关闭 Genshin Impact").children(|ui| {
+            ui.column().w(360.0).gap(10).children(|ui| {
+                ui.text("关闭主窗口后，您希望：").text_sm().muted();
+                ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                    if ui.button("取消").ghost().clicked() {
+                        choice = Some(Choice::Cancel);
+                    }
+                    if ui.button("最小化到任务栏").outline().clicked() {
+                        choice = Some(Choice::Minimize);
+                    }
+                    if ui.button("退出").danger().clicked() {
+                        choice = Some(Choice::Quit);
+                    }
+                });
+            });
+        });
+        if ui.dialog_dismissed(CLOSE_DIALOG_KEY) {
+            self.close_prompt_open = false;
+        }
+        match choice {
+            Some(Choice::Cancel) => {
+                self.close_prompt_open = false;
+                ui.close_dialog(CLOSE_DIALOG_KEY);
+            }
+            Some(Choice::Minimize) => {
+                self.close_prompt_open = false;
+                ui.close_dialog(CLOSE_DIALOG_KEY);
+                self.pending_close_action = Some(CloseAction::MinimizeToTaskbar);
+                ui.waker().wake();
+            }
+            Some(Choice::Quit) => {
+                self.close_prompt_open = false;
+                ui.close_dialog(CLOSE_DIALOG_KEY);
+                self.pending_close_action = Some(CloseAction::Quit);
+                ui.waker().wake();
+            }
+            None => {}
         }
     }
 
@@ -1238,5 +1341,57 @@ impl DesktopApp {
         if !self.state.toasts.is_empty() {
             ui.request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_main_window_requests_prompt_instead_of_closing() {
+        let backend = BackendHandle::new_in_memory().expect("in-memory");
+        let mut app = DesktopApp::new(backend);
+        assert!(!App::close_requested(&mut app, Window::MAIN));
+        assert!(app.close_prompt_open);
+
+        app.state.open_workbench("s1", None);
+        let target = DesktopApp::target_window("s1");
+        assert!(App::close_requested(&mut app, target));
+        assert!(!app.state.is_target_window_open("s1"));
+
+        // A second main-window close request keeps the prompt open without quitting.
+        assert!(!App::close_requested(&mut app, Window::MAIN));
+        assert!(app.close_prompt_open);
+    }
+
+    #[test]
+    fn global_tools_open_as_closable_main_tabs() {
+        let backend = BackendHandle::new_in_memory().expect("in-memory");
+        let mut app = DesktopApp::new(backend);
+        assert_eq!(app.state.tabs.len(), 1);
+        assert_eq!(app.state.active_page(), PageKind::Home);
+
+        app.state.open_tool(ToolWindowKind::Generator);
+        assert_eq!(app.state.tabs.len(), 2);
+        assert_eq!(app.state.active_page(), PageKind::Generator);
+        assert_eq!(app.state.open_window_total(), 1);
+
+        // Reopening focuses the existing tab instead of adding a duplicate.
+        app.state.open_tool(ToolWindowKind::Generator);
+        assert_eq!(app.state.tabs.len(), 2);
+
+        app.state.open_page(PageKind::Tasks);
+        assert!(app.state.tasks_drawer_open);
+        assert_eq!(app.state.active_page(), PageKind::Tasks);
+
+        app.state.close_tool_window(ToolWindowKind::Tasks);
+        assert!(!app.state.tasks_drawer_open);
+        assert_eq!(app.state.active_page(), PageKind::Generator);
+
+        app.state.close_all_tabs();
+        assert_eq!(app.state.tabs.len(), 1);
+        assert_eq!(app.state.active_page(), PageKind::Home);
+        assert_eq!(app.state.open_window_total(), 0);
     }
 }

@@ -8,7 +8,7 @@ pub mod next;
 
 pub use next::app::{CliLaunchArgs, DesktopApp};
 pub use next::state::{
-    DesktopAppState, LogLevel, ModalOwner, ModuleStateStore, OpenTargetWindow, OpenToolWindow,
+    DesktopAppState, LogLevel, ModalOwner, ModuleStateStore, OpenTargetWindow,
     PageKind, TargetConnState, TasksDrawerTab, ToastItem, ToastLevel, ToolWindowKind, UiEvent,
     UiLogLine, WorkbenchDomain, WorkbenchTab, WorkspaceTab, WorkspaceTabKind, ZipModalMode,
 };

@@ -1,14 +1,14 @@
 //! Desktop top chrome: classic 26px menu bar + slim 30px quick command bar.
 //!
 //! Mirrors the egui layout: menu bar (目标/工具/视图/配置/窗口/帮助) above a
-//! command bar (target CRUD, tool window toggles, right-aligned theme/refresh/
+//! command bar (target CRUD, page tab shortcuts, right-aligned theme/refresh/
 //! status filter/search).
 
 use cpui::Ui;
 
 use crate::ui::next::components::{vline, BadgeTone};
 use crate::ui::next::state::{
-    DesktopAppState, TargetConnState, ToolWindowKind, UiEvent, WorkbenchTab,
+    DesktopAppState, TargetConnState, ToolWindowKind, UiEvent, WorkbenchTab, WorkspaceTabKind,
 };
 use crate::ui::next::theme::metrics;
 
@@ -214,6 +214,9 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     if ui.menu_item(ToolWindowKind::Mcp.title()).clicked() {
                         state.emit_event(UiEvent::OpenTool(ToolWindowKind::Mcp));
                     }
+                    if ui.menu_item(ToolWindowKind::Plugins.title()).clicked() {
+                        state.emit_event(UiEvent::OpenTool(ToolWindowKind::Plugins));
+                    }
                     ui.menu_separator();
                     if ui.menu_item("任务与传输").clicked() {
                         state.emit_event(UiEvent::OpenTasksDrawer {
@@ -284,7 +287,28 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     }
                     ui.menu_separator();
 
+                    let tabs = state.tabs.clone();
+                    ui.menu_label(format!("主窗口标签页 ({})", tabs.len()));
+                    for tab in &tabs {
+                        let marker = if state.active_tab_id == tab.id {
+                            "● "
+                        } else {
+                            "   "
+                        };
+                        if ui
+                            .menu_item(format!("{marker}{}", tab.title))
+                            .clicked()
+                        {
+                            if let WorkspaceTabKind::Page(page) = tab.kind {
+                                state.emit_event(UiEvent::OpenPage(page));
+                            }
+                        }
+                    }
+
+                    ui.menu_separator();
+
                     let open_target_ids = state.ordered_open_target_ids();
+                    ui.menu_label("目标工作台子窗口");
                     if open_target_ids.is_empty() {
                         ui.menu_label("暂无已打开的目标窗口");
                     } else {
@@ -306,28 +330,6 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     }
 
                     ui.menu_separator();
-
-                    let mut open_tools: Vec<(usize, ToolWindowKind)> = state
-                        .open_tool_windows
-                        .iter()
-                        .map(|(kind, win)| (win.cascade_index, *kind))
-                        .collect();
-                    open_tools.sort_unstable_by_key(|(idx, _)| *idx);
-                    if open_tools.is_empty() {
-                        ui.menu_label("暂无已打开的工具窗口");
-                    } else {
-                        for (_, kind) in open_tools.iter().copied() {
-                            let title = match kind {
-                                ToolWindowKind::AuditTasks => "全局审计中心",
-                                other => other.title(),
-                            };
-                            if ui.menu_item(title).clicked() {
-                                state.emit_event(UiEvent::OpenTool(kind));
-                            }
-                        }
-                    }
-
-                    ui.menu_separator();
                     if ui
                         .menu_item("关闭全部目标窗口")
                         .disabled(open_target_ids.is_empty())
@@ -335,12 +337,13 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     {
                         state.emit_event(UiEvent::CloseAllTargetWindows);
                     }
+                    let has_closable_tab = state.tabs.iter().any(|t| t.closable);
                     if ui
-                        .menu_item("关闭全部工具窗口")
-                        .disabled(open_tools.is_empty())
+                        .menu_item("关闭全部标签页")
+                        .disabled(!has_closable_tab)
                         .clicked()
                     {
-                        state.emit_event(UiEvent::CloseAllToolWindows);
+                        state.emit_event(UiEvent::CloseAllTabs);
                     }
                 });
 
@@ -491,9 +494,11 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
 }
 
 fn tool_toggle(ui: &mut Ui<'_>, state: &mut DesktopAppState, kind: ToolWindowKind, label: &str) {
-    let is_open = state.is_tool_window_open(kind);
+    let is_active = kind
+        .to_page()
+        .is_some_and(|page| state.active_page() == page);
     let mut button = ui.button(label).small();
-    if is_open {
+    if is_active {
         button = button.primary();
     } else {
         button = button.outline();
