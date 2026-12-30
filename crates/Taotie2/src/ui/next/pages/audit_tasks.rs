@@ -180,9 +180,10 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     // Error banners (audit + task errors share one strip row each).
-    for err in [page.audit_error.clone(), page.task_error.clone()]
+    if let Some(err) = [page.audit_error.clone(), page.task_error.clone()]
         .into_iter()
         .flatten()
+        .next()
     {
         ui.row()
             .w_fill()
@@ -200,7 +201,6 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     }
                 }
             });
-        break;
     }
 
     match page.active_tab {
