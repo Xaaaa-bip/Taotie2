@@ -66,7 +66,9 @@ impl CodeLang {
     /// syntax language.
     pub fn from_ui_language(language: &str) -> Self {
         match language.trim().to_ascii_lowercase().as_str() {
-            "java" | "javascript" | "csharp" | "c#" | "cs" | "php" | "python" | "py" => Self::CStyle,
+            "java" | "javascript" | "csharp" | "c#" | "cs" | "php" | "python" | "py" => {
+                Self::CStyle
+            }
             "json" => Self::Json,
             "yaml" | "yml" => Self::Yaml,
             "sql" => Self::Sql,
@@ -242,7 +244,9 @@ fn highlight_json(text: &str) -> Vec<HighlightSpan> {
             };
             push_span(&mut out, i, end, kind);
             i = end;
-        } else if b.is_ascii_digit() || (b == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit()) {
+        } else if b.is_ascii_digit()
+            || (b == b'-' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit())
+        {
             let mut end = i + 1;
             while end < bytes.len()
                 && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'.' | b'+' | b'-'))
@@ -302,7 +306,12 @@ fn highlight_yaml_line(text: &str, start: usize, end: usize, out: &mut Vec<Highl
     let trimmed_end = trimmed.trim_end().len();
     let code_end = find_yaml_comment(trimmed).unwrap_or(trimmed_end);
     if code_end < trimmed_end {
-        push_span(out, start + lead + code_end, start + lead + trimmed_end, TokenKind::Comment);
+        push_span(
+            out,
+            start + lead + code_end,
+            start + lead + trimmed_end,
+            TokenKind::Comment,
+        );
     }
     let code = &trimmed[..code_end];
     let mut rest_off = 0usize;
@@ -387,7 +396,12 @@ fn highlight_yaml_value(text: &str, start: usize, end: usize, out: &mut Vec<High
     while i < bytes.len() {
         let b = bytes[i];
         if value[i..].starts_with("@@@CHANNEL") {
-            push_span(out, start + i, start + i + "@@@CHANNEL".len(), TokenKind::Tag);
+            push_span(
+                out,
+                start + i,
+                start + i + "@@@CHANNEL".len(),
+                TokenKind::Tag,
+            );
             i += "@@@CHANNEL".len();
         } else if b == b'"' || b == b'\'' {
             let local_end = scan_relative_string(value, i, b);
@@ -618,68 +632,67 @@ fn is_keyword(word: &str, sql: bool) -> bool {
     ) {
         return true;
     }
-    sql
-        && matches!(
-            word.to_ascii_uppercase().as_str(),
-            "SELECT"
-                | "FROM"
-                | "WHERE"
-                | "INSERT"
-                | "INTO"
-                | "VALUES"
-                | "UPDATE"
-                | "SET"
-                | "DELETE"
-                | "CREATE"
-                | "ALTER"
-                | "DROP"
-                | "TABLE"
-                | "DATABASE"
-                | "INDEX"
-                | "VIEW"
-                | "JOIN"
-                | "LEFT"
-                | "RIGHT"
-                | "INNER"
-                | "OUTER"
-                | "ON"
-                | "GROUP"
-                | "BY"
-                | "ORDER"
-                | "ASC"
-                | "DESC"
-                | "LIMIT"
-                | "OFFSET"
-                | "UNION"
-                | "ALL"
-                | "AS"
-                | "AND"
-                | "OR"
-                | "NOT"
-                | "NULL"
-                | "IS"
-                | "IN"
-                | "LIKE"
-                | "BETWEEN"
-                | "EXISTS"
-                | "DISTINCT"
-                | "COUNT"
-                | "SUM"
-                | "AVG"
-                | "MIN"
-                | "MAX"
-                | "TOP"
-                | "SHOW"
-                | "DESCRIBE"
-                | "EXPLAIN"
-                | "USE"
-                | "HAVING"
-                | "CASE"
-                | "WHEN"
-                | "THEN"
-                | "ELSE"
-                | "END"
-        )
+    sql && matches!(
+        word.to_ascii_uppercase().as_str(),
+        "SELECT"
+            | "FROM"
+            | "WHERE"
+            | "INSERT"
+            | "INTO"
+            | "VALUES"
+            | "UPDATE"
+            | "SET"
+            | "DELETE"
+            | "CREATE"
+            | "ALTER"
+            | "DROP"
+            | "TABLE"
+            | "DATABASE"
+            | "INDEX"
+            | "VIEW"
+            | "JOIN"
+            | "LEFT"
+            | "RIGHT"
+            | "INNER"
+            | "OUTER"
+            | "ON"
+            | "GROUP"
+            | "BY"
+            | "ORDER"
+            | "ASC"
+            | "DESC"
+            | "LIMIT"
+            | "OFFSET"
+            | "UNION"
+            | "ALL"
+            | "AS"
+            | "AND"
+            | "OR"
+            | "NOT"
+            | "NULL"
+            | "IS"
+            | "IN"
+            | "LIKE"
+            | "BETWEEN"
+            | "EXISTS"
+            | "DISTINCT"
+            | "COUNT"
+            | "SUM"
+            | "AVG"
+            | "MIN"
+            | "MAX"
+            | "TOP"
+            | "SHOW"
+            | "DESCRIBE"
+            | "EXPLAIN"
+            | "USE"
+            | "HAVING"
+            | "CASE"
+            | "WHEN"
+            | "THEN"
+            | "ELSE"
+            | "END"
+    )
 }
 
 fn is_builtin_type(word: &str) -> bool {
@@ -736,7 +749,10 @@ mod tests {
         assert_eq!(CodeLang::detect("args.json"), CodeLang::Json);
         assert_eq!(CodeLang::detect("query.sql"), CodeLang::Sql);
         assert_eq!(CodeLang::Auto.resolve("{\"a\": 1}"), CodeLang::Json);
-        assert_eq!(CodeLang::Auto.resolve("name: demo\nport: 80\n"), CodeLang::Yaml);
+        assert_eq!(
+            CodeLang::Auto.resolve("name: demo\nport: 80\n"),
+            CodeLang::Yaml
+        );
         assert_eq!(CodeLang::from_ui_language("java"), CodeLang::CStyle);
     }
 
@@ -749,8 +765,9 @@ mod tests {
         assert!(kinds.contains(&TokenKind::String));
         assert!(kinds.contains(&TokenKind::Number));
         assert!(kinds.contains(&TokenKind::Keyword));
-        assert!(spans.iter().all(|s| text.is_char_boundary(s.range.start)
-            && text.is_char_boundary(s.range.end)));
+        assert!(spans
+            .iter()
+            .all(|s| text.is_char_boundary(s.range.start) && text.is_char_boundary(s.range.end)));
     }
 
     #[test]
@@ -771,7 +788,8 @@ mod tests {
         assert!(spans.iter().any(|s| s.kind == TokenKind::Type));
         assert!(spans.iter().any(|s| s.kind == TokenKind::Comment));
         assert!(spans.iter().any(|s| s.kind == TokenKind::String));
-        assert!(spans.iter().all(|s| text.is_char_boundary(s.range.start)
-            && text.is_char_boundary(s.range.end)));
+        assert!(spans
+            .iter()
+            .all(|s| text.is_char_boundary(s.range.start) && text.is_char_boundary(s.range.end)));
     }
 }

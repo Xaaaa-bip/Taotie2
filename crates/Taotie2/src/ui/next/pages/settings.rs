@@ -377,13 +377,18 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     if let Some(err) = page.error_message.clone() {
-        ui.row().w_fill().items_center().px(12).gap(8).children(|ui| {
-            ui.text(err.as_str()).text_sm().text_color(palette.danger);
-            ui.spacer();
-            if ui.button("关闭").outline().small().clicked() {
-                page.error_message = None;
-            }
-        });
+        ui.row()
+            .w_fill()
+            .items_center()
+            .px(12)
+            .gap(8)
+            .children(|ui| {
+                ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                ui.spacer();
+                if ui.button("关闭").outline().small().clicked() {
+                    page.error_message = None;
+                }
+            });
     }
 
     let avail_w = ui.available_width().max(240.0);

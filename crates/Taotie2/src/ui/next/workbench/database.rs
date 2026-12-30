@@ -591,7 +591,9 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         .take()
                     {
                         match std::fs::write(&path, csv_buf.as_bytes()) {
-                            Ok(()) => state.toast_success(format!("已导出 CSV: {}", path.display())),
+                            Ok(()) => {
+                                state.toast_success(format!("已导出 CSV: {}", path.display()))
+                            }
                             Err(e) => state.toast_error(format!("导出 CSV 失败: {e}")),
                         }
                     }
@@ -1373,101 +1375,93 @@ fn render_right_workspace(
     ui.column().fill().gap(0).children(|ui| {
         // 1. Top connection bar.
         workbench_toolbar(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(10)
-                .gap(6)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<DatabaseTabState>(shell_id);
-                    let running =
-                        st.pending_plugin_query.is_some() || st.pending_module.is_some();
-                    let idx = st.active_idx.min(st.configs.len().saturating_sub(1));
-                    let active_cfg = st.configs.get(idx).cloned().unwrap_or_default();
+            ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<DatabaseTabState>(shell_id);
+                let running = st.pending_plugin_query.is_some() || st.pending_module.is_some();
+                let idx = st.active_idx.min(st.configs.len().saturating_sub(1));
+                let active_cfg = st.configs.get(idx).cloned().unwrap_or_default();
 
-                    let cfg_opts: Vec<(usize, String)> = st
-                        .configs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (i, c.display_name()))
-                        .collect();
-                    let mut chosen_idx = idx;
-                    ui.select(&mut chosen_idx, &cfg_opts).w(146.0).small();
-                    if chosen_idx != st.active_idx {
-                        st.active_idx = chosen_idx;
-                        st.selected_db = st.configs[chosen_idx].database.clone();
-                        st.selected_table = None;
+                let cfg_opts: Vec<(usize, String)> = st
+                    .configs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| (i, c.display_name()))
+                    .collect();
+                let mut chosen_idx = idx;
+                ui.select(&mut chosen_idx, &cfg_opts).w(146.0).small();
+                if chosen_idx != st.active_idx {
+                    st.active_idx = chosen_idx;
+                    st.selected_db = st.configs[chosen_idx].database.clone();
+                    st.selected_table = None;
+                }
+                ui.text(format!(
+                    "{} · {}:{}",
+                    active_cfg.driver, active_cfg.host, active_cfg.port
+                ))
+                .mono()
+                .text_sm()
+                .text_color(palette.text_muted);
+                ui.vertical_separator();
+                ui.text("库:").text_sm().text_color(palette.text_muted);
+                let mut db_buf = st.selected_db.clone();
+                if ui
+                    .text_input(&mut db_buf)
+                    .small()
+                    .w(104.0)
+                    .placeholder("默认库名")
+                    .changed()
+                {
+                    st.selected_db = db_buf.clone();
+                    if let Some(c) = st.configs.get_mut(idx) {
+                        c.database = db_buf;
                     }
-                    ui.text(format!(
-                        "{} · {}:{}",
-                        active_cfg.driver, active_cfg.host, active_cfg.port
-                    ))
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                    ui.vertical_separator();
-                    ui.text("库:")
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                    let mut db_buf = st.selected_db.clone();
-                    if ui
-                        .text_input(&mut db_buf)
-                        .small()
-                        .w(104.0)
-                        .placeholder("默认库名")
-                        .changed()
-                    {
-                        st.selected_db = db_buf.clone();
-                        if let Some(c) = st.configs.get_mut(idx) {
-                            c.database = db_buf;
-                        }
-                    }
-                    ui.spacer();
-                    if ui
-                        .button("编辑")
-                        .outline()
-                        .small()
-                        .tooltip("编辑当前数据库连接配置")
-                        .clicked()
-                    {
-                        st.open_cfg_modal(idx, active_cfg.clone());
-                        ui.open_dialog(CFG_MODAL_KEY);
-                    }
-                    if ui
-                        .button("测试")
-                        .outline()
-                        .small()
-                        .disabled(running)
-                        .tooltip("测试当前数据库连接")
-                        .clicked()
-                    {
-                        let conn_val = conn_value(&active_cfg);
-                        st.query_started_at = Some(Instant::now());
-                        st.pending_module = Some(backend.invoke_module(
-                            shell_id,
-                            "database",
-                            build_module_params("test", json!({ "connection": conn_val })),
-                        ));
-                    }
-                    if ui
-                        .button("驱动")
-                        .outline()
-                        .small()
-                        .disabled(running)
-                        .tooltip("检测目标可用数据库驱动")
-                        .clicked()
-                    {
-                        let conn_val = conn_value(&active_cfg);
-                        st.query_started_at = Some(Instant::now());
-                        st.pending_module = Some(backend.invoke_module(
-                            shell_id,
-                            "database",
-                            build_module_params("drivers", json!({ "connection": conn_val })),
-                        ));
-                    }
-                });
+                }
+                ui.spacer();
+                if ui
+                    .button("编辑")
+                    .outline()
+                    .small()
+                    .tooltip("编辑当前数据库连接配置")
+                    .clicked()
+                {
+                    st.open_cfg_modal(idx, active_cfg.clone());
+                    ui.open_dialog(CFG_MODAL_KEY);
+                }
+                if ui
+                    .button("测试")
+                    .outline()
+                    .small()
+                    .disabled(running)
+                    .tooltip("测试当前数据库连接")
+                    .clicked()
+                {
+                    let conn_val = conn_value(&active_cfg);
+                    st.query_started_at = Some(Instant::now());
+                    st.pending_module = Some(backend.invoke_module(
+                        shell_id,
+                        "database",
+                        build_module_params("test", json!({ "connection": conn_val })),
+                    ));
+                }
+                if ui
+                    .button("驱动")
+                    .outline()
+                    .small()
+                    .disabled(running)
+                    .tooltip("检测目标可用数据库驱动")
+                    .clicked()
+                {
+                    let conn_val = conn_value(&active_cfg);
+                    st.query_started_at = Some(Instant::now());
+                    st.pending_module = Some(backend.invoke_module(
+                        shell_id,
+                        "database",
+                        build_module_params("drivers", json!({ "connection": conn_val })),
+                    ));
+                }
+            });
         });
 
         // Error banner.
@@ -1540,122 +1534,112 @@ fn render_sql_editor(
         .gap(0)
         .children(|ui| {
             components::toolbar_strip(ui, palette, |ui| {
-                ui.row()
-                    .fill()
-                    .items_center()
-                    .px(10)
-                    .gap(6)
-                    .children(|ui| {
-                        let st = state
-                            .workbench_store
-                            .get_or_default::<DatabaseTabState>(shell_id);
-                        let running =
-                            st.pending_plugin_query.is_some() || st.pending_module.is_some();
-                        if ui
-                            .button("执行 (Ctrl+Enter)")
-                            .primary()
-                            .small()
-                            .disabled(running)
-                            .tooltip("执行当前 SQL (Ctrl+Enter)")
-                            .clicked()
-                        {
-                            let sql_trimmed = st.sql_query.trim().to_string();
-                            let idx = st.active_idx.min(st.configs.len().saturating_sub(1));
-                            let active_cfg = st.configs.get(idx).cloned().unwrap_or_default();
-                            let conn_val = conn_value(&active_cfg);
-                            st.query_started_at = Some(Instant::now());
-                            if st.exec_mode == "execute" {
-                                st.push_history(&sql_trimmed);
-                                st.pending_module = Some(backend.invoke_module(
-                                    shell_id,
-                                    "database",
-                                    build_module_params(
-                                        "execute",
-                                        json!({ "connection": conn_val, "sql": sql_trimmed }),
-                                    ),
-                                ));
-                            } else {
-                                st.push_history(&sql_trimmed);
-                                st.pending_plugin_query = Some(backend.execute_plugin(
-                                    shell_id,
-                                    "db.query",
+                ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                    let st = state
+                        .workbench_store
+                        .get_or_default::<DatabaseTabState>(shell_id);
+                    let running = st.pending_plugin_query.is_some() || st.pending_module.is_some();
+                    if ui
+                        .button("执行 (Ctrl+Enter)")
+                        .primary()
+                        .small()
+                        .disabled(running)
+                        .tooltip("执行当前 SQL (Ctrl+Enter)")
+                        .clicked()
+                    {
+                        let sql_trimmed = st.sql_query.trim().to_string();
+                        let idx = st.active_idx.min(st.configs.len().saturating_sub(1));
+                        let active_cfg = st.configs.get(idx).cloned().unwrap_or_default();
+                        let conn_val = conn_value(&active_cfg);
+                        st.query_started_at = Some(Instant::now());
+                        if st.exec_mode == "execute" {
+                            st.push_history(&sql_trimmed);
+                            st.pending_module = Some(backend.invoke_module(
+                                shell_id,
+                                "database",
+                                build_module_params(
+                                    "execute",
                                     json!({ "connection": conn_val, "sql": sql_trimmed }),
-                                ));
+                                ),
+                            ));
+                        } else {
+                            st.push_history(&sql_trimmed);
+                            st.pending_plugin_query = Some(backend.execute_plugin(
+                                shell_id,
+                                "db.query",
+                                json!({ "connection": conn_val, "sql": sql_trimmed }),
+                            ));
+                        }
+                    }
+                    if running {
+                        ui.spinner();
+                    }
+                    let mode_opts = [
+                        ("select".to_string(), "查询 (SELECT)".to_string()),
+                        ("execute".to_string(), "更新 (DML)".to_string()),
+                    ];
+                    let mut mode = st.exec_mode.clone();
+                    ui.select(&mut mode, &mode_opts).w(118.0).small();
+                    if mode != st.exec_mode {
+                        st.exec_mode = mode;
+                    }
+                    let example_resp = ui.button("常用 SQL ▼").outline().small().response();
+                    ui.popover(&example_resp).children(|ui| {
+                        ui.column().w(200.0).gap(1).children(|ui| {
+                            for (lbl, sql) in SQL_EXAMPLES {
+                                if ui.menu_item(*lbl).clicked() {
+                                    st.sql_query = (*sql).to_string();
+                                }
                             }
-                        }
-                        if running {
-                            ui.spinner();
-                        }
-                        let mode_opts = [
-                            ("select".to_string(), "查询 (SELECT)".to_string()),
-                            ("execute".to_string(), "更新 (DML)".to_string()),
-                        ];
-                        let mut mode = st.exec_mode.clone();
-                        ui.select(&mut mode, &mode_opts).w(118.0).small();
-                        if mode != st.exec_mode {
-                            st.exec_mode = mode;
-                        }
-                        let example_resp = ui.button("常用 SQL ▼").outline().small().response();
-                        ui.popover(&example_resp).children(|ui| {
-                            ui.column().w(200.0).gap(1).children(|ui| {
-                                for (lbl, sql) in SQL_EXAMPLES {
-                                    if ui.menu_item(*lbl).clicked() {
-                                        st.sql_query = (*sql).to_string();
-                                    }
-                                }
-                            });
                         });
-                        let hist_label = format!("历史 ({}/{SQL_HISTORY_MAX})", st.sql_history.len());
-                        let hist_resp = ui.button(hist_label).outline().small().response();
-                        ui.popover(&hist_resp).children(|ui| {
-                            ui.column().w(360.0).gap(1).children(|ui| {
-                                if st.sql_history.is_empty() {
-                                    ui.text("暂无执行历史")
-                                        .text_sm()
-                                        .text_color(palette.text_muted);
-                                } else {
-                                    let history_snapshot = st.sql_history.clone();
-                                    for sql in history_snapshot {
-                                        let preview = truncate_sql_preview(&sql, 56);
-                                        if ui.menu_item(preview).tooltip(sql.clone()).clicked()
-                                        {
-                                            st.sql_query = sql;
-                                        }
-                                    }
-                                    ui.menu_separator();
-                                    if ui.menu_item("清空历史").clicked() {
-                                        st.sql_history.clear();
-                                    }
-                                }
-                            });
-                        });
-                        ui.spacer();
-                        if ui.button("清空").outline().small().clicked() {
-                            st.sql_query.clear();
-                        }
                     });
+                    let hist_label = format!("历史 ({}/{SQL_HISTORY_MAX})", st.sql_history.len());
+                    let hist_resp = ui.button(hist_label).outline().small().response();
+                    ui.popover(&hist_resp).children(|ui| {
+                        ui.column().w(360.0).gap(1).children(|ui| {
+                            if st.sql_history.is_empty() {
+                                ui.text("暂无执行历史")
+                                    .text_sm()
+                                    .text_color(palette.text_muted);
+                            } else {
+                                let history_snapshot = st.sql_history.clone();
+                                for sql in history_snapshot {
+                                    let preview = truncate_sql_preview(&sql, 56);
+                                    if ui.menu_item(preview).tooltip(sql.clone()).clicked() {
+                                        st.sql_query = sql;
+                                    }
+                                }
+                                ui.menu_separator();
+                                if ui.menu_item("清空历史").clicked() {
+                                    st.sql_history.clear();
+                                }
+                            }
+                        });
+                    });
+                    ui.spacer();
+                    if ui.button("清空").outline().small().clicked() {
+                        st.sql_query.clear();
+                    }
+                });
             });
             components::hline(ui, palette);
 
             let st = state
                 .workbench_store
                 .get_or_default::<DatabaseTabState>(shell_id);
-            ui.column()
-                .fill()
-                .bg(palette.code_bg)
-                .children(|ui| {
-                    code_editor::render(
-                        ui,
-                        palette,
-                        &format!("db_sql_editor_{shell_id}"),
-                        &mut st.sql_query,
-                        CodeLang::Sql,
-                        true,
-                        false,
-                        true,
-                        "输入 SQL 语句，按 Ctrl+Enter 执行...",
-                    );
-                });
+            ui.column().fill().bg(palette.code_bg).children(|ui| {
+                code_editor::render(
+                    ui,
+                    palette,
+                    &format!("db_sql_editor_{shell_id}"),
+                    &mut st.sql_query,
+                    CodeLang::Sql,
+                    true,
+                    false,
+                    true,
+                    "输入 SQL 语句，按 Ctrl+Enter 执行...",
+                );
+            });
         });
 }
 
@@ -1736,92 +1720,86 @@ fn render_result_panel(
 
             // Result top bar.
             components::toolbar_strip(ui, palette, |ui| {
-                ui.row()
-                    .fill()
-                    .items_center()
-                    .px(10)
-                    .gap(6)
-                    .children(|ui| {
-                        let st = state
-                            .workbench_store
-                            .get_or_default::<DatabaseTabState>(shell_id);
-                        for (raw, label) in [(false, "表格"), (true, "JSON")] {
-                            let active = st.raw_mode == raw;
-                            let btn = ui.button(label).small();
-                            let btn = if active { btn.primary() } else { btn.ghost() };
-                            if btn.clicked() {
-                                st.raw_mode = raw;
-                            }
+                ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                    let st = state
+                        .workbench_store
+                        .get_or_default::<DatabaseTabState>(shell_id);
+                    for (raw, label) in [(false, "表格"), (true, "JSON")] {
+                        let active = st.raw_mode == raw;
+                        let btn = ui.button(label).small();
+                        let btn = if active { btn.primary() } else { btn.ghost() };
+                        if btn.clicked() {
+                            st.raw_mode = raw;
                         }
-                        ui.vertical_separator();
-                        let stats_txt = if let Some((cols, rows)) = &parsed_table {
-                            if filter_q.is_empty() {
-                                Some(format!("{} 行 × {} 列", rows.len(), cols.len()))
-                            } else {
-                                Some(format!(
-                                    "{}/{} 行 × {} 列",
-                                    visible_indices.len(),
-                                    rows.len(),
-                                    cols.len()
-                                ))
-                            }
-                        } else if has_result_text {
-                            Some("原始响应".to_string())
+                    }
+                    ui.vertical_separator();
+                    let stats_txt = if let Some((cols, rows)) = &parsed_table {
+                        if filter_q.is_empty() {
+                            Some(format!("{} 行 × {} 列", rows.len(), cols.len()))
                         } else {
-                            None
-                        };
-                        if let Some(txt) = stats_txt {
-                            ui.text(txt)
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(if parsed_table.is_some() {
-                                    palette.text_primary
-                                } else {
-                                    palette.text_muted
-                                });
+                            Some(format!(
+                                "{}/{} 行 × {} 列",
+                                visible_indices.len(),
+                                rows.len(),
+                                cols.len()
+                            ))
                         }
-                        if let Some(ms) = elapsed_ms {
-                            ui.text(format!("{ms} ms"))
-                                .mono()
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                        }
-                        let focus_req = st.focus_result_filter;
-                        let filter_resp = ui
-                            .text_input(&mut st.result_filter)
+                    } else if has_result_text {
+                        Some("原始响应".to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(txt) = stats_txt {
+                        ui.text(txt).text_sm().font_semibold().text_color(
+                            if parsed_table.is_some() {
+                                palette.text_primary
+                            } else {
+                                palette.text_muted
+                            },
+                        );
+                    }
+                    if let Some(ms) = elapsed_ms {
+                        ui.text(format!("{ms} ms"))
+                            .mono()
+                            .text_sm()
+                            .text_color(palette.text_muted);
+                    }
+                    let focus_req = st.focus_result_filter;
+                    let filter_resp = ui
+                        .text_input(&mut st.result_filter)
+                        .small()
+                        .w(140.0)
+                        .placeholder("过滤结果 (Ctrl+F)...")
+                        .response();
+                    if focus_req {
+                        ui.focus(&filter_resp);
+                        st.focus_result_filter = false;
+                    }
+                    if !st.result_filter.is_empty()
+                        && ui
+                            .button("×")
+                            .ghost()
                             .small()
-                            .w(140.0)
-                            .placeholder("过滤结果 (Ctrl+F)...")
-                            .response();
-                        if focus_req {
-                            ui.focus(&filter_resp);
-                            st.focus_result_filter = false;
+                            .w(22.0)
+                            .tooltip("清除过滤")
+                            .clicked()
+                    {
+                        st.result_filter.clear();
+                    }
+                    ui.spacer();
+                    if has_result_text && ui.button("复制").outline().small().clicked() {
+                        do_copy_result = true;
+                    }
+                    if let Some((cols, rows)) = &parsed_table {
+                        if ui.button("导出 CSV").outline().small().clicked() {
+                            let export_rows = visible_indices
+                                .iter()
+                                .map(|&i| rows[i].clone())
+                                .collect::<Vec<_>>();
+                            st.export_csv = Some((cols.clone(), export_rows));
                         }
-                        if !st.result_filter.is_empty()
-                            && ui
-                                .button("×")
-                                .ghost()
-                                .small()
-                                .w(22.0)
-                                .tooltip("清除过滤")
-                                .clicked()
-                        {
-                            st.result_filter.clear();
-                        }
-                        ui.spacer();
-                        if has_result_text && ui.button("复制").outline().small().clicked() {
-                            do_copy_result = true;
-                        }
-                        if let Some((cols, rows)) = &parsed_table {
-                            if ui.button("导出 CSV").outline().small().clicked() {
-                                let export_rows = visible_indices
-                                    .iter()
-                                    .map(|&i| rows[i].clone())
-                                    .collect::<Vec<_>>();
-                                st.export_csv = Some((cols.clone(), export_rows));
-                            }
-                        }
-                    });
+                    }
+                });
             });
 
             if do_copy_result {
@@ -1851,8 +1829,7 @@ fn render_result_panel(
                             .and_then(|orig| visible_indices.iter().position(|&i| i == orig));
                         let selected_before = selected_visible;
 
-                        let mut table_cols: Vec<TableColumn> =
-                            Vec::with_capacity(cols.len() + 1);
+                        let mut table_cols: Vec<TableColumn> = Vec::with_capacity(cols.len() + 1);
                         table_cols.push(TableColumn::new("#").w(ROW_NUM_COL_W));
                         for (ci, c) in cols.iter().enumerate() {
                             let col = if ci + 1 == cols.len() {
@@ -1887,16 +1864,10 @@ fn render_result_panel(
                                             copy_cell_text = Some(r.join("\t"));
                                         }
                                     });
-                                    ui.text((vis_idx + 1).to_string())
-                                        .mono()
-                                        .text_sm()
-                                        .muted();
+                                    ui.text((vis_idx + 1).to_string()).mono().text_sm().muted();
                                 });
                                 for col_idx in 0..cols.len() {
-                                    let cell = r
-                                        .get(col_idx)
-                                        .map(String::as_str)
-                                        .unwrap_or("");
+                                    let cell = r.get(col_idx).map(String::as_str).unwrap_or("");
                                     let null_cell = is_null_cell(cell);
                                     row.cell(|ui| {
                                         let text = if null_cell { "NULL" } else { cell };
@@ -1955,28 +1926,21 @@ fn render_result_panel(
                     );
                 } else {
                     let table_h = (win_h - 420.0).max(140.0);
-                    ui.column()
-                        .fill()
-                        .bg(palette.code_bg)
-                        .p(8)
-                        .children(|ui| {
-                            ui.column()
-                                .w_fill()
-                                .h(table_h)
-                                .children(|ui| {
-                                    code_editor::render(
-                                        ui,
-                                        palette,
-                                        &format!("db_result_{shell_id}"),
-                                        &mut st.result_text,
-                                        CodeLang::Auto,
-                                        false,
-                                        false,
-                                        true,
-                                        "",
-                                    );
-                                });
+                    ui.column().fill().bg(palette.code_bg).p(8).children(|ui| {
+                        ui.column().w_fill().h(table_h).children(|ui| {
+                            code_editor::render(
+                                ui,
+                                palette,
+                                &format!("db_result_{shell_id}"),
+                                &mut st.result_text,
+                                CodeLang::Auto,
+                                false,
+                                false,
+                                true,
+                                "",
+                            );
                         });
+                    });
                 }
             }
 
@@ -2060,9 +2024,7 @@ fn render_cfg_modal(
                 .get_or_default::<DatabaseTabState>(shell_id);
             let testing = st.pending_modal_test.is_some();
 
-            let mut row = |label: &str,
-                           ui: &mut Ui<'_>,
-                           f: &mut dyn FnMut(&mut Ui<'_>)| {
+            let mut row = |label: &str, ui: &mut Ui<'_>, f: &mut dyn FnMut(&mut Ui<'_>)| {
                 ui.row().w_fill().items_center().gap(8).children(|ui| {
                     ui.text(label).w(100.0).text_sm().muted();
                     f(ui);
@@ -2106,18 +2068,13 @@ fn render_cfg_modal(
                 ui.text_input(&mut st.cfg_draft.host).small().w_fill();
             });
             row("端口:", ui, &mut |ui| {
-                ui.number_input(&mut st.cfg_draft.port, 0..=65535)
-                    .w(110.0);
+                ui.number_input(&mut st.cfg_draft.port, 0..=65535).w(110.0);
             });
             row("默认数据库:", ui, &mut |ui| {
-                ui.text_input(&mut st.cfg_draft.database)
-                    .small()
-                    .w_fill();
+                ui.text_input(&mut st.cfg_draft.database).small().w_fill();
             });
             row("用户名:", ui, &mut |ui| {
-                ui.text_input(&mut st.cfg_draft.username)
-                    .small()
-                    .w_fill();
+                ui.text_input(&mut st.cfg_draft.username).small().w_fill();
             });
             row("密码:", ui, &mut |ui| {
                 let show_password = st.cfg_show_password;
@@ -2129,7 +2086,11 @@ fn render_cfg_modal(
                         .password()
                         .w_fill();
                 }
-                let toggle_lbl = if st.cfg_show_password { "隐藏" } else { "显示" };
+                let toggle_lbl = if st.cfg_show_password {
+                    "隐藏"
+                } else {
+                    "显示"
+                };
                 if ui
                     .button(toggle_lbl)
                     .outline()
@@ -2145,9 +2106,7 @@ fn render_cfg_modal(
                 }
             });
             row("字符编码:", ui, &mut |ui| {
-                ui.text_input(&mut st.cfg_draft.charset)
-                    .small()
-                    .w_fill();
+                ui.text_input(&mut st.cfg_draft.charset).small().w_fill();
             });
 
             let (driver_label, driver_hint, pick_label, filter_name, filter_exts) =
@@ -2173,12 +2132,7 @@ fn render_cfg_modal(
                     .small()
                     .w_fill()
                     .placeholder(driver_hint);
-                if ui
-                    .button(pick_label)
-                    .outline()
-                    .small()
-                    .clicked()
-                {
+                if ui.button(pick_label).outline().small().clicked() {
                     pick_driver = true;
                 }
             });

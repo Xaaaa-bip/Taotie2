@@ -125,7 +125,10 @@ fn status_rank(status: &str) -> u8 {
     }
 }
 
-fn status_display<'a>(status: &'a str, palette: &crate::ui::next::theme::Palette) -> (&'a str, cpui::Color, cpui::Color) {
+fn status_display<'a>(
+    status: &'a str,
+    palette: &crate::ui::next::theme::Palette,
+) -> (&'a str, cpui::Color, cpui::Color) {
     match status.trim().to_ascii_lowercase().as_str() {
         "active" | "running" => ("运行中", palette.success, palette.text_primary),
         "starting" | "pending" => ("启动中", palette.warning, palette.text_primary),
@@ -385,225 +388,204 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     // Bar 1: counts + filter + refresh.
     components::toolbar_strip(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<TunnelsState>(shell_id);
-                let total_count = st.tunnels.len();
-                let active_count = st
-                    .tunnels
-                    .iter()
-                    .filter(|t| is_active_status(&t.status))
-                    .count();
-                let active_conns: u64 = st.tunnels.iter().map(|t| t.active_connections).sum();
-                let refreshing = st.pending_list.is_some();
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<TunnelsState>(shell_id);
+            let total_count = st.tunnels.len();
+            let active_count = st
+                .tunnels
+                .iter()
+                .filter(|t| is_active_status(&t.status))
+                .count();
+            let active_conns: u64 = st.tunnels.iter().map(|t| t.active_connections).sum();
+            let refreshing = st.pending_list.is_some();
 
-                ui.row()
-                    .size(7.0, 7.0)
-                    .rounded_full()
-                    .bg(if active_count > 0 {
-                        palette.success
-                    } else {
-                        palette.text_muted
-                    });
-                let active_label = format!("活跃 {active_count}/{total_count}");
-                if active_count > 0 {
-                    ui.text(active_label)
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary);
+            ui.row()
+                .size(7.0, 7.0)
+                .rounded_full()
+                .bg(if active_count > 0 {
+                    palette.success
                 } else {
-                    ui.text(active_label)
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                }
-                ui.text(format!("· 连接 {active_conns}"))
+                    palette.text_muted
+                });
+            let active_label = format!("活跃 {active_count}/{total_count}");
+            if active_count > 0 {
+                ui.text(active_label)
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.text_primary);
+            } else {
+                ui.text(active_label)
                     .text_sm()
                     .text_color(palette.text_muted);
-                ui.vertical_separator();
+            }
+            ui.text(format!("· 连接 {active_conns}"))
+                .text_sm()
+                .text_color(palette.text_muted);
+            ui.vertical_separator();
 
-                let filter_resp = ui
-                    .text_input(&mut st.filter_keyword)
-                    .w(150.0)
+            let filter_resp = ui
+                .text_input(&mut st.filter_keyword)
+                .w(150.0)
+                .small()
+                .placeholder("筛选地址 / 类型 / 备注...")
+                .response();
+            if focus_filter {
+                ui.focus(&filter_resp);
+            }
+            if filter_resp.focused() && !st.filter_keyword.is_empty() && ui.key_pressed(Key::Escape)
+            {
+                st.filter_keyword.clear();
+            }
+            if !st.filter_keyword.is_empty()
+                && ui
+                    .button("×")
+                    .ghost()
                     .small()
-                    .placeholder("筛选地址 / 类型 / 备注...")
-                    .response();
-                if focus_filter {
-                    ui.focus(&filter_resp);
-                }
-                if filter_resp.focused()
-                    && !st.filter_keyword.is_empty()
-                    && ui.key_pressed(Key::Escape)
-                {
-                    st.filter_keyword.clear();
-                }
-                if !st.filter_keyword.is_empty()
-                    && ui
-                        .button("×")
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .tooltip("清空筛选")
-                        .clicked()
-                {
-                    st.filter_keyword.clear();
-                }
+                    .w(24.0)
+                    .tooltip("清空筛选")
+                    .clicked()
+            {
+                st.filter_keyword.clear();
+            }
 
-                ui.checkbox(&mut st.only_running, "仅运行中");
-                if ui.checkbox(&mut st.show_all_shells, "全部目标").changed() {
-                    do_refresh = true;
-                }
-                ui.spacer();
-                if refreshing {
-                    ui.spinner();
-                }
-                ui.checkbox(&mut st.auto_refresh, "5s 自动");
-                if ui.button("刷新").outline().small().clicked() {
-                    do_refresh = true;
-                    do_refresh_logs = true;
-                }
-            });
+            ui.checkbox(&mut st.only_running, "仅运行中");
+            if ui.checkbox(&mut st.show_all_shells, "全部目标").changed() {
+                do_refresh = true;
+            }
+            ui.spacer();
+            if refreshing {
+                ui.spinner();
+            }
+            ui.checkbox(&mut st.auto_refresh, "5s 自动");
+            if ui.button("刷新").outline().small().clicked() {
+                do_refresh = true;
+                do_refresh_logs = true;
+            }
+        });
     });
 
     ui.column().h(4).w_fill();
 
     // Bar 2: create form.
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<TunnelsState>(shell_id);
-                let creating = st.pending_create.is_some();
-                let kind_opts: Vec<(String, String)> = ["socks5", "local_forward", "remote_forward"]
-                    .iter()
-                    .map(|k| ((*k).to_string(), format_kind_combo_label(k).to_string()))
-                    .collect();
-                let mut chosen_kind = st.kind.clone();
-                if !kind_opts.iter().any(|(v, _)| *v == chosen_kind) {
-                    chosen_kind = "socks5".to_string();
-                }
-                ui.select(&mut chosen_kind, &kind_opts)
-                    .w(112.0)
-                    .small();
-                if chosen_kind != st.kind {
-                    st.kind = chosen_kind;
-                }
-                let is_socks5 = st.kind.eq_ignore_ascii_case("socks5");
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<TunnelsState>(shell_id);
+            let creating = st.pending_create.is_some();
+            let kind_opts: Vec<(String, String)> = ["socks5", "local_forward", "remote_forward"]
+                .iter()
+                .map(|k| ((*k).to_string(), format_kind_combo_label(k).to_string()))
+                .collect();
+            let mut chosen_kind = st.kind.clone();
+            if !kind_opts.iter().any(|(v, _)| *v == chosen_kind) {
+                chosen_kind = "socks5".to_string();
+            }
+            ui.select(&mut chosen_kind, &kind_opts).w(112.0).small();
+            if chosen_kind != st.kind {
+                st.kind = chosen_kind;
+            }
+            let is_socks5 = st.kind.eq_ignore_ascii_case("socks5");
 
-                ui.text("监听")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let listen_resp = ui
-                    .text_input(&mut st.listen_addr)
+            ui.text("监听").text_sm().text_color(palette.text_muted);
+            let listen_resp = ui
+                .text_input(&mut st.listen_addr)
+                .mono()
+                .small()
+                .w(140.0)
+                .placeholder("127.0.0.1:1080")
+                .response();
+
+            let mut target_submitted = false;
+            if is_socks5 {
+                let has_auth = !st.username.trim().is_empty() || !st.password.is_empty();
+                let auth_label = if has_auth {
+                    "认证* ▼"
+                } else {
+                    "认证 ▼"
+                };
+                let auth_tip = if has_auth {
+                    format!("已配置 SOCKS5 认证用户: {}", st.username.trim())
+                } else {
+                    "配置可选 SOCKS5 用户名与密码".to_string()
+                };
+                let auth_resp = ui
+                    .button(auth_label)
+                    .ghost()
+                    .small()
+                    .tooltip(auth_tip)
+                    .response();
+                ui.popover(&auth_resp).children(|ui| {
+                    ui.column().w(230.0).gap(6).children(|ui| {
+                        ui.text("SOCKS5 认证 (可选)")
+                            .text_sm()
+                            .font_semibold()
+                            .text_color(palette.text_primary);
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text("用户").text_sm().text_color(palette.text_muted);
+                            ui.text_input(&mut st.username)
+                                .w_fill()
+                                .small()
+                                .placeholder("留空则免认证");
+                        });
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            ui.text("密码").text_sm().text_color(palette.text_muted);
+                            ui.text_input(&mut st.password)
+                                .w_fill()
+                                .small()
+                                .password()
+                                .placeholder("可选密码");
+                        });
+                        ui.row().w_fill().items_center().gap(6).children(|ui| {
+                            if ui.button("完成").outline().small().clicked() {
+                                ui.close_popover();
+                            }
+                            if has_auth && ui.button("清空").ghost().small().clicked() {
+                                st.username.clear();
+                                st.password.clear();
+                            }
+                        });
+                    });
+                });
+            } else {
+                ui.text("→").text_sm().text_color(palette.text_muted);
+                ui.text("目标").text_sm().text_color(palette.text_muted);
+                let target_resp = ui
+                    .text_input(&mut st.target_addr)
                     .mono()
                     .small()
                     .w(140.0)
-                    .placeholder("127.0.0.1:1080")
+                    .placeholder("127.0.0.1:3306")
                     .response();
+                target_submitted = target_resp.submitted();
+            }
 
-                let mut target_submitted = false;
-                if is_socks5 {
-                    let has_auth = !st.username.trim().is_empty() || !st.password.is_empty();
-                    let auth_label = if has_auth { "认证* ▼" } else { "认证 ▼" };
-                    let auth_tip = if has_auth {
-                        format!("已配置 SOCKS5 认证用户: {}", st.username.trim())
-                    } else {
-                        "配置可选 SOCKS5 用户名与密码".to_string()
-                    };
-                    let auth_resp = ui
-                        .button(auth_label)
-                        .ghost()
-                        .small()
-                        .tooltip(auth_tip)
-                        .response();
-                    ui.popover(&auth_resp).children(|ui| {
-                        ui.column().w(230.0).gap(6).children(|ui| {
-                            ui.text("SOCKS5 认证 (可选)")
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(palette.text_primary);
-                            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                ui.text("用户")
-                                    .text_sm()
-                                    .text_color(palette.text_muted);
-                                ui.text_input(&mut st.username)
-                                    .w_fill()
-                                    .small()
-                                    .placeholder("留空则免认证");
-                            });
-                            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                ui.text("密码")
-                                    .text_sm()
-                                    .text_color(palette.text_muted);
-                                ui.text_input(&mut st.password)
-                                    .w_fill()
-                                    .small()
-                                    .password()
-                                    .placeholder("可选密码");
-                            });
-                            ui.row().w_fill().items_center().gap(6).children(|ui| {
-                                if ui.button("完成").outline().small().clicked() {
-                                    ui.close_popover();
-                                }
-                                if has_auth && ui.button("清空").ghost().small().clicked() {
-                                    st.username.clear();
-                                    st.password.clear();
-                                }
-                            });
-                        });
-                    });
-                } else {
-                    ui.text("→").text_sm().text_color(palette.text_muted);
-                    ui.text("目标")
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                    let target_resp = ui
-                        .text_input(&mut st.target_addr)
-                        .mono()
-                        .small()
-                        .w(140.0)
-                        .placeholder("127.0.0.1:3306")
-                        .response();
-                    target_submitted = target_resp.submitted();
-                }
-
-                ui.text("备注")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let remark_resp = ui
-                    .text_input(&mut st.remark)
-                    .small()
-                    .w(110.0)
-                    .placeholder("可选备注")
-                    .response();
-                if !creating
-                    && (listen_resp.submitted() || target_submitted || remark_resp.submitted())
-                {
-                    do_create = true;
-                }
-                if ui
-                    .button("添加并启动")
-                    .primary()
-                    .small()
-                    .disabled(creating)
-                    .clicked()
-                {
-                    do_create = true;
-                }
-                if creating {
-                    ui.spinner();
-                }
-            });
+            ui.text("备注").text_sm().text_color(palette.text_muted);
+            let remark_resp = ui
+                .text_input(&mut st.remark)
+                .small()
+                .w(110.0)
+                .placeholder("可选备注")
+                .response();
+            if !creating && (listen_resp.submitted() || target_submitted || remark_resp.submitted())
+            {
+                do_create = true;
+            }
+            if ui
+                .button("添加并启动")
+                .primary()
+                .small()
+                .disabled(creating)
+                .clicked()
+            {
+                do_create = true;
+            }
+            if creating {
+                ui.spinner();
+            }
+        });
     });
 
     // Error banner.
@@ -660,9 +642,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         .truncate()
                         .w_fill()
                         .tooltip(confirm_summary.clone());
-                    ui.text("Esc 取消")
-                        .text_sm()
-                        .text_color(palette.text_muted);
+                    ui.text("Esc 取消").text_sm().text_color(palette.text_muted);
                     if ui.button("取消").outline().small().clicked() {
                         cancel_confirm = true;
                     }
@@ -721,8 +701,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     } else {
         metrics::SUB_BAR_H + 2.0
     };
-    let table_pane_h = (win_h - 62.0 - 30.0 - 30.0 - 4.0 - reserved_log_h - 12.0)
-        .max(120.0);
+    let table_pane_h = (win_h - 62.0 - 30.0 - 30.0 - 4.0 - reserved_log_h - 12.0).max(120.0);
 
     let mut selected_row: Option<usize> = selected_id
         .as_deref()
@@ -847,10 +826,8 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                                 .tooltip(format!("{desc}\n编号: {}", item.id));
                         });
                 });
-                let mut topo_tip = format!(
-                    "{topology}\n编号: {}\n创建时间: {created_str}",
-                    item.id
-                );
+                let mut topo_tip =
+                    format!("{topology}\n编号: {}\n创建时间: {created_str}", item.id);
                 if show_all_shells && !item.shell_id.is_empty() {
                     topo_tip.push_str(&format!("\n目标: {}", item.shell_id));
                 }
@@ -866,10 +843,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         ui.text(st_label)
                             .text_sm()
                             .text_color(txt_c)
-                            .tooltip(format!(
-                                "状态: {}\n创建时间: {created_str}",
-                                item.status
-                            ));
+                            .tooltip(format!("状态: {}\n创建时间: {created_str}", item.status));
                     });
                 });
                 let traffic_str = format!(
@@ -899,9 +873,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 let (note, is_err) = note_text(item);
                 row.cell(|ui| {
                     if note.is_empty() {
-                        if show_all_shells
-                            && !item.shell_id.is_empty()
-                            && item.shell_id != shell_id
+                        if show_all_shells && !item.shell_id.is_empty() && item.shell_id != shell_id
                         {
                             ui.text(format!("[{}]", item.shell_id))
                                 .mono()
@@ -910,9 +882,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                                 .truncate()
                                 .tooltip(format!("所属目标: {}", item.shell_id));
                         } else {
-                            ui.text("—")
-                                .text_sm()
-                                .text_color(palette.text_disabled);
+                            ui.text("—").text_sm().text_color(palette.text_disabled);
                         }
                     } else {
                         let mut tip = if is_err && !item.remark.is_empty() {
@@ -998,7 +968,11 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 clicked_sort = Some((col, s.direction == SortDirection::Ascending));
             }
         }
-        if selected_row != selected_id.as_deref().and_then(|id| visible_rows.iter().position(|r| r.id == id)) {
+        if selected_row
+            != selected_id
+                .as_deref()
+                .and_then(|id| visible_rows.iter().position(|r| r.id == id))
+        {
             if let Some(i) = selected_row {
                 if let Some(item) = visible_rows.get(i) {
                     next_selected = Some(item.id.clone());
@@ -1085,19 +1059,21 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                     Ok((th, tp)) => {
                         st.error = None;
                         st.action_started_at = Some(Instant::now());
-                        st.pending_create = Some(backend.create_tunnel(CreateTunnelInput {
-                            shell_id: Some(shell_id.to_string()),
-                            kind: st.kind.clone(),
-                            listen_host: lh,
-                            listen_port: lp,
-                            target_host: th,
-                            target_port: tp,
-                            username: (is_socks5 && !st.username.trim().is_empty())
-                                .then(|| st.username.trim().to_string()),
-                            password: (is_socks5 && !st.password.is_empty())
-                                .then(|| st.password.clone()),
-                            remark: st.remark.trim().to_string(),
-                        }));
+                        st.pending_create = Some(
+                            backend.create_tunnel(CreateTunnelInput {
+                                shell_id: Some(shell_id.to_string()),
+                                kind: st.kind.clone(),
+                                listen_host: lh,
+                                listen_port: lp,
+                                target_host: th,
+                                target_port: tp,
+                                username: (is_socks5 && !st.username.trim().is_empty())
+                                    .then(|| st.username.trim().to_string()),
+                                password: (is_socks5 && !st.password.is_empty())
+                                    .then(|| st.password.clone()),
+                                remark: st.remark.trim().to_string(),
+                            }),
+                        );
                     }
                     Err(e) => st.error = Some(format!("目标地址无效: {e}")),
                 }

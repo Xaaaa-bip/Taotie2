@@ -134,7 +134,10 @@ fn autofill_class_name_from_path(st: &mut JavaToolsState) {
         }
     }
     if st.cl_class_name.trim().is_empty() && path.to_ascii_lowercase().ends_with(".class") {
-        if let Some(stem) = std::path::Path::new(&path).file_stem().and_then(|s| s.to_str()) {
+        if let Some(stem) = std::path::Path::new(&path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+        {
             st.cl_class_name = stem.to_string();
         }
     }
@@ -168,7 +171,10 @@ fn classloader_file_badge(path: &str) -> Option<(String, BadgeTone)> {
     }
     let lower = trimmed.to_ascii_lowercase();
     let (label, tone) = if lower.ends_with(".jar") {
-        (format!("JAR · {}", format_bytes(meta.len())), BadgeTone::Accent)
+        (
+            format!("JAR · {}", format_bytes(meta.len())),
+            BadgeTone::Accent,
+        )
     } else if lower.ends_with(".class") {
         (
             format!("CLASS · {}", format_bytes(meta.len())),
@@ -437,62 +443,62 @@ pub fn render_java(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState)
             .workbench_store
             .get_or_default::<JavaToolsState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let mut tabs: Vec<(JavaSubTab, &str)> = Vec::new();
-                if has_screen {
-                    tabs.push((JavaSubTab::Screen, "屏幕截图"));
-                }
-                if has_avscan {
-                    tabs.push((JavaSubTab::AvScan, "杀软识别"));
-                }
-                if has_classloader {
-                    tabs.push((JavaSubTab::ClassLoader, "ClassLoader 类加载"));
-                }
-                for (tab, label) in tabs {
-                    let active = st.sub_tab == tab;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.sub_tab = tab;
-                    }
-                }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let mut tabs: Vec<(JavaSubTab, &str)> = Vec::new();
+            if has_screen {
+                tabs.push((JavaSubTab::Screen, "屏幕截图"));
+            }
+            if has_avscan {
+                tabs.push((JavaSubTab::AvScan, "杀软识别"));
+            }
+            if has_classloader {
+                tabs.push((JavaSubTab::ClassLoader, "ClassLoader 类加载"));
+            }
+            for (tab, label) in tabs {
+                let active = st.sub_tab == tab;
+                let btn = if active {
+                    ui.button(label).small().primary()
                 } else {
-                    match st.sub_tab {
-                        JavaSubTab::Screen => {
-                            if ui.button("截取屏幕").primary().small().clicked() {
-                                action = Some(JavaAction::ScreenCapture);
-                            }
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.sub_tab = tab;
+                }
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
+                }
+                ui.spinner().size(12);
+            } else {
+                match st.sub_tab {
+                    JavaSubTab::Screen => {
+                        if ui.button("截取屏幕").primary().small().clicked() {
+                            action = Some(JavaAction::ScreenCapture);
                         }
-                        JavaSubTab::AvScan => {
-                            if ui.button("开始扫描 (Ctrl+Enter)").primary().small().clicked() {
-                                action = Some(JavaAction::AvScan);
-                            }
+                    }
+                    JavaSubTab::AvScan => {
+                        if ui
+                            .button("开始扫描 (Ctrl+Enter)")
+                            .primary()
+                            .small()
+                            .clicked()
+                        {
+                            action = Some(JavaAction::AvScan);
                         }
-                        JavaSubTab::ClassLoader => {
-                            if ui.button("执行 (Run)").primary().small().clicked() {
-                                action = Some(JavaAction::ClassRun);
-                            }
-                            if ui.button("加载 (Load)").outline().small().clicked() {
-                                action = Some(JavaAction::ClassLoad);
-                            }
+                    }
+                    JavaSubTab::ClassLoader => {
+                        if ui.button("执行 (Run)").primary().small().clicked() {
+                            action = Some(JavaAction::ClassRun);
+                        }
+                        if ui.button("加载 (Load)").outline().small().clicked() {
+                            action = Some(JavaAction::ClassLoad);
                         }
                     }
                 }
-            });
+            }
+        });
     });
 
     if do_cancel {
@@ -535,13 +541,19 @@ pub fn render_java(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState)
                     .clone()
                 {
                     let mut close = false;
-                    ui.row().w_fill().items_center().px(8).py(4).gap(8).children(|ui| {
-                        ui.text(err.as_str()).text_sm().text_color(palette.danger);
-                        ui.spacer();
-                        if ui.button("关闭").outline().small().clicked() {
-                            close = true;
-                        }
-                    });
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .px(8)
+                        .py(4)
+                        .gap(8)
+                        .children(|ui| {
+                            ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                            ui.spacer();
+                            if ui.button("关闭").outline().small().clicked() {
+                                close = true;
+                            }
+                        });
                     if close {
                         state
                             .workbench_store
@@ -558,9 +570,11 @@ pub fn render_java(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState)
                         ui.text("点击右上角「截取屏幕」获取目标桌面截图")
                             .text_sm()
                             .text_color(palette.text_primary);
-                        ui.text("目标进程需运行在带桌面会话的用户下（非 Session 0 / headless 服务）")
-                            .text_sm()
-                            .text_color(palette.text_muted);
+                        ui.text(
+                            "目标进程需运行在带桌面会话的用户下（非 Session 0 / headless 服务）",
+                        )
+                        .text_sm()
+                        .text_color(palette.text_muted);
                     });
                     return;
                 }
@@ -657,7 +671,8 @@ pub fn render_java(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState)
                         if ui.button("选择文件").outline().small().clicked() {
                             ui.show_file_dialog(
                                 CL_PICK_DIALOG,
-                                FileDialog::open_file().filter("Java Class / Jar", &["class", "jar"]),
+                                FileDialog::open_file()
+                                    .filter("Java Class / Jar", &["class", "jar"]),
                             );
                         }
                         if st.cl_path.trim().is_empty() {
@@ -719,14 +734,7 @@ pub fn render_java(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState)
                     .workbench_store
                     .get_or_default::<JavaToolsState>(shell_id)
                     .cl_args_json = args_json;
-                render_java_console(
-                    ui,
-                    &palette,
-                    state,
-                    shell_id,
-                    "classloader",
-                    cl_console_h,
-                );
+                render_java_console(ui, &palette, state, shell_id, "classloader", cl_console_h);
             });
         }
     }

@@ -145,57 +145,50 @@ pub fn render_reflective_dll(ui: &mut Ui<'_>, shell_id: &str, state: &mut Deskto
             .get_or_default::<ReflectiveDllState>(shell_id);
         let loading = st.pending.is_some();
         let has_file = !st.local_path.trim().is_empty() && st.file_size != Some(0);
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                for (arch, label) in [
-                    ("reflective_dll_x64", "reflective_dll_x64"),
-                    ("reflective_dll_x86", "reflective_dll_x86"),
-                ] {
-                    let active = st.arch == arch;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.arch = arch.to_string();
-                    }
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            for (arch, label) in [
+                ("reflective_dll_x64", "reflective_dll_x64"),
+                ("reflective_dll_x86", "reflective_dll_x86"),
+            ] {
+                let active = st.arch == arch;
+                let btn = if active {
+                    ui.button(label).small().primary()
+                } else {
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.arch = arch.to_string();
                 }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                if ui
-                    .button("注入 / 执行 (Ctrl+Enter)")
-                    .primary()
-                    .small()
-                    .disabled(!has_file || loading)
-                    .tooltip(if !has_file {
-                        "请先选择本地 .dll 文件"
-                    } else {
-                        "注入并执行 DLL (Ctrl+Enter)"
-                    })
-                    .clicked()
-                {
-                    do_inject = true;
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button("注入 / 执行 (Ctrl+Enter)")
+                .primary()
+                .small()
+                .disabled(!has_file || loading)
+                .tooltip(if !has_file {
+                    "请先选择本地 .dll 文件"
+                } else {
+                    "注入并执行 DLL (Ctrl+Enter)"
+                })
+                .clicked()
+            {
+                do_inject = true;
+            }
+        });
     });
     if hotkey {
         let has_file = {
             let st = state
                 .workbench_store
                 .get_or_default::<ReflectiveDllState>(shell_id);
-            st.pending.is_none()
-                && !st.local_path.trim().is_empty()
-                && st.file_size != Some(0)
+            st.pending.is_none() && !st.local_path.trim().is_empty() && st.file_size != Some(0)
         };
         if has_file {
             do_inject = true;

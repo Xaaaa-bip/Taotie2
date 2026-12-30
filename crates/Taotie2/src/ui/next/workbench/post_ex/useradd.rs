@@ -94,25 +94,20 @@ pub fn render_useradd(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppSta
             .workbench_store
             .get_or_default::<UseraddState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("useradd · 添加用户")
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_primary);
-                components::status_badge(ui, "Add1 / Add2", BadgeTone::Accent);
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("useradd · 添加用户")
+                .mono()
+                .text_sm()
+                .text_color(palette.text_primary);
+            components::status_badge(ui, "Add1 / Add2", BadgeTone::Accent);
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-            });
+                ui.spinner().size(12);
+            }
+        });
     });
 
     if do_cancel {

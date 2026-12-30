@@ -401,14 +401,11 @@ fn render_target_header(
     let close_label = if is_online { "断开" } else { "关闭" };
     let header_avail = (ui.available_width() - 20.0).max(200.0);
     let measure = |text: &str, size: f32| -> f32 {
-        ui.font_system()
-            .measure(cpui::Font::ui(size), text)
-            .ceil()
+        ui.font_system().measure(cpui::Font::ui(size), text).ceil()
     };
     let btn_w = |text: &str| measure(text, metrics::FONT_SM) + 18.0;
-    let right_w = btn_w("测试") + btn_w("刷新") + btn_w("编辑") + btn_w(close_label)
-        + 6.0 * 4.0
-        + 1.0;
+    let right_w =
+        btn_w("测试") + btn_w("刷新") + btn_w("编辑") + btn_w(close_label) + 6.0 * 4.0 + 1.0;
     let left_budget = (header_avail - right_w - 6.0).max(140.0);
     let min_title_w = 80.0;
     let menu_w = measure("▼", metrics::FONT_SM) + 16.0;
@@ -424,8 +421,7 @@ fn render_target_header(
     let used_host = if show_host { host_natural } else { 0.0 };
     let show_meta = meta_natural <= extras_budget - used_host;
     let used_meta = if show_meta { meta_natural } else { 0.0 };
-    let title_budget = (left_budget - (base_left - min_title_w) - used_host - used_meta)
-        .max(56.0);
+    let title_budget = (left_budget - (base_left - min_title_w) - used_host - used_meta).max(56.0);
     let title_natural = measure(&display_title, metrics::FONT_MD + 2.0) + 20.0;
     let title_w = title_natural.min(title_budget).max(56.0);
 
@@ -679,7 +675,11 @@ fn render_postex_hub(
                             }
                             let active = *active_tab == tab;
                             let button = ui.button(label).small();
-                            let button = if active { button.primary() } else { button.ghost() };
+                            let button = if active {
+                                button.primary()
+                            } else {
+                                button.ghost()
+                            };
                             if button.clicked() {
                                 *active_tab = tab;
                             }
@@ -687,8 +687,10 @@ fn render_postex_hub(
                     });
                 });
             });
-        ui.column().fill().bg(palette.bg_surface).children(|ui| {
-            match *active_tab {
+        ui.column()
+            .fill()
+            .bg(palette.bg_surface)
+            .children(|ui| match *active_tab {
                 WorkbenchTab::CodeRunner => code_runner::render(ui, shell_id, state),
                 WorkbenchTab::JavaTools => post_ex::render_java(ui, shell_id, state),
                 WorkbenchTab::JvmChildProcess => post_ex::render_jvm_process(ui, shell_id, state),
@@ -706,8 +708,7 @@ fn render_postex_hub(
                 WorkbenchTab::Useradd => post_ex::render_useradd(ui, shell_id, state),
                 WorkbenchTab::ExternalTools => external::render(ui, shell_id, state),
                 _ => render_module_placeholder(ui, palette, *active_tab),
-            }
-        });
+            });
     });
 }
 

@@ -444,102 +444,83 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     // 1. Top request bar.
     let shell_url_copy = state.find_shell(shell_id).map(|s| s.url.clone());
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<RepeaterState>(shell_id);
-                let sending = st.pending_send.is_some();
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<RepeaterState>(shell_id);
+            let sending = st.pending_send.is_some();
 
-                let method_opts: Vec<(String, String)> = HTTP_METHODS
-                    .iter()
-                    .map(|m| ((*m).to_string(), (*m).to_string()))
-                    .collect();
-                let mut chosen_method = st.method.clone();
-                if !method_opts.iter().any(|(v, _)| *v == chosen_method) {
-                    chosen_method = "GET".to_string();
-                }
-                ui.select(&mut chosen_method, &method_opts)
-                    .w(84.0)
-                    .small();
-                if chosen_method != st.method {
-                    st.method = chosen_method;
-                }
+            let method_opts: Vec<(String, String)> = HTTP_METHODS
+                .iter()
+                .map(|m| ((*m).to_string(), (*m).to_string()))
+                .collect();
+            let mut chosen_method = st.method.clone();
+            if !method_opts.iter().any(|(v, _)| *v == chosen_method) {
+                chosen_method = "GET".to_string();
+            }
+            ui.select(&mut chosen_method, &method_opts).w(84.0).small();
+            if chosen_method != st.method {
+                st.method = chosen_method;
+            }
 
-                let url_resp = ui
-                    .text_input(&mut st.url)
-                    .mono()
-                    .small()
-                    .w_fill()
-                    .placeholder("http://127.0.0.1:8080/...")
-                    .response();
-                if !sending && url_resp.submitted() {
-                    do_send = true;
-                }
+            let url_resp = ui
+                .text_input(&mut st.url)
+                .mono()
+                .small()
+                .w_fill()
+                .placeholder("http://127.0.0.1:8080/...")
+                .response();
+            if !sending && url_resp.submitted() {
+                do_send = true;
+            }
 
-                let options_resp = ui.button("选项 ▼").outline().small().response();
-                ui.popover(&options_resp).children(|ui| {
-                    ui.column().w(260.0).gap(4).children(|ui| {
-                        ui.checkbox(&mut st.follow_redirects, "跟随重定向");
-                        ui.checkbox(&mut st.use_shell_proxy, "使用目标代理");
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("超时:")
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                            ui.number_input(&mut st.timeout_ms, 1000..=120_000)
-                                .step(500)
-                                .w(96.0);
-                            ui.text("ms")
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                        });
-                        if let Some(u) = &shell_url_copy {
-                            components::hline(ui, &palette);
-                            if ui
-                                .button("填入当前目标地址")
-                                .outline()
-                                .small()
-                                .clicked()
-                            {
-                                st.url = u.clone();
-                                ui.close_popover();
-                            }
-                        }
+            let options_resp = ui.button("选项 ▼").outline().small().response();
+            ui.popover(&options_resp).children(|ui| {
+                ui.column().w(260.0).gap(4).children(|ui| {
+                    ui.checkbox(&mut st.follow_redirects, "跟随重定向");
+                    ui.checkbox(&mut st.use_shell_proxy, "使用目标代理");
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("超时:").text_sm().text_color(palette.text_muted);
+                        ui.number_input(&mut st.timeout_ms, 1000..=120_000)
+                            .step(500)
+                            .w(96.0);
+                        ui.text("ms").text_sm().text_color(palette.text_muted);
                     });
+                    if let Some(u) = &shell_url_copy {
+                        components::hline(ui, &palette);
+                        if ui.button("填入当前目标地址").outline().small().clicked() {
+                            st.url = u.clone();
+                            ui.close_popover();
+                        }
+                    }
                 });
-
-                let hist_lbl = format!("历史 ({})", st.history.len());
-                let hist_btn = ui.button(hist_lbl).small();
-                let hist_btn = if st.show_history {
-                    hist_btn.primary()
-                } else {
-                    hist_btn.ghost()
-                };
-                if hist_btn
-                    .tooltip("展开/收起右侧重放历史抽屉")
-                    .clicked()
-                {
-                    st.show_history = !st.show_history;
-                }
-
-                if sending {
-                    ui.spinner();
-                }
-                if ui
-                    .button("发送 (Ctrl+Enter)")
-                    .primary()
-                    .small()
-                    .disabled(sending)
-                    .tooltip("Enter（地址栏）或 Ctrl+Enter 发送请求")
-                    .clicked()
-                {
-                    do_send = true;
-                }
             });
+
+            let hist_lbl = format!("历史 ({})", st.history.len());
+            let hist_btn = ui.button(hist_lbl).small();
+            let hist_btn = if st.show_history {
+                hist_btn.primary()
+            } else {
+                hist_btn.ghost()
+            };
+            if hist_btn.tooltip("展开/收起右侧重放历史抽屉").clicked() {
+                st.show_history = !st.show_history;
+            }
+
+            if sending {
+                ui.spinner();
+            }
+            if ui
+                .button("发送 (Ctrl+Enter)")
+                .primary()
+                .small()
+                .disabled(sending)
+                .tooltip("Enter（地址栏）或 Ctrl+Enter 发送请求")
+                .clicked()
+            {
+                do_send = true;
+            }
+        });
     });
     if ui.shortcut_pressed(Shortcut::command(Key::Enter)) {
         let sending = state
@@ -602,7 +583,14 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 render_req_resp_split(ui, &palette, shell_id, state, win_w, win_h);
             })
             .second(|ui| {
-                render_history_drawer(ui, &palette, shell_id, state, &mut do_load_hist, &mut do_clear_hist);
+                render_history_drawer(
+                    ui,
+                    &palette,
+                    shell_id,
+                    state,
+                    &mut do_load_hist,
+                    &mut do_clear_hist,
+                );
             });
         state
             .workbench_store
@@ -701,79 +689,78 @@ fn render_request_pane(
         let mut pending_header: Option<(&'static str, &'static str)> = None;
 
         components::toolbar_strip(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(4)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<RepeaterState>(shell_id);
-                    for (mode, label) in [
-                        (ReqViewMode::Structured, "请求头/体"),
-                        (ReqViewMode::RawPreview, "Raw 预览"),
-                    ] {
-                        let active = st.req_view == mode;
-                        let btn = ui.button(label).small();
-                        let btn = if active { btn.primary() } else { btn.ghost() };
-                        if btn.clicked() {
-                            st.req_view = mode;
-                        }
+            ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<RepeaterState>(shell_id);
+                for (mode, label) in [
+                    (ReqViewMode::Structured, "请求头/体"),
+                    (ReqViewMode::RawPreview, "Raw 预览"),
+                ] {
+                    let active = st.req_view == mode;
+                    let btn = ui.button(label).small();
+                    let btn = if active { btn.primary() } else { btn.ghost() };
+                    if btn.clicked() {
+                        st.req_view = mode;
                     }
-                    ui.spacer();
-                    let quick_resp = ui.button("快捷头 ▼").outline().small().response();
-                    ui.popover(&quick_resp).children(|ui| {
-                        ui.column().w(300.0).gap(2).children(|ui| {
-                            for (label, key, value) in [
-                                ("Content-Type: application/json", "Content-Type", "application/json"),
-                                (
-                                    "Content-Type: application/x-www-form-urlencoded",
-                                    "Content-Type",
-                                    "application/x-www-form-urlencoded",
-                                ),
-                                ("Cookie: session=", "Cookie", "session="),
-                                (
-                                    "Authorization: Bearer <token>",
-                                    "Authorization",
-                                    "Bearer <token>",
-                                ),
-                                ("X-Forwarded-For: 127.0.0.1", "X-Forwarded-For", "127.0.0.1"),
-                            ] {
-                                if ui.menu_item(label).clicked() {
-                                    pending_header = Some((key, value));
-                                }
+                }
+                ui.spacer();
+                let quick_resp = ui.button("快捷头 ▼").outline().small().response();
+                ui.popover(&quick_resp).children(|ui| {
+                    ui.column().w(300.0).gap(2).children(|ui| {
+                        for (label, key, value) in [
+                            (
+                                "Content-Type: application/json",
+                                "Content-Type",
+                                "application/json",
+                            ),
+                            (
+                                "Content-Type: application/x-www-form-urlencoded",
+                                "Content-Type",
+                                "application/x-www-form-urlencoded",
+                            ),
+                            ("Cookie: session=", "Cookie", "session="),
+                            (
+                                "Authorization: Bearer <token>",
+                                "Authorization",
+                                "Bearer <token>",
+                            ),
+                            ("X-Forwarded-For: 127.0.0.1", "X-Forwarded-For", "127.0.0.1"),
+                        ] {
+                            if ui.menu_item(label).clicked() {
+                                pending_header = Some((key, value));
                             }
-                        });
+                        }
                     });
-                    if ui
-                        .button("JSON 格式化")
-                        .outline()
-                        .small()
-                        .tooltip("格式化请求体 JSON")
-                        .clicked()
-                    {
-                        format_req_json = true;
-                    }
-                    if ui
-                        .button("复制 Raw")
-                        .outline()
-                        .small()
-                        .tooltip("一键复制只读 HTTP/1.1 原始报文")
-                        .clicked()
-                    {
-                        copy_raw = true;
-                    }
-                    if ui
-                        .button("复制 cURL")
-                        .outline()
-                        .small()
-                        .tooltip("一键复制当前请求的 cURL 命令")
-                        .clicked()
-                    {
-                        copy_curl = true;
-                    }
                 });
+                if ui
+                    .button("JSON 格式化")
+                    .outline()
+                    .small()
+                    .tooltip("格式化请求体 JSON")
+                    .clicked()
+                {
+                    format_req_json = true;
+                }
+                if ui
+                    .button("复制 Raw")
+                    .outline()
+                    .small()
+                    .tooltip("一键复制只读 HTTP/1.1 原始报文")
+                    .clicked()
+                {
+                    copy_raw = true;
+                }
+                if ui
+                    .button("复制 cURL")
+                    .outline()
+                    .small()
+                    .tooltip("一键复制当前请求的 cURL 命令")
+                    .clicked()
+                {
+                    copy_curl = true;
+                }
+            });
         });
         components::hline(ui, palette);
 
@@ -1008,113 +995,108 @@ fn render_response_pane(
         let mut format_resp_json = false;
 
         components::toolbar_strip(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(4)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<RepeaterState>(shell_id);
-                    for (mode, label) in [
-                        (RespViewMode::Body, "响应体"),
-                        (RespViewMode::Headers, "响应头"),
-                        (RespViewMode::Compare, "Diff"),
-                    ] {
-                        let active = st.resp_view == mode;
-                        let btn = ui.button(label).small();
-                        let btn = if active { btn.primary() } else { btn.ghost() };
-                        if btn.clicked() {
-                            st.resp_view = mode;
-                        }
+            ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<RepeaterState>(shell_id);
+                for (mode, label) in [
+                    (RespViewMode::Body, "响应体"),
+                    (RespViewMode::Headers, "响应头"),
+                    (RespViewMode::Compare, "Diff"),
+                ] {
+                    let active = st.resp_view == mode;
+                    let btn = ui.button(label).small();
+                    let btn = if active { btn.primary() } else { btn.ghost() };
+                    if btn.clicked() {
+                        st.resp_view = mode;
                     }
-                    if st.resp_view != RespViewMode::Compare {
-                        if let Some(resp) = &resp_opt {
-                            ui.text(format!("{} {}", resp.status, resp.status_text))
-                                .text_sm()
-                                .font_semibold()
-                                .text_color(status_color(palette, resp.status));
-                            ui.text(format!(
-                                "{} ms · {}",
-                                resp.duration_ms,
-                                format_bytes(resp.body_size as u64)
-                            ))
-                            .mono()
+                }
+                if st.resp_view != RespViewMode::Compare {
+                    if let Some(resp) = &resp_opt {
+                        ui.text(format!("{} {}", resp.status, resp.status_text))
                             .text_sm()
-                            .text_color(palette.text_muted);
-                        }
+                            .font_semibold()
+                            .text_color(status_color(palette, resp.status));
+                        ui.text(format!(
+                            "{} ms · {}",
+                            resp.duration_ms,
+                            format_bytes(resp.body_size as u64)
+                        ))
+                        .mono()
+                        .text_sm()
+                        .text_color(palette.text_muted);
                     }
-                    ui.spacer();
-                    match st.resp_view {
-                        RespViewMode::Body => {
-                            if let Some(resp) = &resp_opt {
-                                if ui
-                                    .button("换行")
-                                    .ghost()
-                                    .small()
-                                    .tooltip("切换响应自动换行")
-                                    .clicked()
-                                {
-                                    st.resp_wrap = !st.resp_wrap;
-                                }
-                                if ui
-                                    .button("格式化")
-                                    .outline()
-                                    .small()
-                                    .tooltip("按 JSON 格式化响应体")
-                                    .clicked()
-                                {
-                                    format_resp_json = true;
-                                }
-                                if ui
-                                    .button("复制")
-                                    .outline()
-                                    .small()
-                                    .tooltip("复制响应体")
-                                    .clicked()
-                                {
-                                    copy_payload = Some(resp.body_text.clone());
-                                }
+                }
+                ui.spacer();
+                match st.resp_view {
+                    RespViewMode::Body => {
+                        if let Some(resp) = &resp_opt {
+                            if ui
+                                .button("换行")
+                                .ghost()
+                                .small()
+                                .tooltip("切换响应自动换行")
+                                .clicked()
+                            {
+                                st.resp_wrap = !st.resp_wrap;
                             }
-                        }
-                        RespViewMode::Headers => {
-                            if let Some(resp) = &resp_opt {
-                                if ui
-                                    .button("换行")
-                                    .ghost()
-                                    .small()
-                                    .tooltip("切换自动换行")
-                                    .clicked()
-                                {
-                                    st.resp_wrap = !st.resp_wrap;
-                                }
-                                if ui
-                                    .button("复制")
-                                    .outline()
-                                    .small()
-                                    .tooltip("复制响应头")
-                                    .clicked()
-                                {
-                                    copy_payload = Some(format_headers_lines(&resp.headers));
-                                }
+                            if ui
+                                .button("格式化")
+                                .outline()
+                                .small()
+                                .tooltip("按 JSON 格式化响应体")
+                                .clicked()
+                            {
+                                format_resp_json = true;
                             }
-                        }
-                        RespViewMode::Compare => {
-                            if let Some(diff) = &diff_summary_opt {
-                                if ui
-                                    .button("复制")
-                                    .outline()
-                                    .small()
-                                    .tooltip("复制差异摘要")
-                                    .clicked()
-                                {
-                                    copy_payload = Some(diff.clone());
-                                }
+                            if ui
+                                .button("复制")
+                                .outline()
+                                .small()
+                                .tooltip("复制响应体")
+                                .clicked()
+                            {
+                                copy_payload = Some(resp.body_text.clone());
                             }
                         }
                     }
-                });
+                    RespViewMode::Headers => {
+                        if let Some(resp) = &resp_opt {
+                            if ui
+                                .button("换行")
+                                .ghost()
+                                .small()
+                                .tooltip("切换自动换行")
+                                .clicked()
+                            {
+                                st.resp_wrap = !st.resp_wrap;
+                            }
+                            if ui
+                                .button("复制")
+                                .outline()
+                                .small()
+                                .tooltip("复制响应头")
+                                .clicked()
+                            {
+                                copy_payload = Some(format_headers_lines(&resp.headers));
+                            }
+                        }
+                    }
+                    RespViewMode::Compare => {
+                        if let Some(diff) = &diff_summary_opt {
+                            if ui
+                                .button("复制")
+                                .outline()
+                                .small()
+                                .tooltip("复制差异摘要")
+                                .clicked()
+                            {
+                                copy_payload = Some(diff.clone());
+                            }
+                        }
+                    }
+                }
+            });
         });
         components::hline(ui, palette);
 
@@ -1156,67 +1138,56 @@ fn render_response_pane(
                 wb_empty_table_hint(ui, palette, "历史记录不足两条，无法对比。");
             } else {
                 components::toolbar_strip(ui, palette, |ui| {
-                    ui.row()
-                        .fill()
-                        .items_center()
-                        .px(8)
-                        .gap(6)
-                        .children(|ui| {
-                            ui.text("基准 A:")
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                            let mut a_sel = cmp_a.unwrap_or(0);
-                            let opts: Vec<(u64, String)> = std::iter::once((0u64, "选择".to_string()))
-                                .chain(history_clone.iter().map(|h| {
-                                    (
-                                        h.id,
-                                        format!("#{} {} {}", h.id, h.request.method, h.status_text),
-                                    )
-                                }))
-                                .collect();
-                            ui.select(&mut a_sel, &opts).w(120.0).small();
-                            cmp_a = (a_sel != 0).then_some(a_sel);
+                    ui.row().fill().items_center().px(8).gap(6).children(|ui| {
+                        ui.text("基准 A:").text_sm().text_color(palette.text_muted);
+                        let mut a_sel = cmp_a.unwrap_or(0);
+                        let opts: Vec<(u64, String)> = std::iter::once((0u64, "选择".to_string()))
+                            .chain(history_clone.iter().map(|h| {
+                                (
+                                    h.id,
+                                    format!("#{} {} {}", h.id, h.request.method, h.status_text),
+                                )
+                            }))
+                            .collect();
+                        ui.select(&mut a_sel, &opts).w(120.0).small();
+                        cmp_a = (a_sel != 0).then_some(a_sel);
 
-                            if ui
-                                .button("⇄")
-                                .ghost()
-                                .small()
-                                .tooltip("交换基准 A 与对比 B")
-                                .clicked()
-                            {
-                                std::mem::swap(&mut cmp_a, &mut cmp_b);
-                            }
+                        if ui
+                            .button("⇄")
+                            .ghost()
+                            .small()
+                            .tooltip("交换基准 A 与对比 B")
+                            .clicked()
+                        {
+                            std::mem::swap(&mut cmp_a, &mut cmp_b);
+                        }
 
-                            ui.text("对比 B:")
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                            let mut b_sel = cmp_b.unwrap_or(0);
-                            ui.select(&mut b_sel, &opts).w(120.0).small();
-                            cmp_b = (b_sel != 0).then_some(b_sel);
+                        ui.text("对比 B:").text_sm().text_color(palette.text_muted);
+                        let mut b_sel = cmp_b.unwrap_or(0);
+                        ui.select(&mut b_sel, &opts).w(120.0).small();
+                        cmp_b = (b_sel != 0).then_some(b_sel);
 
-                            let item_a =
-                                cmp_a.and_then(|id| history_clone.iter().find(|h| h.id == id));
-                            let item_b =
-                                cmp_b.and_then(|id| history_clone.iter().find(|h| h.id == id));
-                            if let (Some(a), Some(b)) = (item_a, item_b) {
-                                ui.spacer();
-                                let a_st = a
-                                    .status
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| "ERR".into());
-                                let b_st = b
-                                    .status
-                                    .map(|s| s.to_string())
-                                    .unwrap_or_else(|| "ERR".into());
-                                ui.text(format!(
-                                    "#{} {} ({}ms) → #{} {} ({}ms)",
-                                    a.id, a_st, a.duration_ms, b.id, b_st, b.duration_ms
-                                ))
-                                .mono()
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                            }
-                        });
+                        let item_a = cmp_a.and_then(|id| history_clone.iter().find(|h| h.id == id));
+                        let item_b = cmp_b.and_then(|id| history_clone.iter().find(|h| h.id == id));
+                        if let (Some(a), Some(b)) = (item_a, item_b) {
+                            ui.spacer();
+                            let a_st = a
+                                .status
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "ERR".into());
+                            let b_st = b
+                                .status
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| "ERR".into());
+                            ui.text(format!(
+                                "#{} {} ({}ms) → #{} {} ({}ms)",
+                                a.id, a_st, a.duration_ms, b.id, b_st, b.duration_ms
+                            ))
+                            .mono()
+                            .text_sm()
+                            .text_color(palette.text_muted);
+                        }
+                    });
                 });
                 components::hline(ui, palette);
 
@@ -1282,7 +1253,12 @@ fn render_response_pane(
     });
 }
 
-fn render_diff_lines_view(ui: &mut Ui<'_>, palette: &Palette, state: &mut DesktopAppState, diff: &str) {
+fn render_diff_lines_view(
+    ui: &mut Ui<'_>,
+    palette: &Palette,
+    state: &mut DesktopAppState,
+    diff: &str,
+) {
     let mut lines_iter = diff.lines();
     let summary_line = lines_iter.next().unwrap_or("");
     let detail_lines: Vec<&str> = lines_iter.collect();
@@ -1373,29 +1349,24 @@ fn render_history_drawer(
             .collect();
 
         components::toolbar_strip(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(4)
-                .children(|ui| {
-                    let title = if filter_snapshot.trim().is_empty() {
-                        format!("重放历史 ({total_count})")
-                    } else {
-                        format!("重放历史 ({}/{total_count})", filtered.len())
-                    };
-                    ui.text(title)
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary);
-                    ui.spacer();
-                    if ui.button("刷新").ghost().small().clicked() {
-                        *do_load_hist = true;
-                    }
-                    if ui.button("清空").ghost().small().clicked() {
-                        *do_clear_hist = true;
-                    }
-                });
+            ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+                let title = if filter_snapshot.trim().is_empty() {
+                    format!("重放历史 ({total_count})")
+                } else {
+                    format!("重放历史 ({}/{total_count})", filtered.len())
+                };
+                ui.text(title)
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.text_primary);
+                ui.spacer();
+                if ui.button("刷新").ghost().small().clicked() {
+                    *do_load_hist = true;
+                }
+                if ui.button("清空").ghost().small().clicked() {
+                    *do_clear_hist = true;
+                }
+            });
         });
 
         ui.column()
@@ -1415,12 +1386,7 @@ fn render_history_drawer(
                         .placeholder("筛选方法 / URL / 状态码...")
                         .response();
                     if !st.history_filter.is_empty()
-                        && ui
-                            .button("×")
-                            .ghost()
-                            .small()
-                            .w(22.0)
-                            .clicked()
+                        && ui.button("×").ghost().small().w(22.0).clicked()
                     {
                         st.history_filter.clear();
                     }
@@ -1497,7 +1463,10 @@ fn render_history_drawer(
                                             ui.text(item.request.method.as_str())
                                                 .text_sm()
                                                 .font_semibold()
-                                                .text_color(method_color(palette, &item.request.method));
+                                                .text_color(method_color(
+                                                    palette,
+                                                    &item.request.method,
+                                                ));
                                             ui.text(status_str.as_str())
                                                 .mono()
                                                 .text_sm()

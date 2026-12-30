@@ -1482,11 +1482,17 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
 }
 
 fn take_page_state(state: &mut DesktopAppState) -> ProfilesPageState {
-    std::mem::take(state.pages_store.get_or_default::<ProfilesPageState>(STATE_KEY))
+    std::mem::take(
+        state
+            .pages_store
+            .get_or_default::<ProfilesPageState>(STATE_KEY),
+    )
 }
 
 fn save_page_state(state: &mut DesktopAppState, page: ProfilesPageState) {
-    *state.pages_store.get_or_default::<ProfilesPageState>(STATE_KEY) = page;
+    *state
+        .pages_store
+        .get_or_default::<ProfilesPageState>(STATE_KEY) = page;
 }
 
 fn error_banner(ui: &mut Ui<'_>, palette: &Palette, message: &str) -> bool {
@@ -1654,241 +1660,241 @@ fn render_left_sidebar(
         Some(h) => sidebar.w(width).h(h),
         None => sidebar.w(width).h_fill(),
     };
-    sidebar
-        .bg(palette.bg_elevated)
-        .gap(0)
-        .children(|ui| {
-            // Header strip: title + refresh/new.
-            ui.column()
-                .w_fill()
-                .h(30.0)
-                .px(8)
-                .children(|ui| {
-                    ui.row().fill().items_center().gap(6).children(|ui| {
-                        ui.text("配置列表")
-                            .font_semibold()
-                            .text_color(palette.text_primary);
-                        ui.spacer();
-                        if ui
-                            .button("刷新")
-                            .outline()
-                            .small()
-                            .tooltip("重新加载已保存的流量配置")
-                            .clicked()
-                            && page.pending_list.is_none()
-                        {
-                            page.pending_list = Some(state.backend.list_c2_profiles());
-                        }
-                        if ui
-                            .button("新建")
-                            .primary()
-                            .small()
-                            .tooltip("新建空白流量配置")
-                            .clicked()
-                        {
-                            page.request_switch(PendingSwitch::NewBlank, state);
-                        }
-                    });
-                });
-            components::hline(ui, palette);
-
-            // Filter box.
-            ui.column().w_fill().px(8).py(6).children(|ui| {
-                let ctrl_f = ui.shortcut_pressed(Shortcut::command('f'));
-                let resp = ui
-                    .text_input(&mut page.filter_text)
-                    .w_fill()
+    sidebar.bg(palette.bg_elevated).gap(0).children(|ui| {
+        // Header strip: title + refresh/new.
+        ui.column().w_fill().h(30.0).px(8).children(|ui| {
+            ui.row().fill().items_center().gap(6).children(|ui| {
+                ui.text("配置列表")
+                    .font_semibold()
+                    .text_color(palette.text_primary);
+                ui.spacer();
+                if ui
+                    .button("刷新")
+                    .outline()
                     .small()
-                    .placeholder("过滤配置与预设...")
-                    .response();
-                if ctrl_f {
-                    ui.focus(&resp);
+                    .tooltip("重新加载已保存的流量配置")
+                    .clicked()
+                    && page.pending_list.is_none()
+                {
+                    page.pending_list = Some(state.backend.list_c2_profiles());
+                }
+                if ui
+                    .button("新建")
+                    .primary()
+                    .small()
+                    .tooltip("新建空白流量配置")
+                    .clicked()
+                {
+                    page.request_switch(PendingSwitch::NewBlank, state);
                 }
             });
+        });
+        components::hline(ui, palette);
 
-            let q = page.filter_text.trim().to_ascii_lowercase();
-            let filtered_saved: Vec<String> = page
-                .profiles
-                .iter()
-                .filter(|n| q.is_empty() || n.to_ascii_lowercase().contains(&q))
-                .cloned()
-                .collect();
-
-            let mut all_samples = state.backend.sample_c2_profiles();
-            for (name, body) in EXTRA_SAMPLES {
-                if !all_samples.iter().any(|s| s.name == *name) {
-                    all_samples.push(C2ProfileDoc {
-                        name: (*name).to_string(),
-                        body: (*body).to_string(),
-                    });
-                }
+        // Filter box.
+        ui.column().w_fill().px(8).py(6).children(|ui| {
+            let ctrl_f = ui.shortcut_pressed(Shortcut::command('f'));
+            let resp = ui
+                .text_input(&mut page.filter_text)
+                .w_fill()
+                .small()
+                .placeholder("过滤配置与预设...")
+                .response();
+            if ctrl_f {
+                ui.focus(&resp);
             }
-            let filtered_samples: Vec<C2ProfileDoc> = all_samples
-                .into_iter()
-                .filter(|s| !page.profiles.iter().any(|n| n == &s.name))
-                .filter(|s| q.is_empty() || s.name.to_ascii_lowercase().contains(&q))
-                .collect();
+        });
 
-            ui.scroll().fill().children(|ui| {
-                ui.column().w_fill().gap(0).children(|ui| {
-                    profile_sidebar_section_header(ui, palette, "已保存配置", filtered_saved.len());
-                    if filtered_saved.is_empty() {
-                        let empty_msg = if q.is_empty() {
-                            "暂无已保存配置"
-                        } else {
-                            "无匹配已保存配置"
-                        };
-                        ui.column().w_fill().px(16).pt(4).pb(6).children(|ui| {
-                            ui.text(empty_msg).text_sm().text_color(palette.text_muted);
-                        });
+        let q = page.filter_text.trim().to_ascii_lowercase();
+        let filtered_saved: Vec<String> = page
+            .profiles
+            .iter()
+            .filter(|n| q.is_empty() || n.to_ascii_lowercase().contains(&q))
+            .cloned()
+            .collect();
+
+        let mut all_samples = state.backend.sample_c2_profiles();
+        for (name, body) in EXTRA_SAMPLES {
+            if !all_samples.iter().any(|s| s.name == *name) {
+                all_samples.push(C2ProfileDoc {
+                    name: (*name).to_string(),
+                    body: (*body).to_string(),
+                });
+            }
+        }
+        let filtered_samples: Vec<C2ProfileDoc> = all_samples
+            .into_iter()
+            .filter(|s| !page.profiles.iter().any(|n| n == &s.name))
+            .filter(|s| q.is_empty() || s.name.to_ascii_lowercase().contains(&q))
+            .collect();
+
+        ui.scroll().fill().children(|ui| {
+            ui.column().w_fill().gap(0).children(|ui| {
+                profile_sidebar_section_header(ui, palette, "已保存配置", filtered_saved.len());
+                if filtered_saved.is_empty() {
+                    let empty_msg = if q.is_empty() {
+                        "暂无已保存配置"
                     } else {
-                        for name in filtered_saved {
-                            let selected = !page.viewing_sample && page.active_name == name;
-                            let is_dirty = selected && page.dirty;
-                            let label = if is_dirty {
-                                format!("{name} ●")
-                            } else {
-                                name.clone()
-                            };
-                            let tip = if is_dirty {
-                                format!("{name}（未保存修改）")
-                            } else {
-                                name.clone()
-                            };
-                            let mut clicked = false;
-                            let mut ctx_action: Option<String> = None;
-                            let resp = ui
-                                .column()
-                                .w_fill()
-                                .px(6)
-                                .py(1)
-                                .children(|ui| {
-                                    let btn = ui.button(label).small().w_fill().tooltip(tip);
-                                    let btn = if selected { btn.primary() } else { btn.ghost() };
-                                    let resp = btn.response();
-                                    clicked = resp.clicked();
-                                    resp
-                                });
-                            if clicked && !selected {
+                        "无匹配已保存配置"
+                    };
+                    ui.column().w_fill().px(16).pt(4).pb(6).children(|ui| {
+                        ui.text(empty_msg).text_sm().text_color(palette.text_muted);
+                    });
+                } else {
+                    for name in filtered_saved {
+                        let selected = !page.viewing_sample && page.active_name == name;
+                        let is_dirty = selected && page.dirty;
+                        let label = if is_dirty {
+                            format!("{name} ●")
+                        } else {
+                            name.clone()
+                        };
+                        let tip = if is_dirty {
+                            format!("{name}（未保存修改）")
+                        } else {
+                            name.clone()
+                        };
+                        let mut clicked = false;
+                        let mut ctx_action: Option<String> = None;
+                        let resp = ui.column().w_fill().px(6).py(1).children(|ui| {
+                            let btn = ui.button(label).small().w_fill().tooltip(tip);
+                            let btn = if selected { btn.primary() } else { btn.ghost() };
+                            let resp = btn.response();
+                            clicked = resp.clicked();
+                            resp
+                        });
+                        if clicked && !selected {
+                            page.request_switch(PendingSwitch::SavedProfile(name.clone()), state);
+                        }
+                        ui.context_menu(&resp).children(|ui| {
+                            if ui.menu_item("载入编辑").clicked() {
+                                if !selected || !page.dirty {
+                                    ctx_action = Some("edit".to_string());
+                                }
+                            }
+                            if ui.menu_item("复制为新配置").clicked() {
+                                ctx_action = Some("duplicate".to_string());
+                            }
+                            if ui.menu_item("导出 YAML...").clicked() {
+                                ctx_action = Some("export".to_string());
+                            }
+                            if ui.menu_item("复制名称").clicked() {
+                                ctx_action = Some("copy".to_string());
+                            }
+                            ui.menu_separator();
+                            if ui.menu_item("删除").danger().clicked() {
+                                ctx_action = Some("delete".to_string());
+                            }
+                        });
+                        match ctx_action.as_deref() {
+                            Some("edit") => {
                                 page.request_switch(
                                     PendingSwitch::SavedProfile(name.clone()),
                                     state,
                                 );
                             }
-                            ui.context_menu(&resp).children(|ui| {
-                                if ui.menu_item("载入编辑").clicked() {
-                                    if !selected || !page.dirty {
-                                        ctx_action = Some("edit".to_string());
-                                    }
-                                }
-                                if ui.menu_item("复制为新配置").clicked() {
-                                    ctx_action = Some("duplicate".to_string());
-                                }
-                                if ui.menu_item("导出 YAML...").clicked() {
-                                    ctx_action = Some("export".to_string());
-                                }
-                                if ui.menu_item("复制名称").clicked() {
-                                    ctx_action = Some("copy".to_string());
-                                }
-                                ui.menu_separator();
-                                if ui.menu_item("删除").danger().clicked() {
-                                    ctx_action = Some("delete".to_string());
-                                }
-                            });
-                            match ctx_action.as_deref() {
-                                Some("edit") => {
+                            Some("duplicate") => {
+                                if selected {
+                                    let copy_name = unique_profile_name(&page.profiles, &name);
                                     page.request_switch(
-                                        PendingSwitch::SavedProfile(name.clone()),
+                                        PendingSwitch::NewFromTemplate {
+                                            name: copy_name,
+                                            body: page.yaml_body.clone(),
+                                        },
+                                        state,
+                                    );
+                                } else {
+                                    page.request_switch(
+                                        PendingSwitch::DuplicateSaved(name.clone()),
                                         state,
                                     );
                                 }
-                                Some("duplicate") => {
-                                    if selected {
-                                        let copy_name =
-                                            unique_profile_name(&page.profiles, &name);
-                                        page.request_switch(
-                                            PendingSwitch::NewFromTemplate {
-                                                name: copy_name,
-                                                body: page.yaml_body.clone(),
-                                            },
-                                            state,
-                                        );
-                                    } else {
-                                        page.request_switch(
-                                            PendingSwitch::DuplicateSaved(name.clone()),
-                                            state,
-                                        );
-                                    }
-                                }
-                                Some("export") => {
-                                    if selected {
-                                        page.pending_export =
-                                            Some((name.clone(), page.yaml_body.clone()));
-                                    } else {
-                                        page.post_get_action = PostGetAction::Export;
-                                        page.pending_get =
-                                            Some(state.backend.get_c2_profile(name.clone()));
-                                    }
-                                }
-                                Some("copy") => {
-                                    state.emit_event(UiEvent::CopyText(name.clone()));
-                                }
-                                Some("delete") => {
-                                    page.confirm_delete = Some(name.clone());
-                                }
-                                _ => {}
                             }
+                            Some("export") => {
+                                if selected {
+                                    page.pending_export =
+                                        Some((name.clone(), page.yaml_body.clone()));
+                                } else {
+                                    page.post_get_action = PostGetAction::Export;
+                                    page.pending_get =
+                                        Some(state.backend.get_c2_profile(name.clone()));
+                                }
+                            }
+                            Some("copy") => {
+                                state.emit_event(UiEvent::CopyText(name.clone()));
+                            }
+                            Some("delete") => {
+                                page.confirm_delete = Some(name.clone());
+                            }
+                            _ => {}
                         }
                     }
+                }
 
-                    ui.column().h(10).w_fill();
-                    ui.column().w_fill().px(16).children(|ui| {
-                        components::hline(ui, palette);
+                ui.column().h(10).w_fill();
+                ui.column().w_fill().px(16).children(|ui| {
+                    components::hline(ui, palette);
+                });
+                ui.column().h(6).w_fill();
+                profile_sidebar_section_header(ui, palette, "内置预设模板", filtered_samples.len());
+                if filtered_samples.is_empty() {
+                    ui.column().w_fill().px(16).pt(4).pb(6).children(|ui| {
+                        ui.text("无匹配预设模板")
+                            .text_sm()
+                            .text_color(palette.text_muted);
                     });
-                    ui.column().h(6).w_fill();
-                    profile_sidebar_section_header(
-                        ui,
-                        palette,
-                        "内置预设模板",
-                        filtered_samples.len(),
-                    );
-                    if filtered_samples.is_empty() {
-                        ui.column().w_fill().px(16).pt(4).pb(6).children(|ui| {
-                            ui.text("无匹配预设模板")
-                                .text_sm()
-                                .text_color(palette.text_muted);
+                } else {
+                    for sample in filtered_samples {
+                        let is_active = page.viewing_sample && page.active_name == sample.name;
+                        let is_dirty = is_active && page.dirty;
+                        let label = if is_dirty {
+                            format!("{} ●", sample.name)
+                        } else {
+                            sample.name.clone()
+                        };
+                        let tip = if is_dirty {
+                            format!("{}（未保存修改）", sample.name)
+                        } else {
+                            sample.name.clone()
+                        };
+                        let mut clicked = false;
+                        let mut ctx_action: Option<String> = None;
+                        let resp = ui.column().w_fill().px(6).py(1).children(|ui| {
+                            let btn = ui.button(label).small().w_fill().tooltip(tip);
+                            let btn = if is_active {
+                                btn.primary()
+                            } else {
+                                btn.ghost()
+                            };
+                            let resp = btn.response();
+                            clicked = resp.clicked();
+                            resp
                         });
-                    } else {
-                        for sample in filtered_samples {
-                            let is_active =
-                                page.viewing_sample && page.active_name == sample.name;
-                            let is_dirty = is_active && page.dirty;
-                            let label = if is_dirty {
-                                format!("{} ●", sample.name)
-                            } else {
-                                sample.name.clone()
-                            };
-                            let tip = if is_dirty {
-                                format!("{}（未保存修改）", sample.name)
-                            } else {
-                                sample.name.clone()
-                            };
-                            let mut clicked = false;
-                            let mut ctx_action: Option<String> = None;
-                            let resp = ui
-                                .column()
-                                .w_fill()
-                                .px(6)
-                                .py(1)
-                                .children(|ui| {
-                                    let btn = ui.button(label).small().w_fill().tooltip(tip);
-                                    let btn =
-                                        if is_active { btn.primary() } else { btn.ghost() };
-                                    let resp = btn.response();
-                                    clicked = resp.clicked();
-                                    resp
-                                });
-                            if clicked && !is_active {
+                        if clicked && !is_active {
+                            page.request_switch(
+                                PendingSwitch::Preset {
+                                    name: sample.name.clone(),
+                                    body: sample.body.clone(),
+                                },
+                                state,
+                            );
+                        }
+                        ui.context_menu(&resp).children(|ui| {
+                            if ui.menu_item("载入预设").clicked() {
+                                ctx_action = Some("load".to_string());
+                            }
+                            if ui.menu_item("基于此预设新建").clicked() {
+                                ctx_action = Some("new".to_string());
+                            }
+                            if ui.menu_item("导出 YAML...").clicked() {
+                                ctx_action = Some("export".to_string());
+                            }
+                            if ui.menu_item("复制名称").clicked() {
+                                ctx_action = Some("copy".to_string());
+                            }
+                        });
+                        match ctx_action.as_deref() {
+                            Some("load") => {
                                 page.request_switch(
                                     PendingSwitch::Preset {
                                         name: sample.name.clone(),
@@ -1897,56 +1903,31 @@ fn render_left_sidebar(
                                     state,
                                 );
                             }
-                            ui.context_menu(&resp).children(|ui| {
-                                if ui.menu_item("载入预设").clicked() {
-                                    ctx_action = Some("load".to_string());
-                                }
-                                if ui.menu_item("基于此预设新建").clicked() {
-                                    ctx_action = Some("new".to_string());
-                                }
-                                if ui.menu_item("导出 YAML...").clicked() {
-                                    ctx_action = Some("export".to_string());
-                                }
-                                if ui.menu_item("复制名称").clicked() {
-                                    ctx_action = Some("copy".to_string());
-                                }
-                            });
-                            match ctx_action.as_deref() {
-                                Some("load") => {
-                                    page.request_switch(
-                                        PendingSwitch::Preset {
-                                            name: sample.name.clone(),
-                                            body: sample.body.clone(),
-                                        },
-                                        state,
-                                    );
-                                }
-                                Some("new") => {
-                                    let next_name =
-                                        unique_profile_name(&page.profiles, &sample.name);
-                                    page.request_switch(
-                                        PendingSwitch::NewFromTemplate {
-                                            name: next_name,
-                                            body: sample.body.clone(),
-                                        },
-                                        state,
-                                    );
-                                }
-                                Some("export") => {
-                                    page.pending_export =
-                                        Some((sample.name.clone(), sample.body.clone()));
-                                }
-                                Some("copy") => {
-                                    state.emit_event(UiEvent::CopyText(sample.name.clone()));
-                                }
-                                _ => {}
+                            Some("new") => {
+                                let next_name = unique_profile_name(&page.profiles, &sample.name);
+                                page.request_switch(
+                                    PendingSwitch::NewFromTemplate {
+                                        name: next_name,
+                                        body: sample.body.clone(),
+                                    },
+                                    state,
+                                );
                             }
+                            Some("export") => {
+                                page.pending_export =
+                                    Some((sample.name.clone(), sample.body.clone()));
+                            }
+                            Some("copy") => {
+                                state.emit_event(UiEvent::CopyText(sample.name.clone()));
+                            }
+                            _ => {}
                         }
                     }
-                    ui.column().h(8).w_fill();
-                });
+                }
+                ui.column().h(8).w_fill();
             });
         });
+    });
 }
 
 fn profile_sidebar_section_header(ui: &mut Ui<'_>, palette: &Palette, title: &str, count: usize) {
@@ -1979,14 +1960,9 @@ fn render_editor_pane(
     pane.bg(palette.bg_surface).gap(0).children(|ui| {
         // Toolbar: profile name + status + actions.
         components::toolbar_strip(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(10)
-                .gap(6)
-                .children(|ui| {
-                    render_profile_toolbar(ui, palette, state, page);
-                });
+            ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                render_profile_toolbar(ui, palette, state, page);
+            });
         });
 
         if let Some(target_switch) = page.pending_switch.clone() {
@@ -2018,12 +1994,7 @@ fn render_editor_pane(
                         if ui.button("取消").outline().small().clicked() {
                             page.pending_switch = None;
                         }
-                        if ui
-                            .button("放弃未保存修改并切换")
-                            .danger()
-                            .small()
-                            .clicked()
-                        {
+                        if ui.button("放弃未保存修改并切换").danger().small().clicked() {
                             page.apply_switch(target_switch.clone(), state);
                         }
                         let can_save = !page.active_name.trim().is_empty()
@@ -2038,11 +2009,8 @@ fn render_editor_pane(
                         {
                             let name = page.active_name.trim().to_string();
                             page.switch_after_save = page.pending_switch.take();
-                            page.pending_save = Some(
-                                state
-                                    .backend
-                                    .save_c2_profile(name, page.yaml_body.clone()),
-                            );
+                            page.pending_save =
+                                Some(state.backend.save_c2_profile(name, page.yaml_body.clone()));
                         }
                     });
             });
@@ -2130,9 +2098,7 @@ fn render_editor_pane(
 
         match page.editor_tab {
             EditorTab::Form => render_form_tab(ui, palette, page, compact_editor_h.is_some()),
-            EditorTab::Yaml => {
-                render_yaml_tab(ui, palette, state, page, compact_editor_h)
-            }
+            EditorTab::Yaml => render_yaml_tab(ui, palette, state, page, compact_editor_h),
         }
     });
 }
@@ -2143,9 +2109,7 @@ fn render_profile_toolbar(
     state: &mut DesktopAppState,
     page: &mut ProfilesPageState,
 ) {
-    ui.text("配置名称")
-        .text_sm()
-        .text_color(palette.text_muted);
+    ui.text("配置名称").text_sm().text_color(palette.text_muted);
     let prev_name = page.active_name.clone();
     if ui
         .text_input(&mut page.active_name)
@@ -2169,10 +2133,7 @@ fn render_profile_toolbar(
     ui.spacer();
 
     let can_delete = !page.active_name.trim().is_empty()
-        && page
-            .profiles
-            .iter()
-            .any(|p| p == page.active_name.trim());
+        && page.profiles.iter().any(|p| p == page.active_name.trim());
     if can_delete
         && ui
             .button("删除")
@@ -2226,10 +2187,11 @@ fn render_profile_toolbar(
         page.last_summary = None;
         page.sync_form_from_yaml();
         if !page.active_name.trim().is_empty() {
-            page.pending_validate = Some(state.backend.validate_c2_profile(
-                page.active_name.clone(),
-                page.yaml_body.clone(),
-            ));
+            page.pending_validate = Some(
+                state
+                    .backend
+                    .validate_c2_profile(page.active_name.clone(), page.yaml_body.clone()),
+            );
         }
     }
     ui.vertical_separator();
@@ -2355,12 +2317,7 @@ fn render_form_tab(
                         if ui.button("重试解析").outline().small().clicked() {
                             retry = true;
                         }
-                        if ui
-                            .button("切换到 YAML 源码")
-                            .outline()
-                            .small()
-                            .clicked()
-                        {
+                        if ui.button("切换到 YAML 源码").outline().small().clicked() {
                             goto_yaml = true;
                         }
                     });
@@ -2376,7 +2333,10 @@ fn render_form_tab(
     };
 
     let mut changed = false;
-    let body = |ui: &mut Ui<'_>, form: &mut ProfileForm, changed: &mut bool, page: &mut ProfilesPageState| {
+    let body = |ui: &mut Ui<'_>,
+                form: &mut ProfileForm,
+                changed: &mut bool,
+                page: &mut ProfilesPageState| {
         ui.column()
             .w_fill()
             .px(14)
@@ -2537,23 +2497,38 @@ fn form_text_row(
 fn render_method_combo(ui: &mut Ui<'_>, form: &mut ProfileForm, width: f32) -> bool {
     let prev = form.request_method.clone();
     let current = form.request_method.trim().to_string();
-    let display = if current.is_empty() { "POST" } else { current.as_str() };
-    let is_custom =
-        !current.is_empty() && !HTTP_METHODS.iter().any(|m| m.eq_ignore_ascii_case(&current));
+    let display = if current.is_empty() {
+        "POST"
+    } else {
+        current.as_str()
+    };
+    let is_custom = !current.is_empty()
+        && !HTTP_METHODS
+            .iter()
+            .any(|m| m.eq_ignore_ascii_case(&current));
     let mut options: Vec<(String, String)> = HTTP_METHODS
         .iter()
         .map(|m| ((*m).to_string(), (*m).to_string()))
         .collect();
-    if is_custom && !options.iter().any(|(v, _)| v.eq_ignore_ascii_case(&current)) {
+    if is_custom
+        && !options
+            .iter()
+            .any(|(v, _)| v.eq_ignore_ascii_case(&current))
+    {
         options.push((current.clone(), current.clone()));
-    } else if let Some((_, label)) = options.iter_mut().find(|(v, _)| v.eq_ignore_ascii_case(&current))
+    } else if let Some((_, label)) = options
+        .iter_mut()
+        .find(|(v, _)| v.eq_ignore_ascii_case(&current))
     {
         // Keep the option label matching the canonical method.
         let _ = label;
     }
     let mut chosen = if options.iter().any(|(v, _)| *v == form.request_method) {
         form.request_method.clone()
-    } else if options.iter().any(|(v, _)| v.eq_ignore_ascii_case(&current)) {
+    } else if options
+        .iter()
+        .any(|(v, _)| v.eq_ignore_ascii_case(&current))
+    {
         options
             .iter()
             .find(|(v, _)| v.eq_ignore_ascii_case(&current))
@@ -2847,58 +2822,63 @@ fn render_chain_column(
                     } else {
                         palette.text_primary
                     };
-                    ui.row().w_fill().items_center().gap(2).px(8).children(|ui| {
-                        ui.text(format!("{}", idx + 1))
-                            .mono()
-                            .text_sm()
-                            .text_color(palette.text_muted)
-                            .w(22.0);
-                        {
-                            let step_el = ui
-                                .text(step.as_str())
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(2)
+                        .px(8)
+                        .children(|ui| {
+                            ui.text(format!("{}", idx + 1))
                                 .mono()
                                 .text_sm()
-                                .text_color(step_color);
-                            if is_unsafe_tail {
-                                step_el.tooltip(
-                                    "当前信道要求链尾步骤输出 ASCII 文本（base64 / hex / url）",
-                                );
+                                .text_color(palette.text_muted)
+                                .w(22.0);
+                            {
+                                let step_el = ui
+                                    .text(step.as_str())
+                                    .mono()
+                                    .text_sm()
+                                    .text_color(step_color);
+                                if is_unsafe_tail {
+                                    step_el.tooltip(
+                                        "当前信道要求链尾步骤输出 ASCII 文本（base64 / hex / url）",
+                                    );
+                                }
                             }
-                        }
-                        ui.spacer();
-                        if ui
-                            .button("↑")
-                            .ghost()
-                            .small()
-                            .w(22.0)
-                            .disabled(idx == 0)
-                            .tooltip("上移")
-                            .clicked()
-                        {
-                            move_up = Some(idx);
-                        }
-                        if ui
-                            .button("↓")
-                            .ghost()
-                            .small()
-                            .w(22.0)
-                            .disabled(idx + 1 >= total)
-                            .tooltip("下移")
-                            .clicked()
-                        {
-                            move_down = Some(idx);
-                        }
-                        if ui
-                            .button("×")
-                            .ghost()
-                            .small()
-                            .w(22.0)
-                            .tooltip("移除步骤")
-                            .clicked()
-                        {
-                            remove = Some(idx);
-                        }
-                    });
+                            ui.spacer();
+                            if ui
+                                .button("↑")
+                                .ghost()
+                                .small()
+                                .w(22.0)
+                                .disabled(idx == 0)
+                                .tooltip("上移")
+                                .clicked()
+                            {
+                                move_up = Some(idx);
+                            }
+                            if ui
+                                .button("↓")
+                                .ghost()
+                                .small()
+                                .w(22.0)
+                                .disabled(idx + 1 >= total)
+                                .tooltip("下移")
+                                .clicked()
+                            {
+                                move_down = Some(idx);
+                            }
+                            if ui
+                                .button("×")
+                                .ghost()
+                                .small()
+                                .w(22.0)
+                                .tooltip("移除步骤")
+                                .clicked()
+                            {
+                                remove = Some(idx);
+                            }
+                        });
                     if idx + 1 < total {
                         components::hline(ui, palette);
                     }
@@ -3060,12 +3040,7 @@ fn render_template_row(
                         .text_color(palette.warning)
                         .truncate()
                         .w_fill();
-                    if ui
-                        .button("插入 @@@CHANNEL")
-                        .outline()
-                        .small()
-                        .clicked()
-                    {
+                    if ui.button("插入 @@@CHANNEL").outline().small().clicked() {
                         insert_token = true;
                     }
                 });
@@ -3313,126 +3288,123 @@ fn render_advanced_section(ui: &mut Ui<'_>, palette: &Palette, form: &mut Profil
     let mut changed = false;
     let summary = advanced_summary(form);
     let heading = format!("高级配置 / 伪装  ·  {summary}");
-    let _ = ui
-        .collapsible(heading)
-        .default_open(false)
-        .children(|ui| {
-            components::hline(ui, palette);
-            ui.column().h(6).w_fill();
-            let field_w = (ui.available_width() - FORM_LABEL_W - 24.0).clamp(160.0, 320.0);
+    let _ = ui.collapsible(heading).default_open(false).children(|ui| {
+        components::hline(ui, palette);
+        ui.column().h(6).w_fill();
+        let field_w = (ui.available_width() - FORM_LABEL_W - 24.0).clamp(160.0, 320.0);
+        changed |= form_text_row(
+            ui,
+            palette,
+            "请求检查",
+            "GetParameter->loginName == admin",
+            &mut form.request_check,
+            field_w,
+        );
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            form_label(ui, palette, "头 / Cookie");
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                changed |= ui
+                    .checkbox(&mut form.merge_basic_header, "合并基础请求头")
+                    .tooltip("mergeBasicHeader")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut form.merge_response_cookie, "合并响应 Cookie")
+                    .tooltip("mergeResponseCookie")
+                    .changed();
+            });
+        });
+
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            form_label(ui, palette, "随机 UA");
+            changed |= ui
+                .checkbox(&mut form.random_ua_enabled, "启用随机 User-Agent")
+                .tooltip("enabledRandomUserAgent")
+                .changed();
+        });
+        if form.random_ua_enabled {
+            ui.row().w_fill().items_start().gap(8).children(|ui| {
+                form_label(ui, palette, "UA 列表");
+                changed |= ui
+                    .textarea(&mut form.random_ua_list)
+                    .placeholder("每行一个 User-Agent")
+                    .multiline(2)
+                    .mono()
+                    .small()
+                    .w(field_w)
+                    .changed();
+            });
+        }
+
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            form_label(ui, palette, "均衡 / 分块");
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                changed |= ui
+                    .checkbox(&mut form.balance_uris_enabled, "均衡 URI")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut form.balance_proxys_enabled, "均衡代理")
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut form.use_http_chunk, "HTTP Chunk")
+                    .changed();
+            });
+        });
+        if form.balance_uris_enabled {
+            ui.row().w_fill().items_start().gap(8).children(|ui| {
+                form_label(ui, palette, "URI 列表");
+                changed |= ui
+                    .textarea(&mut form.balance_uris)
+                    .placeholder("每行一个，支持 /*")
+                    .multiline(2)
+                    .mono()
+                    .small()
+                    .w(field_w)
+                    .changed();
+            });
+        }
+        if form.balance_proxys_enabled {
+            ui.row().w_fill().items_start().gap(8).children(|ui| {
+                form_label(ui, palette, "代理列表");
+                changed |= ui
+                    .textarea(&mut form.balance_proxys)
+                    .placeholder("每行一个，http/socks5")
+                    .multiline(2)
+                    .mono()
+                    .small()
+                    .w(field_w)
+                    .changed();
+            });
+        }
+        if form.use_http_chunk {
             changed |= form_text_row(
                 ui,
                 palette,
-                "请求检查",
-                "GetParameter->loginName == admin",
-                &mut form.request_check,
-                field_w,
+                "分块长度",
+                "102400",
+                &mut form.http_chunk_len,
+                140.0,
             );
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                form_label(ui, palette, "头 / Cookie");
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    changed |= ui
-                        .checkbox(&mut form.merge_basic_header, "合并基础请求头")
-                        .tooltip("mergeBasicHeader")
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut form.merge_response_cookie, "合并响应 Cookie")
-                        .tooltip("mergeResponseCookie")
-                        .changed();
-                });
-            });
+        }
 
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                form_label(ui, palette, "随机 UA");
-                changed |= ui
-                    .checkbox(&mut form.random_ua_enabled, "启用随机 User-Agent")
-                    .tooltip("enabledRandomUserAgent")
-                    .changed();
-            });
-            if form.random_ua_enabled {
-                ui.row().w_fill().items_start().gap(8).children(|ui| {
-                    form_label(ui, palette, "UA 列表");
-                    changed |= ui
-                        .textarea(&mut form.random_ua_list)
-                        .placeholder("每行一个 User-Agent")
-                        .multiline(2)
-                        .mono()
-                        .small()
-                        .w(field_w)
-                        .changed();
-                });
-            }
-
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                form_label(ui, palette, "均衡 / 分块");
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    changed |= ui
-                        .checkbox(&mut form.balance_uris_enabled, "均衡 URI")
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut form.balance_proxys_enabled, "均衡代理")
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut form.use_http_chunk, "HTTP Chunk")
-                        .changed();
-                });
-            });
-            if form.balance_uris_enabled {
-                ui.row().w_fill().items_start().gap(8).children(|ui| {
-                    form_label(ui, palette, "URI 列表");
-                    changed |= ui
-                        .textarea(&mut form.balance_uris)
-                        .placeholder("每行一个，支持 /*")
-                        .multiline(2)
-                        .mono()
-                        .small()
-                        .w(field_w)
-                        .changed();
-                });
-            }
-            if form.balance_proxys_enabled {
-                ui.row().w_fill().items_start().gap(8).children(|ui| {
-                    form_label(ui, palette, "代理列表");
-                    changed |= ui
-                        .textarea(&mut form.balance_proxys)
-                        .placeholder("每行一个，http/socks5")
-                        .multiline(2)
-                        .mono()
-                        .small()
-                        .w(field_w)
-                        .changed();
-                });
-            }
-            if form.use_http_chunk {
-                changed |= form_text_row(
-                    ui,
-                    palette,
-                    "分块长度",
-                    "102400",
-                    &mut form.http_chunk_len,
-                    140.0,
-                );
-            }
-
-            ui.row().w_fill().items_center().gap(8).children(|ui| {
-                form_label(ui, palette, "错误重试");
-                changed |= ui
-                    .checkbox(&mut form.enabled_err_retry, "启用错误重试")
-                    .tooltip("enabledErrRetry")
-                    .changed();
-            });
-            if form.enabled_err_retry {
-                changed |= form_text_row(
-                    ui,
-                    palette,
-                    "尝试次数",
-                    "5（1 = 不重试）",
-                    &mut form.err_retry_num,
-                    120.0,
-                );
-            }
-            changed
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            form_label(ui, palette, "错误重试");
+            changed |= ui
+                .checkbox(&mut form.enabled_err_retry, "启用错误重试")
+                .tooltip("enabledErrRetry")
+                .changed();
         });
+        if form.enabled_err_retry {
+            changed |= form_text_row(
+                ui,
+                palette,
+                "尝试次数",
+                "5（1 = 不重试）",
+                &mut form.err_retry_num,
+                120.0,
+            );
+        }
+        changed
+    });
     changed
 }
 

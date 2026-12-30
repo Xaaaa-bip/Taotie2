@@ -139,52 +139,45 @@ pub fn render_bof(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) 
         let st = state.workbench_store.get_or_default::<BofState>(shell_id);
         let loading = st.pending.is_some();
         let has_file = !st.local_path.trim().is_empty() && st.file_size != Some(0);
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                for (arch, label) in [("bof_x64", "bof_x64"), ("bof_x86", "bof_x86")] {
-                    let active = st.arch == arch;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.arch = arch.to_string();
-                    }
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            for (arch, label) in [("bof_x64", "bof_x64"), ("bof_x86", "bof_x86")] {
+                let active = st.arch == arch;
+                let btn = if active {
+                    ui.button(label).small().primary()
+                } else {
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.arch = arch.to_string();
                 }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                if ui
-                    .button("执行 (Ctrl+Enter)")
-                    .primary()
-                    .small()
-                    .disabled(!has_file || loading)
-                    .tooltip(if !has_file {
-                        "请先选择本地 .o / .exe 文件"
-                    } else {
-                        "加载并执行 BOF (Ctrl+Enter)"
-                    })
-                    .clicked()
-                {
-                    run_bof = true;
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button("执行 (Ctrl+Enter)")
+                .primary()
+                .small()
+                .disabled(!has_file || loading)
+                .tooltip(if !has_file {
+                    "请先选择本地 .o / .exe 文件"
+                } else {
+                    "加载并执行 BOF (Ctrl+Enter)"
+                })
+                .clicked()
+            {
+                run_bof = true;
+            }
+        });
     });
     if hotkey {
         let has_file = {
             let st = state.workbench_store.get_or_default::<BofState>(shell_id);
-            st.pending.is_none()
-                && !st.local_path.trim().is_empty()
-                && st.file_size != Some(0)
+            st.pending.is_none() && !st.local_path.trim().is_empty() && st.file_size != Some(0)
         };
         if has_file {
             run_bof = true;
@@ -291,69 +284,64 @@ pub fn render_bof(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) 
         st.error.take()
     };
     let mut format_clicked = false;
-    ui.column()
-        .fill()
-        .px(10)
-        .py(8)
-        .gap(8)
-        .children(|ui| {
-            render_code_editor_panel(
-                ui,
-                &palette,
-                &format!("bof_params_{shell_id}"),
-                "params (JSON)",
-                None,
-                params_h,
-                &mut extra_json,
-                "{\n  \"key\": \"value\"\n}",
-                CodeLang::Json,
-                |ui| {
-                    if ui.button("格式化 JSON").outline().small().clicked() {
-                        format_clicked = true;
-                    }
-                },
-            );
-            let (loading, tid, elapsed, meta, mut console, mut raw, mut show_raw, err) = {
-                let st = state.workbench_store.get_or_default::<BofState>(shell_id);
-                (
-                    st.pending.is_some(),
-                    st.last_task_id.clone(),
-                    st.last_elapsed_ms,
-                    st.last_meta.clone(),
-                    std::mem::take(&mut st.console),
-                    std::mem::take(&mut st.output),
-                    st.show_raw,
-                    st.error.take(),
-                )
-            };
-            let mut err = if err.is_some() { err } else { None };
-            if format_clicked && !format_json_value_in_place(&mut extra_json, &mut format_err) {
-                err = format_err.clone();
-            } else if format_clicked {
-                err = None;
-            }
-            render_console_pane(
-                ui,
-                &palette,
-                state,
-                &format!("bof_out_{shell_id}"),
-                loading,
-                tid.as_deref(),
-                elapsed,
-                meta.as_deref(),
-                console_h,
-                &mut console,
-                &mut raw,
-                &mut show_raw,
-                &mut err,
-            );
+    ui.column().fill().px(10).py(8).gap(8).children(|ui| {
+        render_code_editor_panel(
+            ui,
+            &palette,
+            &format!("bof_params_{shell_id}"),
+            "params (JSON)",
+            None,
+            params_h,
+            &mut extra_json,
+            "{\n  \"key\": \"value\"\n}",
+            CodeLang::Json,
+            |ui| {
+                if ui.button("格式化 JSON").outline().small().clicked() {
+                    format_clicked = true;
+                }
+            },
+        );
+        let (loading, tid, elapsed, meta, mut console, mut raw, mut show_raw, err) = {
             let st = state.workbench_store.get_or_default::<BofState>(shell_id);
-            st.extra_json = extra_json;
-            st.console = console;
-            st.output = raw;
-            st.show_raw = show_raw;
-            st.error = err;
-        });
+            (
+                st.pending.is_some(),
+                st.last_task_id.clone(),
+                st.last_elapsed_ms,
+                st.last_meta.clone(),
+                std::mem::take(&mut st.console),
+                std::mem::take(&mut st.output),
+                st.show_raw,
+                st.error.take(),
+            )
+        };
+        let mut err = if err.is_some() { err } else { None };
+        if format_clicked && !format_json_value_in_place(&mut extra_json, &mut format_err) {
+            err = format_err.clone();
+        } else if format_clicked {
+            err = None;
+        }
+        render_console_pane(
+            ui,
+            &palette,
+            state,
+            &format!("bof_out_{shell_id}"),
+            loading,
+            tid.as_deref(),
+            elapsed,
+            meta.as_deref(),
+            console_h,
+            &mut console,
+            &mut raw,
+            &mut show_raw,
+            &mut err,
+        );
+        let st = state.workbench_store.get_or_default::<BofState>(shell_id);
+        st.extra_json = extra_json;
+        st.console = console;
+        st.output = raw;
+        st.show_raw = show_raw;
+        st.error = err;
+    });
 
     if run_bof {
         let st = state.workbench_store.get_or_default::<BofState>(shell_id);

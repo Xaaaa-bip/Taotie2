@@ -17,7 +17,6 @@ use crate::ui::next::workbench::common::{
     workbench_toolbar,
 };
 
-
 pub fn inspect_coff_header(bytes: &[u8]) -> &'static str {
     if bytes.len() < 2 {
         return "Too small";
@@ -1367,9 +1366,7 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 }
 
 pub(crate) fn form_label(ui: &mut Ui<'_>, palette: &Palette, text: &str) {
-    ui.text(text)
-        .text_sm()
-        .text_color(palette.text_muted);
+    ui.text(text).text_sm().text_color(palette.text_muted);
 }
 
 pub(crate) fn form_input(
@@ -1402,9 +1399,7 @@ pub(crate) fn plugin_form_strip(
 }
 
 pub(crate) fn dropped_file_path(ui: &Ui<'_>) -> Option<String> {
-    ui.dropped_files()
-        .first()
-        .map(|p| p.display().to_string())
+    ui.dropped_files().first().map(|p| p.display().to_string())
 }
 
 /// Cached header/size badge for a local payload file.
@@ -1616,7 +1611,10 @@ pub(crate) fn render_console_pane(
                             }
                         }
                     }
-                    if *show_raw && !raw.is_empty() && ui.button("格式化 JSON").outline().small().clicked() {
+                    if *show_raw
+                        && !raw.is_empty()
+                        && ui.button("格式化 JSON").outline().small().clicked()
+                    {
                         do_fmt = true;
                     }
                 });
@@ -1641,21 +1639,18 @@ pub(crate) fn render_console_pane(
                             "",
                         );
                     } else if !console.trim().is_empty() {
-                        ui.scroll()
-                            .fill()
-                            .both_axes()
-                            .children(|ui| {
-                                ui.column().w_fill().gap(0).children(|ui| {
-                                    for line in console.split('\n') {
-                                        let color = console_line_color(line, palette);
-                                        ui.text(line)
-                                            .mono()
-                                            .text_sm()
-                                            .text_color(color)
-                                            .selectable();
-                                    }
-                                });
+                        ui.scroll().fill().both_axes().children(|ui| {
+                            ui.column().w_fill().gap(0).children(|ui| {
+                                for line in console.split('\n') {
+                                    let color = console_line_color(line, palette);
+                                    ui.text(line)
+                                        .mono()
+                                        .text_sm()
+                                        .text_color(color)
+                                        .selectable();
+                                }
                             });
+                        });
                     } else {
                         ui.column().fill().center().gap(6).children(|ui| {
                             if loading {
@@ -1770,7 +1765,10 @@ fn render_native_runtime_warning_strip(
     let Some(rt) = runtime else {
         return;
     };
-    if !matches!(rt, RuntimeKind::Java | RuntimeKind::Php | RuntimeKind::NodeJs) {
+    if !matches!(
+        rt,
+        RuntimeKind::Java | RuntimeKind::Php | RuntimeKind::NodeJs
+    ) {
         return;
     }
     ui.row()
@@ -1814,7 +1812,8 @@ const WS_MIMIKATZ_BYTES: &[u8] =
     include_bytes!("../../../../../../../assets/payloads/postex/WsMimikatz.exe");
 const PILLAGER_BYTES: &[u8] =
     include_bytes!("../../../../../../../assets/payloads/postex/Pillager.exe");
-const HUNTER_BYTES: &[u8] = include_bytes!("../../../../../../../assets/payloads/postex/hunter.exe");
+const HUNTER_BYTES: &[u8] =
+    include_bytes!("../../../../../../../assets/payloads/postex/hunter.exe");
 const SHARPWEB_BYTES: &[u8] =
     include_bytes!("../../../../../../../assets/payloads/postex/SharpWeb.dll");
 const SHARPWEB_HOST_BYTES: &[u8] =
@@ -1833,7 +1832,8 @@ const EFS_POTATO_BYTES: &[u8] =
     include_bytes!("../../../../../../../assets/payloads/postex/SharpEfsPotato.dll");
 const SPOOLER_RPRN_BYTES: &[u8] =
     include_bytes!("../../../../../../../assets/payloads/postex/GslnRprn.dll");
-const USERADD_BYTES: &[u8] = include_bytes!("../../../../../../../assets/payloads/postex/useradd.exe");
+const USERADD_BYTES: &[u8] =
+    include_bytes!("../../../../../../../assets/payloads/postex/useradd.exe");
 
 fn spawn_assembly_args(
     assembly: &[u8],

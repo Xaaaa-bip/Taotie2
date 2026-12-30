@@ -113,7 +113,10 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
             let tabs = [
                 (AuditTasksTab::Audit, format!("操作审计 ({audit_cnt})")),
                 (AuditTasksTab::Tasks, format!("异步任务 ({task_cnt})")),
-                (AuditTasksTab::Transfers, format!("文件传输 ({transfer_cnt})")),
+                (
+                    AuditTasksTab::Transfers,
+                    format!("文件传输 ({transfer_cnt})"),
+                ),
             ];
             for (tab, label) in tabs {
                 let active = page.active_tab == tab;
@@ -127,7 +130,8 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
 
             match page.active_tab {
                 AuditTasksTab::Audit => {
-                    if ui.button("刷新审计")
+                    if ui
+                        .button("刷新审计")
                         .outline()
                         .small()
                         .disabled(audit_busy)
@@ -143,7 +147,8 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                     if ui.button("刷新任务").outline().small().clicked() {
                         req_tasks = true;
                     }
-                    if ui.button("清理已结束")
+                    if ui
+                        .button("清理已结束")
                         .outline()
                         .small()
                         .disabled(evict_busy)
@@ -177,17 +182,22 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     // Error banners (audit + task errors share one strip row each).
     for err in [page.audit_error.clone(), page.task_error.clone()] {
         if let Some(err) = err {
-            ui.row().w_fill().items_center().px(12).gap(8).children(|ui| {
-                ui.text(err.as_str()).text_sm().text_color(palette.danger);
-                ui.spacer();
-                if ui.button("关闭").outline().small().clicked() {
-                    if page.audit_error.is_some() {
-                        page.audit_error = None;
-                    } else {
-                        page.task_error = None;
+            ui.row()
+                .w_fill()
+                .items_center()
+                .px(12)
+                .gap(8)
+                .children(|ui| {
+                    ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                    ui.spacer();
+                    if ui.button("关闭").outline().small().clicked() {
+                        if page.audit_error.is_some() {
+                            page.audit_error = None;
+                        } else {
+                            page.task_error = None;
+                        }
                     }
-                }
-            });
+                });
             break;
         }
     }
@@ -356,7 +366,9 @@ fn render_audit_tab(
     sort_audit_rows(&mut filtered, page.audit_sort_col, page.audit_sort_asc);
 
     if page.selected_audit_id.is_none()
-        || !filtered.iter().any(|e| Some(e.id) == page.selected_audit_id)
+        || !filtered
+            .iter()
+            .any(|e| Some(e.id) == page.selected_audit_id)
     {
         page.selected_audit_id = filtered.first().map(|e| e.id);
     }
@@ -390,8 +402,10 @@ fn render_audit_tab(
                 .w(252.0)
                 .placeholder("搜索操作人 / 动作 / 目标 / 详情");
 
-            ui.combobox(&mut page.audit_status_filter, &status_opts).w(88.0);
-            ui.combobox(&mut page.audit_shell_filter, &shell_opts).w(136.0);
+            ui.combobox(&mut page.audit_status_filter, &status_opts)
+                .w(88.0);
+            ui.combobox(&mut page.audit_shell_filter, &shell_opts)
+                .w(136.0);
 
             ui.text("条数:").text_sm().muted();
             ui.combobox(&mut page.audit_limit, &limit_opts).w(76.0);
@@ -564,8 +578,7 @@ fn render_audit_detail(
         return;
     };
 
-    let (target_disp, target_tip) =
-        resolve_shell_display(&state.shells, entry.shell_id.as_deref());
+    let (target_disp, target_tip) = resolve_shell_display(&state.shells, entry.shell_id.as_deref());
     let json_pretty = format_audit_detail_json(&entry);
     let is_ok = entry.result_status == "ok";
     let status_color = if is_ok {
@@ -608,10 +621,7 @@ fn render_audit_detail(
                 ui.row().size(6.0, 6.0).rounded_full().bg(status_color);
                 ui.text(status_cn).text_sm().text_color(status_color);
                 ui.text("·").text_sm().muted();
-                ui.text(format_audit_ts(&entry.ts))
-                    .mono()
-                    .text_sm()
-                    .muted();
+                ui.text(format_audit_ts(&entry.ts)).mono().text_sm().muted();
                 ui.text(format!("· 操作人 {}", entry.actor))
                     .text_sm()
                     .muted();
@@ -626,8 +636,7 @@ fn render_audit_detail(
                 if ui.button("复制 JSON").outline().small().clicked() {
                     do_copy = true;
                 }
-                if has_open_target
-                    && ui.button("打开目标工作台").outline().small().clicked()
+                if has_open_target && ui.button("打开目标工作台").outline().small().clicked()
                 {
                     do_open = true;
                 }
@@ -635,20 +644,10 @@ fn render_audit_detail(
 
         // Optional params digest strip.
         if let Some(digest) = digest_opt {
-            ui.row()
-                .fill()
-                .items_center()
-                .gap(6)
-                .px(12)
-                .children(|ui| {
-                    ui.text("摘要").text_sm().font_semibold().muted();
-                    ui.text(digest)
-                        .mono()
-                        .text_sm()
-                        .muted()
-                        .truncate()
-                        .w_fill();
-                });
+            ui.row().fill().items_center().gap(6).px(12).children(|ui| {
+                ui.text("摘要").text_sm().font_semibold().muted();
+                ui.text(digest).mono().text_sm().muted().truncate().w_fill();
+            });
         }
 
         components::hline(ui, palette);
@@ -740,7 +739,8 @@ fn render_tasks_tab(
             ui.text_input(&mut page.task_search)
                 .w(248.0)
                 .placeholder("搜索任务 ID / 类型 / 消息");
-            ui.combobox(&mut page.task_state_filter, &state_opts).w(105.0);
+            ui.combobox(&mut page.task_state_filter, &state_opts)
+                .w(105.0);
             if has_task_filter {
                 if ui.button("重置").ghost().small().clicked() {
                     page.task_search.clear();
@@ -857,10 +857,7 @@ fn render_tasks_tab(
                 };
                 match color {
                     Some(c) => {
-                        ui.text(msg)
-                            .text_sm()
-                            .text_color(c)
-                            .truncate();
+                        ui.text(msg).text_sm().text_color(c).truncate();
                     }
                     None => {
                         ui.text(msg).text_sm().muted().truncate();
@@ -879,9 +876,7 @@ fn render_tasks_tab(
                     if matches!(t.state, TaskState::Queued | TaskState::Running) {
                         if cancelling.contains(&t.id) {
                             ui.button("取消中...").outline().small().disabled(true);
-                        } else if !cancel_busy
-                            && ui.button("取消").outline().small().clicked()
-                        {
+                        } else if !cancel_busy && ui.button("取消").outline().small().clicked() {
                             cancel_req = Some(t.id.clone());
                         }
                     }
@@ -978,10 +973,13 @@ fn render_selected_task_detail(
                         .truncate()
                         .when_some(target_tip.clone(), |el, tip| el.tooltip(tip));
                 }
-                ui.text(format!("· 创建 {}", format_ts_datetime(sel_task.created_at_ms)))
-                    .mono()
-                    .text_sm()
-                    .muted();
+                ui.text(format!(
+                    "· 创建 {}",
+                    format_ts_datetime(sel_task.created_at_ms)
+                ))
+                .mono()
+                .text_sm()
+                .muted();
                 if let Some(fin_ms) = sel_task.finished_at_ms {
                     ui.text(format!("· 结束 {}", format_ts_datetime(fin_ms)))
                         .mono()
@@ -1006,10 +1004,8 @@ fn render_selected_task_detail(
                         && !has_loaded_for_sel
                         && page.pending_task_page.is_none()
                     {
-                        page.pending_task_page = Some(backend.get_task_page(
-                            sel_task.id.clone(),
-                            page.current_page_idx,
-                        ));
+                        page.pending_task_page =
+                            Some(backend.get_task_page(sel_task.id.clone(), page.current_page_idx));
                     }
                 }
             });
@@ -1047,44 +1043,37 @@ fn render_selected_task_detail(
             let mut do_prev = false;
             let mut do_copy = false;
 
-            ui.row()
-                .fill()
-                .items_center()
-                .gap(6)
-                .children(|ui| {
-                    ui.text(title).text_sm().font_semibold().truncate();
-                    ui.spacer();
-                    if ui.button("刷新本页").outline().small().clicked() {
-                        do_refresh = true;
-                    }
-                    let prev_btn = ui.button("上一页").outline().small();
-                    if prev_btn.disabled(tp.page == 0).clicked() {
-                        do_prev = true;
-                    }
-                    let next_btn = ui.button("下一页").outline().small();
-                    if next_btn.disabled(tp.page + 1 >= tp.pages).clicked() {
-                        do_next = true;
-                    }
-                    if ui.button("复制").outline().small().clicked() {
-                        do_copy = true;
-                    }
-                });
+            ui.row().fill().items_center().gap(6).children(|ui| {
+                ui.text(title).text_sm().font_semibold().truncate();
+                ui.spacer();
+                if ui.button("刷新本页").outline().small().clicked() {
+                    do_refresh = true;
+                }
+                let prev_btn = ui.button("上一页").outline().small();
+                if prev_btn.disabled(tp.page == 0).clicked() {
+                    do_prev = true;
+                }
+                let next_btn = ui.button("下一页").outline().small();
+                if next_btn.disabled(tp.page + 1 >= tp.pages).clicked() {
+                    do_next = true;
+                }
+                if ui.button("复制").outline().small().clicked() {
+                    do_copy = true;
+                }
+            });
             components::hline(ui, palette);
             ui.column().h(TASK_OUTPUT_H).children(|ui| {
                 code_block(ui, palette, tp.content.as_str());
             });
 
             if do_refresh {
-                page.pending_task_page =
-                    Some(backend.get_task_page(tp.id.clone(), tp.page));
+                page.pending_task_page = Some(backend.get_task_page(tp.id.clone(), tp.page));
             }
             if do_next && tp.page + 1 < tp.pages {
-                page.pending_task_page =
-                    Some(backend.get_task_page(tp.id.clone(), tp.page + 1));
+                page.pending_task_page = Some(backend.get_task_page(tp.id.clone(), tp.page + 1));
             }
             if do_prev && tp.page > 0 {
-                page.pending_task_page =
-                    Some(backend.get_task_page(tp.id.clone(), tp.page - 1));
+                page.pending_task_page = Some(backend.get_task_page(tp.id.clone(), tp.page - 1));
             }
             if do_copy {
                 state.emit_event(UiEvent::CopyText(tp.content.clone()));
@@ -1195,7 +1184,8 @@ fn render_transfers_tab(
             ui.text_input(&mut page.transfer_search)
                 .w(236.0)
                 .placeholder("搜索目标 / 远端路径 / 错误");
-            ui.combobox(&mut page.transfer_dir_filter, &dir_opts).w(88.0);
+            ui.combobox(&mut page.transfer_dir_filter, &dir_opts)
+                .w(88.0);
             ui.combobox(&mut page.transfer_status_filter, &status_opts)
                 .w(98.0);
             if has_tr_filter {
@@ -1301,8 +1291,7 @@ fn render_transfers_tab(
             });
 
             if tr.bytes_total > 0 {
-                let frac =
-                    (tr.bytes_done as f32 / tr.bytes_total as f32).clamp(0.0, 1.0);
+                let frac = (tr.bytes_done as f32 / tr.bytes_total as f32).clamp(0.0, 1.0);
                 row.cell(|ui| {
                     ui.row().gap(6).items_center().children(|ui| {
                         ui.progress(frac as f64).w(56.0);
@@ -1675,16 +1664,10 @@ mod tests {
         ];
 
         sort_audit_rows(&mut rows, AuditSortCol::Id, true);
-        assert_eq!(
-            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
-            vec![1, 2, 3]
-        );
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 2, 3]);
 
         sort_audit_rows(&mut rows, AuditSortCol::Id, false);
-        assert_eq!(
-            rows.iter().map(|r| r.id).collect::<Vec<_>>(),
-            vec![3, 2, 1]
-        );
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![3, 2, 1]);
 
         sort_audit_rows(&mut rows, AuditSortCol::Time, true);
         assert_eq!(

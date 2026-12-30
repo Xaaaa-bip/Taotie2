@@ -200,50 +200,45 @@ pub fn render_memshell_injector(ui: &mut Ui<'_>, shell_id: &str, state: &mut Des
             .workbench_store
             .get_or_default::<MemshellInjectorState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                if ui
-                    .button("列出")
-                    .outline()
-                    .small()
-                    .disabled(loading)
-                    .clicked()
-                {
-                    st.confirming_remove = false;
-                    do_list = true;
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            if ui
+                .button("列出")
+                .outline()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                st.confirming_remove = false;
+                do_list = true;
+            }
+            if ui
+                .button("卸载")
+                .danger()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                st.confirming_remove = true;
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                if ui
-                    .button("卸载")
-                    .danger()
-                    .small()
-                    .disabled(loading)
-                    .clicked()
-                {
-                    st.confirming_remove = true;
-                }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
-                }
-                if ui
-                    .button("注入内存马")
-                    .primary()
-                    .small()
-                    .disabled(loading)
-                    .tooltip("执行部署操作 (Ctrl+Enter)")
-                    .clicked()
-                {
-                    st.confirming_remove = false;
-                    do_inject = true;
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button("注入内存马")
+                .primary()
+                .small()
+                .disabled(loading)
+                .tooltip("执行部署操作 (Ctrl+Enter)")
+                .clicked()
+            {
+                st.confirming_remove = false;
+                do_inject = true;
+            }
+        });
     });
 
     if do_cancel {
@@ -343,10 +338,8 @@ pub fn render_memshell_injector(ui: &mut Ui<'_>, shell_id: &str, state: &mut Des
                     if ui.button("从本地文件载入").outline().small().clicked() {
                         ui.show_file_dialog(
                             GHOST_PAGE_DIALOG,
-                            FileDialog::open_file().filter(
-                                "Web Page",
-                                &["aspx", "ashx", "asp", "html", "htm", "txt"],
-                            ),
+                            FileDialog::open_file()
+                                .filter("Web Page", &["aspx", "ashx", "asp", "html", "htm", "txt"]),
                         );
                     }
                     components::status_badge(
@@ -580,8 +573,7 @@ pub fn render_memshell_injector(ui: &mut Ui<'_>, shell_id: &str, state: &mut Des
                             args["urlPattern"] = Value::String(st.url_pattern.trim().to_string());
                             args["password"] = Value::String(st.password.trim().to_string());
                             if !st.secret_key.trim().is_empty() {
-                                args["secretKey"] =
-                                    Value::String(st.secret_key.trim().to_string());
+                                args["secretKey"] = Value::String(st.secret_key.trim().to_string());
                             }
                             args["headerName"] = Value::String(st.header_name.trim().to_string());
                         }
@@ -605,8 +597,7 @@ pub fn render_memshell_injector(ui: &mut Ui<'_>, shell_id: &str, state: &mut Des
                     st.error = None;
                     st.last_meta = Some(format!("memshell.injectProfile · {prof}"));
                     st.started_at = Some(Instant::now());
-                    st.pending =
-                        Some(backend.memshell_inject_profile(shell_id, url, filter, prof));
+                    st.pending = Some(backend.memshell_inject_profile(shell_id, url, filter, prof));
                 }
             } else {
                 let (method, mut args) = if do_list {

@@ -275,129 +275,119 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     let focus_search = ui.shortcut_pressed(Shortcut::command('f'));
 
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<AuditTabState>(shell_id);
-                let loading = st.pending.is_some();
-                let actors = collect_distinct_actors(&st.entries);
-                let action_prefixes = collect_distinct_action_prefixes(&st.entries);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<AuditTabState>(shell_id);
+            let loading = st.pending.is_some();
+            let actors = collect_distinct_actors(&st.entries);
+            let action_prefixes = collect_distinct_action_prefixes(&st.entries);
 
-                let search_resp = ui
-                    .text_input(&mut st.filter_text)
-                    .w(156.0)
-                    .small()
-                    .placeholder("搜索操作人 / 动作 / 详情")
-                    .tooltip("搜索操作人 / 动作 / 详情 (Ctrl+F)")
-                    .response();
-                if focus_search {
-                    ui.focus(&search_resp);
-                }
-                if search_resp.focused()
-                    && !st.filter_text.is_empty()
-                    && ui.key_pressed(Key::Escape)
-                {
-                    st.filter_text.clear();
-                }
+            let search_resp = ui
+                .text_input(&mut st.filter_text)
+                .w(156.0)
+                .small()
+                .placeholder("搜索操作人 / 动作 / 详情")
+                .tooltip("搜索操作人 / 动作 / 详情 (Ctrl+F)")
+                .response();
+            if focus_search {
+                ui.focus(&search_resp);
+            }
+            if search_resp.focused() && !st.filter_text.is_empty() && ui.key_pressed(Key::Escape) {
+                st.filter_text.clear();
+            }
 
-                let mut actor_opts: Vec<(String, String)> =
-                    vec![(String::new(), "全部操作人".to_string())];
-                if !st.actor_filter.is_empty() && !actors.contains(&st.actor_filter) {
-                    let cur = st.actor_filter.clone();
-                    actor_opts.push((cur.clone(), format!("操作人: {cur}")));
-                }
-                for actor in &actors {
-                    actor_opts.push((actor.clone(), format!("操作人: {actor}")));
-                }
-                ui.combobox(&mut st.actor_filter, &actor_opts)
-                    .w(102.0)
-                    .small();
+            let mut actor_opts: Vec<(String, String)> =
+                vec![(String::new(), "全部操作人".to_string())];
+            if !st.actor_filter.is_empty() && !actors.contains(&st.actor_filter) {
+                let cur = st.actor_filter.clone();
+                actor_opts.push((cur.clone(), format!("操作人: {cur}")));
+            }
+            for actor in &actors {
+                actor_opts.push((actor.clone(), format!("操作人: {actor}")));
+            }
+            ui.combobox(&mut st.actor_filter, &actor_opts)
+                .w(102.0)
+                .small();
 
-                let mut action_opts: Vec<(String, String)> =
-                    vec![(String::new(), "全部动作".to_string())];
-                if !st.action_filter.is_empty()
-                    && !action_prefixes.contains(&st.action_filter)
-                {
-                    let cur = st.action_filter.clone();
-                    action_opts.push((cur.clone(), format!("动作: {cur}")));
-                }
-                for pfx in &action_prefixes {
-                    action_opts.push((pfx.clone(), format!("动作: {pfx}")));
-                }
-                ui.combobox(&mut st.action_filter, &action_opts)
-                    .w(100.0)
-                    .small();
+            let mut action_opts: Vec<(String, String)> =
+                vec![(String::new(), "全部动作".to_string())];
+            if !st.action_filter.is_empty() && !action_prefixes.contains(&st.action_filter) {
+                let cur = st.action_filter.clone();
+                action_opts.push((cur.clone(), format!("动作: {cur}")));
+            }
+            for pfx in &action_prefixes {
+                action_opts.push((pfx.clone(), format!("动作: {pfx}")));
+            }
+            ui.combobox(&mut st.action_filter, &action_opts)
+                .w(100.0)
+                .small();
 
-                let status_opts = [
-                    (AuditStatusFilter::All, "全部状态"),
-                    (AuditStatusFilter::Ok, "状态: 成功"),
-                    (AuditStatusFilter::Failed, "状态: 失败"),
-                ];
-                ui.select(&mut st.status_filter, &status_opts)
-                    .w(88.0)
-                    .small();
+            let status_opts = [
+                (AuditStatusFilter::All, "全部状态"),
+                (AuditStatusFilter::Ok, "状态: 成功"),
+                (AuditStatusFilter::Failed, "状态: 失败"),
+            ];
+            ui.select(&mut st.status_filter, &status_opts)
+                .w(88.0)
+                .small();
 
-                let prev_limit = st.limit;
-                let limit_opts: Vec<(usize, String)> = LIMIT_OPTIONS
-                    .iter()
-                    .map(|&n| (n, format!("最近 {n} 条")))
-                    .collect();
-                ui.select(&mut st.limit, &limit_opts).w(92.0).small();
-                if st.limit != prev_limit {
-                    do_refresh = true;
-                }
+            let prev_limit = st.limit;
+            let limit_opts: Vec<(usize, String)> = LIMIT_OPTIONS
+                .iter()
+                .map(|&n| (n, format!("最近 {n} 条")))
+                .collect();
+            ui.select(&mut st.limit, &limit_opts).w(92.0).small();
+            if st.limit != prev_limit {
+                do_refresh = true;
+            }
 
-                let has_filters = !st.filter_text.is_empty()
-                    || !st.actor_filter.is_empty()
-                    || !st.action_filter.is_empty()
-                    || st.status_filter != AuditStatusFilter::All;
-                if ui
-                    .button("重置")
-                    .outline()
-                    .small()
-                    .disabled(!has_filters)
-                    .tooltip("重置所有筛选条件")
-                    .clicked()
-                {
-                    st.filter_text.clear();
-                    st.actor_filter.clear();
-                    st.action_filter.clear();
-                    st.status_filter = AuditStatusFilter::All;
-                }
+            let has_filters = !st.filter_text.is_empty()
+                || !st.actor_filter.is_empty()
+                || !st.action_filter.is_empty()
+                || st.status_filter != AuditStatusFilter::All;
+            if ui
+                .button("重置")
+                .outline()
+                .small()
+                .disabled(!has_filters)
+                .tooltip("重置所有筛选条件")
+                .clicked()
+            {
+                st.filter_text.clear();
+                st.actor_filter.clear();
+                st.action_filter.clear();
+                st.status_filter = AuditStatusFilter::All;
+            }
 
-                let filtered_count = filter_audit_multi(
-                    &st.entries,
-                    &st.filter_text,
-                    &st.actor_filter,
-                    &st.action_filter,
-                    st.status_filter,
-                )
-                .len();
+            let filtered_count = filter_audit_multi(
+                &st.entries,
+                &st.filter_text,
+                &st.actor_filter,
+                &st.action_filter,
+                st.status_filter,
+            )
+            .len();
 
-                ui.spacer();
-                if loading {
-                    ui.spinner();
-                }
-                if ui
-                    .button("刷新")
-                    .primary()
-                    .small()
-                    .disabled(loading)
-                    .clicked()
-                {
-                    do_refresh = true;
-                }
-                ui.checkbox(&mut st.auto_refresh, "5s 自动")
-                    .tooltip("每 5 秒自动刷新");
-                ui.text(format!("共 {filtered_count} / {} 条", st.entries.len()))
-                    .text_sm()
-                    .text_color(palette.text_muted);
-            });
+            ui.spacer();
+            if loading {
+                ui.spinner();
+            }
+            if ui
+                .button("刷新")
+                .primary()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                do_refresh = true;
+            }
+            ui.checkbox(&mut st.auto_refresh, "5s 自动")
+                .tooltip("每 5 秒自动刷新");
+            ui.text(format!("共 {filtered_count} / {} 条", st.entries.len()))
+                .text_sm()
+                .text_color(palette.text_muted);
+        });
     });
 
     let err_copy = state
@@ -503,8 +493,8 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     let entries_empty = entries.is_empty();
     let mut actions = AuditRenderActions::default();
     let selected_id = selected.as_ref().map(|e| e.id);
-    let mut selected_row: Option<usize> = selected_id
-        .and_then(|id| filtered.iter().position(|e| e.id == id));
+    let mut selected_row: Option<usize> =
+        selected_id.and_then(|id| filtered.iter().position(|e| e.id == id));
 
     if let Some(sel) = selected.clone() {
         let (_, win_h) = ui.window_size();
@@ -721,7 +711,8 @@ fn render_audit_table(
                         actions.filter_actor = Some(item.actor.clone());
                     }
                     if ui.menu_item("按动作筛选").clicked() {
-                        actions.filter_action = Some(action_category_prefix(&item.action).to_string());
+                        actions.filter_action =
+                            Some(action_category_prefix(&item.action).to_string());
                     }
                 });
                 ui.text(item.id.to_string())
@@ -882,22 +873,19 @@ fn render_audit_detail(
                 }
                 components::hline(ui, palette);
             }
-            ui.column()
-                .fill()
-                .bg(palette.code_bg)
-                .children(|ui| {
-                    code_editor::render(
-                        ui,
-                        palette,
-                        "audit_detail_editor",
-                        detail_body,
-                        CodeLang::Auto,
-                        false,
-                        false,
-                        true,
-                        "",
-                    );
-                });
+            ui.column().fill().bg(palette.code_bg).children(|ui| {
+                code_editor::render(
+                    ui,
+                    palette,
+                    "audit_detail_editor",
+                    detail_body,
+                    CodeLang::Auto,
+                    false,
+                    false,
+                    true,
+                    "",
+                );
+            });
         });
 }
 

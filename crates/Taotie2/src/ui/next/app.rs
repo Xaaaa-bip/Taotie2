@@ -1003,8 +1003,7 @@ fn render_main_tabs(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                                 }
                             }
                             if tab.closable {
-                                let close =
-                                    ui.button("×").ghost().small().tooltip("关闭标签页");
+                                let close = ui.button("×").ghost().small().tooltip("关闭标签页");
                                 if close.clicked() {
                                     state.emit_event(UiEvent::CloseTab(tab.id.clone()));
                                 }
@@ -1279,22 +1278,25 @@ impl DesktopApp {
             Quit,
         }
         let mut choice: Option<Choice> = None;
-        let _ = ui.dialog(CLOSE_DIALOG_KEY).title("关闭 Genshin Impact").children(|ui| {
-            ui.column().w(360.0).gap(10).children(|ui| {
-                ui.text("关闭主窗口后，您希望：").text_sm().muted();
-                ui.row().w_fill().justify_end().gap(8).children(|ui| {
-                    if ui.button("取消").ghost().clicked() {
-                        choice = Some(Choice::Cancel);
-                    }
-                    if ui.button("最小化到任务栏").outline().clicked() {
-                        choice = Some(Choice::Minimize);
-                    }
-                    if ui.button("退出").danger().clicked() {
-                        choice = Some(Choice::Quit);
-                    }
+        let _ = ui
+            .dialog(CLOSE_DIALOG_KEY)
+            .title("关闭 Genshin Impact")
+            .children(|ui| {
+                ui.column().w(360.0).gap(10).children(|ui| {
+                    ui.text("关闭主窗口后，您希望：").text_sm().muted();
+                    ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                        if ui.button("取消").ghost().clicked() {
+                            choice = Some(Choice::Cancel);
+                        }
+                        if ui.button("最小化到任务栏").outline().clicked() {
+                            choice = Some(Choice::Minimize);
+                        }
+                        if ui.button("退出").danger().clicked() {
+                            choice = Some(Choice::Quit);
+                        }
+                    });
                 });
             });
-        });
         if ui.dialog_dismissed(CLOSE_DIALOG_KEY) {
             self.close_prompt_open = false;
         }

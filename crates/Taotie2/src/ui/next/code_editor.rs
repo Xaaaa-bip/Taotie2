@@ -149,19 +149,10 @@ fn line_spans(text: &str) -> Vec<(usize, usize)> {
     out
 }
 
-fn build_rows(
-    text: &str,
-    font: Font,
-    wrap_width: f32,
-    wrap: bool,
-    fs: &FontSystem,
-) -> Vec<Row> {
+fn build_rows(text: &str, font: Font, wrap_width: f32, wrap: bool, fs: &FontSystem) -> Vec<Row> {
     let mut rows = Vec::new();
     for (line_idx, (start, end)) in line_spans(text).into_iter().enumerate() {
-        if !wrap
-            || end <= start
-            || fs.measure(font, &text[start..end]) <= wrap_width
-        {
+        if !wrap || end <= start || fs.measure(font, &text[start..end]) <= wrap_width {
             rows.push(Row {
                 line_idx,
                 start,
@@ -263,13 +254,7 @@ fn locate_caret(
     (found, x)
 }
 
-fn byte_at_x(
-    row: Row,
-    text: &str,
-    lx: f32,
-    font: Font,
-    fs: &FontSystem,
-) -> usize {
+fn byte_at_x(row: Row, text: &str, lx: f32, font: Font, fs: &FontSystem) -> usize {
     if lx <= 0.0 || row.start >= row.end {
         return row.start;
     }
@@ -317,23 +302,14 @@ fn draw_with_tabs(
     cx
 }
 
-fn replace_range(
-    st: &mut EditorState,
-    text: &mut String,
-    range: Range<usize>,
-    insert: &str,
-) {
+fn replace_range(st: &mut EditorState, text: &mut String, range: Range<usize>, insert: &str) {
     st.snapshot(text);
     text.replace_range(range.clone(), insert);
     st.caret = range.start + insert.len();
     st.anchor = None;
 }
 
-fn delete_selection_or(
-    st: &mut EditorState,
-    text: &mut String,
-    fallback: Range<usize>,
-) -> bool {
+fn delete_selection_or(st: &mut EditorState, text: &mut String, fallback: Range<usize>) -> bool {
     let range = st.selection().unwrap_or(fallback);
     if range.start == range.end {
         return false;
@@ -429,23 +405,20 @@ pub fn render(
             let content_w = if wrap {
                 viewport_w.max(gutter_w + PAD_X * 2.0 + MIN_INNER)
             } else {
-                (gutter_w + PAD_X * 2.0 + max_text_w).max(viewport_w).max(120.0)
+                (gutter_w + PAD_X * 2.0 + max_text_w)
+                    .max(viewport_w)
+                    .max(120.0)
             };
             let content_h = rows.len() as f32 * line_h + PAD_Y * 2.0;
-            let canvas_h = content_h
-                .max(st.viewport_h)
-                .max(MIN_INNER + PAD_Y * 2.0);
+            let canvas_h = content_h.max(st.viewport_h).max(MIN_INNER + PAD_Y * 2.0);
             let caret = clamp_boundary(text, st.caret);
             let selection = st.selection();
             let focused_hint = st.anchor.is_some();
             let _ = focused_hint;
             let spans = highlight_spans(text, lang);
 
-            let (canvas_resp, scroll_resp) = ui
-                .scroll()
-                .fill()
-                .both_axes()
-                .children_with_response(|ui| {
+            let (canvas_resp, scroll_resp) =
+                ui.scroll().fill().both_axes().children_with_response(|ui| {
                     let text_view: &str = text;
                     let rows_view = &rows;
                     let spans_view = &spans;
@@ -472,10 +445,8 @@ pub fn render(
                                 let row_top = PAD_Y + row_i as f32 * line_h;
                                 if show_line_numbers && row.line_idx != prev_line_idx {
                                     prev_line_idx = row.line_idx;
-                                    let num = offsets_view
-                                        .split('\n')
-                                        .nth(row.line_idx)
-                                        .unwrap_or("");
+                                    let num =
+                                        offsets_view.split('\n').nth(row.line_idx).unwrap_or("");
                                     let nw = p.measure(font, num);
                                     p.text(
                                         font,
@@ -546,19 +517,14 @@ pub fn render(
                                     let seg_end = seg_end.min(row.end);
                                     if seg_end > cursor {
                                         let seg = &text_view[cursor..seg_end];
-                                        x = draw_with_tabs(
-                                            p, font, x, row_top, seg, color, space4,
-                                        );
+                                        x = draw_with_tabs(p, font, x, row_top, seg, color, space4);
                                         cursor = seg_end;
                                     } else {
                                         break;
                                     }
                                 }
                             }
-                            if text_view.is_empty()
-                                && !placeholder.is_empty()
-                                && !focused
-                            {
+                            if text_view.is_empty() && !placeholder.is_empty() && !focused {
                                 draw_with_tabs(
                                     p,
                                     font,
@@ -575,10 +541,7 @@ pub fn render(
                                 let row = rows_view[row_i];
                                 let cx = gutter_w + PAD_X + x_rel;
                                 let cy = PAD_Y + row_i as f32 * line_h;
-                                p.rect(
-                                    Rect::new(cx, cy + 1.0, 1.5, line_h - 2.0),
-                                    palette.accent,
-                                );
+                                p.rect(Rect::new(cx, cy + 1.0, 1.5, line_h - 2.0), palette.accent);
                                 p.ime_caret(Rect::new(cx, cy, 1.5, line_h));
                                 let preedit = p.ime().map(|ime| ime.preedit().to_string());
                                 if let Some(preedit) = preedit {
@@ -621,7 +584,8 @@ pub fn render(
                     let ly = py - rect.y - PAD_Y;
                     if !rows.is_empty() {
                         let row_i = ((ly / line_h).floor() as isize)
-                            .clamp(0, rows.len() as isize - 1) as usize;
+                            .clamp(0, rows.len() as isize - 1)
+                            as usize;
                         let old_caret = st.caret;
                         let byte = byte_at_x(rows[row_i], text, lx, font, &fs);
                         if ui.input().shift {
@@ -897,8 +861,8 @@ mod tests {
 
     #[test]
     fn editor_accepts_click_typing_and_editing_keys() {
-        use cpui::{App, Appearance, Context, Offscreen, Theme};
         use crate::ui::next::theme::{cpui_theme, palette, ThemeMode};
+        use cpui::{App, Appearance, Context, Offscreen, Theme};
 
         struct Harness {
             text: String,

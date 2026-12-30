@@ -388,9 +388,7 @@ fn error_banner(ui: &mut Ui<'_>, palette: &Palette, message: &str) -> bool {
 
 pub fn wb_empty_table_hint(ui: &mut Ui<'_>, palette: &Palette, message: &str) {
     ui.column().w_fill().py(18).center().children(|ui| {
-        ui.text(message)
-            .text_sm()
-            .text_color(palette.text_muted);
+        ui.text(message).text_sm().text_color(palette.text_muted);
     });
 }
 
@@ -520,9 +518,7 @@ pub fn numbered_workbench_code_area_with_lang(
             .border(1.0, palette.border)
             .rounded(2.0)
             .children(|ui| {
-                code_editor::render(
-                    ui, palette, id_salt, text, lang, editable, false, true, "",
-                )
+                code_editor::render(ui, palette, id_salt, text, lang, editable, false, true, "")
             })
     })
 }
@@ -599,13 +595,7 @@ pub fn wb_tunnel_logs_panel(
             .px(8)
             .children(|ui| {
                 ui.row().fill().items_center().gap(6).children(|ui| {
-                    if ui
-                        .button("▸")
-                        .ghost()
-                        .small()
-                        .w(20.0)
-                        .clicked()
-                    {
+                    if ui.button("▸").ghost().small().w(20.0).clicked() {
                         *expanded = true;
                     }
                     ui.text(spec.title)
@@ -616,7 +606,8 @@ pub fn wb_tunnel_logs_panel(
                         .text_sm()
                         .text_color(palette.text_muted);
                     if !selected_tunnel_id.is_empty() {
-                        let short_id = crate::ui::next::state::truncate_middle(selected_tunnel_id, 10);
+                        let short_id =
+                            crate::ui::next::state::truncate_middle(selected_tunnel_id, 10);
                         ui.text(format!("筛选: {short_id}"))
                             .mono()
                             .text_sm()
@@ -649,23 +640,15 @@ pub fn wb_tunnel_logs_panel(
                 .px(8)
                 .children(|ui| {
                     ui.row().fill().items_center().gap(6).children(|ui| {
-                        if ui
-                            .button("▾")
-                            .ghost()
-                            .small()
-                            .w(20.0)
-                            .clicked()
-                        {
+                        if ui.button("▾").ghost().small().w(20.0).clicked() {
                             *expanded = false;
                         }
                         ui.text(spec.title)
                             .text_sm()
                             .font_semibold()
                             .text_color(palette.text_primary);
-                        let mut tunnel_opts: Vec<(String, String)> = vec![(
-                            String::new(),
-                            spec.all_filter_label.to_string(),
-                        )];
+                        let mut tunnel_opts: Vec<(String, String)> =
+                            vec![(String::new(), spec.all_filter_label.to_string())];
                         if !selected_tunnel_id.is_empty()
                             && !tunnels.iter().any(|t| t.id == *selected_tunnel_id)
                         {
@@ -737,11 +720,7 @@ pub fn wb_tunnel_logs_panel(
                             .truncate()
                             .tooltip(l.tunnel_id.clone());
                         row.cell(|ui| {
-                            components::status_badge(
-                                ui,
-                                l.level.as_str(),
-                                status_tone(&l.level),
-                            );
+                            components::status_badge(ui, l.level.as_str(), status_tone(&l.level));
                         });
                         row.text(l.message.as_str())
                             .text_sm()

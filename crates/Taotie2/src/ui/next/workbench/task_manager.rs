@@ -813,107 +813,100 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     let mut cancel_list = false;
     let mut filter_focused = false;
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<TaskManagerState>(shell_id);
-                let loading = st.pending_list.is_some();
-                let query_lower = st.filter_text.trim().to_ascii_lowercase();
-                let matched_count = if query_lower.is_empty() {
-                    st.processes.len()
-                } else {
-                    st.processes
-                        .iter()
-                        .filter(|r| matches_process_filter(r, &query_lower))
-                        .count()
-                };
-
-                ui.text("模块:")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let module_choices: &[&str] =
-                    if matches!(runtime, Some(RuntimeKind::NetCore | RuntimeKind::NodeJs)) {
-                        &["taskmanager"]
-                    } else {
-                        &[
-                            "taskmanager",
-                            "taskmanager_win_x64",
-                            "taskmanager_linux",
-                            "taskmanager_win_x86",
-                        ]
-                    };
-                let module_opts: Vec<(String, String)> = module_choices
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<TaskManagerState>(shell_id);
+            let loading = st.pending_list.is_some();
+            let query_lower = st.filter_text.trim().to_ascii_lowercase();
+            let matched_count = if query_lower.is_empty() {
+                st.processes.len()
+            } else {
+                st.processes
                     .iter()
-                    .map(|m| ((*m).to_string(), module_display_label(m).to_string()))
-                    .collect();
-                let prev_module = st.module_name.clone();
-                let mut chosen_module = prev_module.clone();
-                if !module_opts.iter().any(|(v, _)| *v == chosen_module) {
-                    module_opts.first().map(|(v, _)| chosen_module = v.clone());
-                }
-                ui.select(&mut chosen_module, &module_opts)
-                    .w(150.0)
-                    .small();
-                if chosen_module != prev_module {
-                    st.module_name = chosen_module;
-                    st.user_picked_module = true;
-                    st.pending_kill = None;
-                }
+                    .filter(|r| matches_process_filter(r, &query_lower))
+                    .count()
+            };
 
-                ui.text("过滤:")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let filter_resp = ui
-                    .text_input(&mut st.filter_text)
-                    .w(236.0)
-                    .small()
-                    .placeholder("过滤 PID / 进程 / 用户 (Ctrl+F)...")
-                    .response();
-                if focus_filter {
-                    ui.focus(&filter_resp);
-                }
-                filter_focused = filter_resp.focused();
-                if !st.filter_text.is_empty() && ui.button("×").ghost().small().w(24.0).tooltip("清除过滤").clicked() {
-                    st.filter_text.clear();
-                }
-                ui.checkbox(&mut st.raw_mode, "原始 JSON");
-                ui.vertical_separator();
-                let count_text = if query_lower.is_empty() {
-                    format!("共 {} 个进程", st.processes.len())
+            ui.text("模块:").text_sm().text_color(palette.text_muted);
+            let module_choices: &[&str] =
+                if matches!(runtime, Some(RuntimeKind::NetCore | RuntimeKind::NodeJs)) {
+                    &["taskmanager"]
                 } else {
-                    format!("{} / {} 个进程", matched_count, st.processes.len())
+                    &[
+                        "taskmanager",
+                        "taskmanager_win_x64",
+                        "taskmanager_linux",
+                        "taskmanager_win_x86",
+                    ]
                 };
-                ui.text(count_text)
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                if !st.raw_output.is_empty()
-                    && ui.button("复制 JSON").outline().small().clicked()
-                {
-                    ui.copy_text(st.raw_output.as_str());
-                    copy_json_toast = true;
-                }
-                ui.spacer();
-                if loading {
-                    ui.spinner();
-                    if ui.button("取消").outline().small().clicked() {
-                        cancel_list = true;
-                    }
-                }
-                if ui
-                    .button("刷新进程")
-                    .primary()
+            let module_opts: Vec<(String, String)> = module_choices
+                .iter()
+                .map(|m| ((*m).to_string(), module_display_label(m).to_string()))
+                .collect();
+            let prev_module = st.module_name.clone();
+            let mut chosen_module = prev_module.clone();
+            if !module_opts.iter().any(|(v, _)| *v == chosen_module) {
+                module_opts.first().map(|(v, _)| chosen_module = v.clone());
+            }
+            ui.select(&mut chosen_module, &module_opts).w(150.0).small();
+            if chosen_module != prev_module {
+                st.module_name = chosen_module;
+                st.user_picked_module = true;
+                st.pending_kill = None;
+            }
+
+            ui.text("过滤:").text_sm().text_color(palette.text_muted);
+            let filter_resp = ui
+                .text_input(&mut st.filter_text)
+                .w(236.0)
+                .small()
+                .placeholder("过滤 PID / 进程 / 用户 (Ctrl+F)...")
+                .response();
+            if focus_filter {
+                ui.focus(&filter_resp);
+            }
+            filter_focused = filter_resp.focused();
+            if !st.filter_text.is_empty()
+                && ui
+                    .button("×")
+                    .ghost()
                     .small()
-                    .disabled(loading)
+                    .w(24.0)
+                    .tooltip("清除过滤")
                     .clicked()
-                {
-                    do_refresh = true;
+            {
+                st.filter_text.clear();
+            }
+            ui.checkbox(&mut st.raw_mode, "原始 JSON");
+            ui.vertical_separator();
+            let count_text = if query_lower.is_empty() {
+                format!("共 {} 个进程", st.processes.len())
+            } else {
+                format!("{} / {} 个进程", matched_count, st.processes.len())
+            };
+            ui.text(count_text).text_sm().text_color(palette.text_muted);
+            if !st.raw_output.is_empty() && ui.button("复制 JSON").outline().small().clicked() {
+                ui.copy_text(st.raw_output.as_str());
+                copy_json_toast = true;
+            }
+            ui.spacer();
+            if loading {
+                ui.spinner();
+                if ui.button("取消").outline().small().clicked() {
+                    cancel_list = true;
                 }
-            });
+            }
+            if ui
+                .button("刷新进程")
+                .primary()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                do_refresh = true;
+            }
+        });
     });
     if cancel_list {
         let st = state
@@ -927,9 +920,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     }
 
     // Keyboard Delete opens inline kill confirmation for selected row.
-    if !filter_focused
-        && ui.key_pressed(Key::Delete)
-    {
+    if !filter_focused && ui.key_pressed(Key::Delete) {
         let st = state
             .workbench_store
             .get_or_default::<TaskManagerState>(shell_id);
@@ -960,12 +951,10 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
             .py(3)
             .children(|ui| {
                 ui.row().fill().items_center().gap(8).children(|ui| {
-                    ui.text(format!(
-                        "确认结束进程 {confirm_name} (PID {confirm_pid})？"
-                    ))
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(palette.danger);
+                    ui.text(format!("确认结束进程 {confirm_name} (PID {confirm_pid})？"))
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.danger);
                     ui.spacer();
                     if ui.button("取消").outline().small().clicked() {
                         cancel_confirm = true;
@@ -1077,7 +1066,13 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
         let detail_strip_h: f32 = if selected_proc.is_some() { 84.0 } else { 0.0 };
 
         let (_, win_h) = ui.window_size();
-        let chrome_h = 62.0 + 30.0 + if pending_kill_view.is_some() { 31.0 } else { 0.0 };
+        let chrome_h = 62.0
+            + 30.0
+            + if pending_kill_view.is_some() {
+                31.0
+            } else {
+                0.0
+            };
         let table_area_h = (win_h - chrome_h - detail_strip_h - 16.0).max(140.0);
 
         let mut next_selected_pid: Option<Option<String>> = None;
@@ -1092,12 +1087,18 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
         if filtered.is_empty() {
             if loading_now {
-                ui.row().w_fill().items_center().gap(8).px(16).py(18).children(|ui| {
-                    ui.spinner();
-                    ui.text("正在采集远端进程列表...")
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                });
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .gap(8)
+                    .px(16)
+                    .py(18)
+                    .children(|ui| {
+                        ui.spinner();
+                        ui.text("正在采集远端进程列表...")
+                            .text_sm()
+                            .text_color(palette.text_muted);
+                    });
             } else if rows.is_empty() {
                 wb_empty_table_hint(
                     ui,
@@ -1164,15 +1165,9 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         });
                         ui.text(p.pid.as_str()).mono().text_sm();
                     });
-                    row.text(p.ppid.as_str())
-                        .mono()
-                        .text_sm()
-                        .muted();
+                    row.text(p.ppid.as_str()).mono().text_sm().muted();
                     row.text(p.name.as_str()).text_sm().truncate();
-                    row.text(p.user.as_str())
-                        .text_sm()
-                        .muted()
-                        .truncate();
+                    row.text(p.user.as_str()).text_sm().muted().truncate();
                     let cpu_color = if p.cpu == "-" {
                         palette.text_muted
                     } else {
@@ -1224,7 +1219,11 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 }
             }
 
-            if selected_row != selected_pid.as_deref().and_then(|pid| filtered.iter().position(|r| r.pid == pid)) {
+            if selected_row
+                != selected_pid
+                    .as_deref()
+                    .and_then(|pid| filtered.iter().position(|r| r.pid == pid))
+            {
                 if let Some(i) = selected_row {
                     if let Some(p) = filtered.get(i) {
                         next_selected_pid = Some(Some(p.pid.clone()));

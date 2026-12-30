@@ -340,8 +340,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                     let is_class = bytes.starts_with(&[0xCA, 0xFE, 0xBA, 0xBE]);
                     let is_jar = bytes.starts_with(b"PK\x03\x04");
                     if is_class {
-                        if let Some(cls_name) =
-                            super::post_ex::class_name_from_class_bytes(&bytes)
+                        if let Some(cls_name) = super::post_ex::class_name_from_class_bytes(&bytes)
                         {
                             st.class_name = cls_name;
                         }
@@ -395,140 +394,120 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     let mut trigger_run = false;
 
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<CodeRunnerState>(shell_id);
-                let running = st.pending.is_some();
-                let live_ms = st.started_at.map(|t| t.elapsed().as_millis() as u64);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<CodeRunnerState>(shell_id);
+            let running = st.pending.is_some();
+            let live_ms = st.started_at.map(|t| t.elapsed().as_millis() as u64);
 
-                for (mode, label) in [
-                    (RunnerMode::CodeRunner, "代码执行"),
-                    (RunnerMode::ModuleInvoke, "通用模块调用"),
-                ] {
-                    let active = st.mode == mode;
-                    let btn = ui.button(label).small();
-                    let btn = if active { btn.primary() } else { btn.ghost() };
-                    if btn.clicked() {
-                        st.mode = mode;
+            for (mode, label) in [
+                (RunnerMode::CodeRunner, "代码执行"),
+                (RunnerMode::ModuleInvoke, "通用模块调用"),
+            ] {
+                let active = st.mode == mode;
+                let btn = ui.button(label).small();
+                let btn = if active { btn.primary() } else { btn.ghost() };
+                if btn.clicked() {
+                    st.mode = mode;
+                }
+            }
+            ui.vertical_separator();
+
+            match st.mode {
+                RunnerMode::CodeRunner => {
+                    let langs: &[&str] = if is_dotnet {
+                        &["csharp", "json", "text"]
+                    } else {
+                        &["java", "javascript", "csharp", "json", "text"]
+                    };
+                    let mut lang = st.language.clone();
+                    if !langs.iter().any(|l| *l == lang) {
+                        lang = langs[0].to_string();
+                    }
+                    let lang_opts: Vec<(String, String)> = langs
+                        .iter()
+                        .map(|l| ((*l).to_string(), (*l).to_string()))
+                        .collect();
+                    ui.select(&mut lang, &lang_opts).w(96.0).small();
+                    if lang != st.language {
+                        st.language = lang;
+                    }
+                    ui.text("方法:").text_sm().text_color(palette.text_muted);
+                    ui.text_input(&mut st.method).mono().small().w(68.0);
+                    ui.text("入口:").text_sm().text_color(palette.text_muted);
+                    ui.text_input(&mut st.class_name)
+                        .mono()
+                        .small()
+                        .w(115.0)
+                        .placeholder("入口类（.class 必填）");
+                    if ui.button("加载文件").outline().small().clicked() {
+                        ui.show_file_dialog(FILE_DIALOG_KEY, FileDialog::open_file());
                     }
                 }
-                ui.vertical_separator();
-
-                match st.mode {
-                    RunnerMode::CodeRunner => {
-                        let langs: &[&str] = if is_dotnet {
-                            &["csharp", "json", "text"]
-                        } else {
-                            &["java", "javascript", "csharp", "json", "text"]
-                        };
-                        let mut lang = st.language.clone();
-                        if !langs.iter().any(|l| *l == lang) {
-                            lang = langs[0].to_string();
-                        }
-                        let lang_opts: Vec<(String, String)> = langs
-                            .iter()
-                            .map(|l| ((*l).to_string(), (*l).to_string()))
-                            .collect();
-                        ui.select(&mut lang, &lang_opts).w(96.0).small();
-                        if lang != st.language {
-                            st.language = lang;
-                        }
-                        ui.text("方法:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.text_input(&mut st.method)
-                            .mono()
-                            .small()
-                            .w(68.0);
-                        ui.text("入口:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.text_input(&mut st.class_name)
-                            .mono()
-                            .small()
-                            .w(115.0)
-                            .placeholder("入口类（.class 必填）");
-                        if ui.button("加载文件").outline().small().clicked() {
-                            ui.show_file_dialog(FILE_DIALOG_KEY, FileDialog::open_file());
-                        }
-                    }
-                    RunnerMode::ModuleInvoke => {
-                        ui.text("模块:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.text_input(&mut st.module_name)
-                            .mono()
-                            .small()
-                            .w(132.0)
-                            .placeholder("输入或选择模块");
-                        let list_resp = ui.button("▼").ghost().small().response();
-                        ui.popover(&list_resp).children(|ui| {
-                            ui.column().w(180.0).gap(2).children(|ui| {
-                                ui.text("内置模块列表")
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(palette.text_muted);
-                                ui.scroll().h(240.0).children(|ui| {
-                                    ui.column().w_fill().gap(1).children(|ui| {
-                                        for m in modules {
-                                            let selected = st.module_name == *m;
-                                            if ui
-                                                .menu_item(*m)
-                                                .checked(selected)
-                                                .clicked()
-                                            {
-                                                st.module_name = (*m).to_string();
-                                            }
+                RunnerMode::ModuleInvoke => {
+                    ui.text("模块:").text_sm().text_color(palette.text_muted);
+                    ui.text_input(&mut st.module_name)
+                        .mono()
+                        .small()
+                        .w(132.0)
+                        .placeholder("输入或选择模块");
+                    let list_resp = ui.button("▼").ghost().small().response();
+                    ui.popover(&list_resp).children(|ui| {
+                        ui.column().w(180.0).gap(2).children(|ui| {
+                            ui.text("内置模块列表")
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(palette.text_muted);
+                            ui.scroll().h(240.0).children(|ui| {
+                                ui.column().w_fill().gap(1).children(|ui| {
+                                    for m in modules {
+                                        let selected = st.module_name == *m;
+                                        if ui.menu_item(*m).checked(selected).clicked() {
+                                            st.module_name = (*m).to_string();
                                         }
-                                    });
+                                    }
                                 });
                             });
                         });
-                        ui.text("方法:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.text_input(&mut st.module_method)
-                            .mono()
-                            .small()
-                            .w(105.0)
-                            .placeholder("handle / basic");
-                    }
+                    });
+                    ui.text("方法:").text_sm().text_color(palette.text_muted);
+                    ui.text_input(&mut st.module_method)
+                        .mono()
+                        .small()
+                        .w(105.0)
+                        .placeholder("handle / basic");
                 }
+            }
 
-                ui.spacer();
-                if running {
-                    ui.spinner();
-                    if let Some(ms) = live_ms {
-                        ui.text(format!("{ms} ms"))
-                            .mono()
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                    }
-                    if ui.button("取消").outline().small().clicked() {
-                        cancel_run = true;
-                    }
-                } else if let Some(ms) = st.last_elapsed_ms {
+            ui.spacer();
+            if running {
+                ui.spinner();
+                if let Some(ms) = live_ms {
                     ui.text(format!("{ms} ms"))
                         .mono()
                         .text_sm()
                         .text_color(palette.text_muted);
                 }
-                if ui
-                    .button("执行 (Ctrl+Enter)")
-                    .primary()
-                    .small()
-                    .disabled(running)
-                    .clicked()
-                {
-                    trigger_run = true;
+                if ui.button("取消").outline().small().clicked() {
+                    cancel_run = true;
                 }
-            });
+            } else if let Some(ms) = st.last_elapsed_ms {
+                ui.text(format!("{ms} ms"))
+                    .mono()
+                    .text_sm()
+                    .text_color(palette.text_muted);
+            }
+            if ui
+                .button("执行 (Ctrl+Enter)")
+                .primary()
+                .small()
+                .disabled(running)
+                .clicked()
+            {
+                trigger_run = true;
+            }
+        });
     });
 
     if let Some(msg) = toast_info {
@@ -695,47 +674,37 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 }
                 RunnerMode::ModuleInvoke => {
                     components::toolbar_strip(ui, &palette, |ui| {
-                        ui.row()
-                            .fill()
-                            .items_center()
-                            .px(10)
-                            .gap(6)
-                            .children(|ui| {
-                                let st = state
-                                    .workbench_store
-                                    .get_or_default::<CodeRunnerState>(shell_id);
-                                ui.text("参数 JSON")
-                                    .text_sm()
-                                    .font_semibold()
-                                    .text_color(palette.text_primary);
-                                if ui.button("格式化").ghost().small().clicked() {
-                                    match parse_json_object(&st.module_args_json) {
-                                        Ok(v) => {
-                                            st.module_args_json = pretty_json(&v);
-                                            st.error = None;
-                                        }
-                                        Err(e) => st.error = Some(e),
+                        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                            let st = state
+                                .workbench_store
+                                .get_or_default::<CodeRunnerState>(shell_id);
+                            ui.text("参数 JSON")
+                                .text_sm()
+                                .font_semibold()
+                                .text_color(palette.text_primary);
+                            if ui.button("格式化").ghost().small().clicked() {
+                                match parse_json_object(&st.module_args_json) {
+                                    Ok(v) => {
+                                        st.module_args_json = pretty_json(&v);
+                                        st.error = None;
                                     }
+                                    Err(e) => st.error = Some(e),
                                 }
-                                if ui.button("重置 {}").ghost().small().clicked() {
-                                    st.module_args_json = "{}".to_string();
-                                }
-                                if ui.button("info.basic").ghost().small().clicked() {
-                                    st.module_name = "info".into();
-                                    st.module_method = "basic".into();
-                                    st.module_args_json = "{}".into();
-                                }
-                                if ui
-                                    .button("jvm_process.list")
-                                    .ghost()
-                                    .small()
-                                    .clicked()
-                                {
-                                    st.module_name = "jvm_process".into();
-                                    st.module_method = "list".into();
-                                    st.module_args_json = "{}".into();
-                                }
-                            });
+                            }
+                            if ui.button("重置 {}").ghost().small().clicked() {
+                                st.module_args_json = "{}".to_string();
+                            }
+                            if ui.button("info.basic").ghost().small().clicked() {
+                                st.module_name = "info".into();
+                                st.module_method = "basic".into();
+                                st.module_args_json = "{}".into();
+                            }
+                            if ui.button("jvm_process.list").ghost().small().clicked() {
+                                st.module_name = "jvm_process".into();
+                                st.module_method = "list".into();
+                                st.module_args_json = "{}".into();
+                            }
+                        });
                     });
                     components::hline(ui, &palette);
                     let st = state

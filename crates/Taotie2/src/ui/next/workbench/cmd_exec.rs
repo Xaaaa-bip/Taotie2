@@ -428,188 +428,179 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
         let mut clear_clicked = false;
         let mut cancel_clicked = false;
 
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<CmdExecState>(shell_id);
-                let running = st.pending.is_some();
-                let encoding_busy = st.pending_encoding.is_some();
-                let last_exit_code = st.last_exit_code;
-                let last_duration_ms = st.last_duration_ms;
-                let copy_out = if st.output.is_empty() {
-                    None
-                } else {
-                    Some(st.output.clone())
-                };
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<CmdExecState>(shell_id);
+            let running = st.pending.is_some();
+            let encoding_busy = st.pending_encoding.is_some();
+            let last_exit_code = st.last_exit_code;
+            let last_duration_ms = st.last_duration_ms;
+            let copy_out = if st.output.is_empty() {
+                None
+            } else {
+                Some(st.output.clone())
+            };
 
-                // Encoding switcher.
-                let enc_label = format!("{} ▼", short_encoding_label(current_encoding));
-                let enc_tip = format!(
-                    "当前编码: {}（点击快速切换）",
-                    format_encoding_label(current_encoding)
-                );
-                let enc_resp = ui
-                    .button(enc_label)
-                    .outline()
-                    .small()
-                    .disabled(shell_opt.is_none() || encoding_busy)
-                    .tooltip(enc_tip)
-                    .response();
-                ui.popover(&enc_resp).children(|ui| {
-                    ui.column().w_fill().gap(2).children(|ui| {
-                        ui.text("输出字符编码")
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(palette.text_muted);
-                        for &enc in ENCODING_CHOICES {
-                            let selected = enc == current_encoding;
-                            if ui
-                                .menu_item(format_encoding_label(enc))
-                                .checked(selected)
-                                .clicked()
-                            {
-                                if !selected {
-                                    switch_encoding_to = Some(enc);
-                                }
-                                ui.close_popover();
-                            }
-                        }
-                    });
-                });
-
-                // Quick commands.
-                let quick_resp = ui
-                    .button("常用命令 ▼")
-                    .outline()
-                    .small()
-                    .disabled(running)
-                    .tooltip("快速选择并执行常用探测命令")
-                    .response();
-                ui.popover(&quick_resp).children(|ui| {
-                    ui.column().w(220.0).gap(2).children(|ui| {
-                        for cmd in QUICK_COMMANDS {
-                            if ui.menu_item(*cmd).clicked() {
-                                st.command = (*cmd).to_string();
-                                run_command = Some((*cmd).to_string());
-                            }
-                        }
-                    });
-                });
-
-                // History dropdown.
-                if !st.history.is_empty() {
-                    let hist_resp = ui
-                        .button(format!("历史 ({}) ▼", st.history.len()))
-                        .outline()
-                        .small()
-                        .response();
-                    let hist_clone = st.history.clone();
-                    ui.popover(&hist_resp).children(|ui| {
-                        ui.column().w(260.0).gap(2).children(|ui| {
-                            for h in hist_clone.iter().rev() {
-                                if ui.menu_item(h.as_str()).clicked() {
-                                    st.command = h.clone();
-                                    focus_input_after_hist = true;
-                                }
-                            }
-                        });
-                    });
-                }
-
-                // Command template popover.
-                let tpl_resp = ui
-                    .button("执行模板 ▼")
-                    .outline()
-                    .small()
-                    .response();
-                ui.popover(&tpl_resp).w(360.0).children(|ui| {
-                    ui.column().w_fill().gap(4).children(|ui| {
-                        ui.text("命令执行模板（{command} 为命令占位符）")
-                            .text_sm()
-                            .text_color(palette.text_muted);
+            // Encoding switcher.
+            let enc_label = format!("{} ▼", short_encoding_label(current_encoding));
+            let enc_tip = format!(
+                "当前编码: {}（点击快速切换）",
+                format_encoding_label(current_encoding)
+            );
+            let enc_resp = ui
+                .button(enc_label)
+                .outline()
+                .small()
+                .disabled(shell_opt.is_none() || encoding_busy)
+                .tooltip(enc_tip)
+                .response();
+            ui.popover(&enc_resp).children(|ui| {
+                ui.column().w_fill().gap(2).children(|ui| {
+                    ui.text("输出字符编码")
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.text_muted);
+                    for &enc in ENCODING_CHOICES {
+                        let selected = enc == current_encoding;
                         if ui
-                            .text_input(&mut st.command_template)
-                            .mono()
-                            .small()
-                            .w_fill()
-                            .changed()
+                            .menu_item(format_encoding_label(enc))
+                            .checked(selected)
+                            .clicked()
                         {
-                            st.template_customized = true;
+                            if !selected {
+                                switch_encoding_to = Some(enc);
+                            }
+                            ui.close_popover();
                         }
-                        components::hline(ui, &palette);
-                        ui.text("常用 Shell 预设")
-                            .text_sm()
-                            .font_semibold()
-                            .text_color(palette.text_muted);
-                        for (name, tpl) in TEMPLATE_PRESETS {
-                            let active = st.command_template == *tpl;
-                            if ui
-                                .menu_item(format!("{name}  —  {tpl}"))
-                                .checked(active)
-                                .clicked()
-                            {
-                                st.command_template = (*tpl).to_string();
-                                st.template_customized = true;
-                                ui.close_popover();
+                    }
+                });
+            });
+
+            // Quick commands.
+            let quick_resp = ui
+                .button("常用命令 ▼")
+                .outline()
+                .small()
+                .disabled(running)
+                .tooltip("快速选择并执行常用探测命令")
+                .response();
+            ui.popover(&quick_resp).children(|ui| {
+                ui.column().w(220.0).gap(2).children(|ui| {
+                    for cmd in QUICK_COMMANDS {
+                        if ui.menu_item(*cmd).clicked() {
+                            st.command = (*cmd).to_string();
+                            run_command = Some((*cmd).to_string());
+                        }
+                    }
+                });
+            });
+
+            // History dropdown.
+            if !st.history.is_empty() {
+                let hist_resp = ui
+                    .button(format!("历史 ({}) ▼", st.history.len()))
+                    .outline()
+                    .small()
+                    .response();
+                let hist_clone = st.history.clone();
+                ui.popover(&hist_resp).children(|ui| {
+                    ui.column().w(260.0).gap(2).children(|ui| {
+                        for h in hist_clone.iter().rev() {
+                            if ui.menu_item(h.as_str()).clicked() {
+                                st.command = h.clone();
+                                focus_input_after_hist = true;
                             }
                         }
                     });
                 });
+            }
 
-                ui.spacer();
-
-                if let Some(c) = last_exit_code {
-                    components::status_badge(
-                        ui,
-                        format!("exit {c}"),
-                        if c == 0 {
-                            BadgeTone::Success
-                        } else {
-                            BadgeTone::Warning
-                        },
-                    );
-                }
-                if let Some(ms) = last_duration_ms {
-                    components::status_badge(ui, format!("{ms} ms"), BadgeTone::Neutral);
-                }
-                if running
-                    && ui
-                        .button("中断等待")
-                        .outline()
+            // Command template popover.
+            let tpl_resp = ui.button("执行模板 ▼").outline().small().response();
+            ui.popover(&tpl_resp).w(360.0).children(|ui| {
+                ui.column().w_fill().gap(4).children(|ui| {
+                    ui.text("命令执行模板（{command} 为命令占位符）")
+                        .text_sm()
+                        .text_color(palette.text_muted);
+                    if ui
+                        .text_input(&mut st.command_template)
+                        .mono()
                         .small()
-                        .tooltip("放弃等待当前命令响应")
-                        .clicked()
-                {
-                    cancel_clicked = true;
-                }
-                if ui
-                    .button("复制输出")
-                    .outline()
-                    .small()
-                    .disabled(copy_out.is_none())
-                    .tooltip("复制控制台全部输出")
-                    .clicked()
-                {
-                    if let Some(out) = copy_out {
-                        ui.copy_text(out);
-                        state.toast_info("输出已复制到剪贴板");
+                        .w_fill()
+                        .changed()
+                    {
+                        st.template_customized = true;
                     }
-                }
-                if ui
-                    .button("清屏")
+                    components::hline(ui, &palette);
+                    ui.text("常用 Shell 预设")
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.text_muted);
+                    for (name, tpl) in TEMPLATE_PRESETS {
+                        let active = st.command_template == *tpl;
+                        if ui
+                            .menu_item(format!("{name}  —  {tpl}"))
+                            .checked(active)
+                            .clicked()
+                        {
+                            st.command_template = (*tpl).to_string();
+                            st.template_customized = true;
+                            ui.close_popover();
+                        }
+                    }
+                });
+            });
+
+            ui.spacer();
+
+            if let Some(c) = last_exit_code {
+                components::status_badge(
+                    ui,
+                    format!("exit {c}"),
+                    if c == 0 {
+                        BadgeTone::Success
+                    } else {
+                        BadgeTone::Warning
+                    },
+                );
+            }
+            if let Some(ms) = last_duration_ms {
+                components::status_badge(ui, format!("{ms} ms"), BadgeTone::Neutral);
+            }
+            if running
+                && ui
+                    .button("中断等待")
                     .outline()
                     .small()
-                    .tooltip("清空控制台输出 (Ctrl+L)")
+                    .tooltip("放弃等待当前命令响应")
                     .clicked()
-                {
-                    clear_clicked = true;
+            {
+                cancel_clicked = true;
+            }
+            if ui
+                .button("复制输出")
+                .outline()
+                .small()
+                .disabled(copy_out.is_none())
+                .tooltip("复制控制台全部输出")
+                .clicked()
+            {
+                if let Some(out) = copy_out {
+                    ui.copy_text(out);
+                    state.toast_info("输出已复制到剪贴板");
                 }
-            });
+            }
+            if ui
+                .button("清屏")
+                .outline()
+                .small()
+                .tooltip("清空控制台输出 (Ctrl+L)")
+                .clicked()
+            {
+                clear_clicked = true;
+            }
+        });
 
         if clear_clicked {
             let st = state
@@ -682,66 +673,57 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
         .unwrap_or(false);
     if search_open_now {
         components::toolbar_strip(ui, &palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(10)
-                .gap(6)
-                .children(|ui| {
-                    ui.text("检索")
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_muted);
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<CmdExecState>(shell_id);
-                    let focus_req = st.search_focus_requested;
-                    let search_resp = ui
-                        .text_input(&mut st.search_query)
-                        .mono()
-                        .small()
-                        .w(220.0)
-                        .placeholder("检索并高亮控制台输出...")
-                        .response();
-                    if focus_req {
-                        ui.focus(&search_resp);
-                        st.search_focus_requested = false;
-                    }
-                    if !st.search_query.is_empty() {
-                        let matches = count_ci_matches(&st.output, &st.search_query);
-                        let (count_text, count_color) = if st.output.len() > SYNTAX_HIGHLIGHT_MAX_BYTES
-                        {
-                            (
-                                format!("{matches} 处匹配（>64KB 仅计数）"),
-                                palette.text_muted,
-                            )
-                        } else if matches > 0 {
-                            (format!("{matches} 处匹配"), palette.accent_text)
-                        } else {
-                            ("0 处匹配".to_string(), palette.warning)
-                        };
-                        ui.text(count_text)
-                            .text_sm()
-                            .text_color(count_color);
-                        if ui.button("清空").outline().small().clicked() {
-                            st.search_query.clear();
-                        }
-                    } else {
-                        ui.text("Esc 关闭")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                    }
-                    ui.spacer();
-                    if ui
-                        .button("关闭")
-                        .outline()
-                        .small()
-                        .tooltip("关闭检索条 (Esc)")
-                        .clicked()
+            ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+                ui.text("检索")
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.text_muted);
+                let st = state
+                    .workbench_store
+                    .get_or_default::<CmdExecState>(shell_id);
+                let focus_req = st.search_focus_requested;
+                let search_resp = ui
+                    .text_input(&mut st.search_query)
+                    .mono()
+                    .small()
+                    .w(220.0)
+                    .placeholder("检索并高亮控制台输出...")
+                    .response();
+                if focus_req {
+                    ui.focus(&search_resp);
+                    st.search_focus_requested = false;
+                }
+                if !st.search_query.is_empty() {
+                    let matches = count_ci_matches(&st.output, &st.search_query);
+                    let (count_text, count_color) = if st.output.len() > SYNTAX_HIGHLIGHT_MAX_BYTES
                     {
-                        st.search_open = false;
+                        (
+                            format!("{matches} 处匹配（>64KB 仅计数）"),
+                            palette.text_muted,
+                        )
+                    } else if matches > 0 {
+                        (format!("{matches} 处匹配"), palette.accent_text)
+                    } else {
+                        ("0 处匹配".to_string(), palette.warning)
+                    };
+                    ui.text(count_text).text_sm().text_color(count_color);
+                    if ui.button("清空").outline().small().clicked() {
+                        st.search_query.clear();
                     }
-                });
+                } else {
+                    ui.text("Esc 关闭").text_sm().text_color(palette.text_muted);
+                }
+                ui.spacer();
+                if ui
+                    .button("关闭")
+                    .outline()
+                    .small()
+                    .tooltip("关闭检索条 (Esc)")
+                    .clicked()
+                {
+                    st.search_open = false;
+                }
+            });
         });
     }
 
@@ -815,10 +797,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                     ui.column().w_fill().gap(0).children(|ui| {
                         for line in &output_lines {
                             let color = console_line_color(line, console_fg, &palette);
-                            ui.text(line.as_str())
-                                .mono()
-                                .text_sm()
-                                .text_color(color);
+                            ui.text(line.as_str()).mono().text_sm().text_color(color);
                         }
                         if running {
                             ui.row().items_center().gap(6).children(|ui| {

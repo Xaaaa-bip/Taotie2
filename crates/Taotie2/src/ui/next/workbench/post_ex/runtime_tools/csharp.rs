@@ -153,43 +153,38 @@ pub fn render_csharp(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
             .workbench_store
             .get_or_default::<CSharpToolsState>(shell_id);
         let loading = st.pending_plugin.is_some() || st.pending_module.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                for (mode, label) in [
-                    (CSharpSubMode::Assembly, "程序集执行"),
-                    (CSharpSubMode::Module, "模块调用"),
-                ] {
-                    let active = st.sub_mode == mode;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.sub_mode = mode;
-                    }
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            for (mode, label) in [
+                (CSharpSubMode::Assembly, "程序集执行"),
+                (CSharpSubMode::Module, "模块调用"),
+            ] {
+                let active = st.sub_mode == mode;
+                let btn = if active {
+                    ui.button(label).small().primary()
+                } else {
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.sub_mode = mode;
                 }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                if ui
-                    .button(probe_label)
-                    .primary()
-                    .small()
-                    .disabled(loading)
-                    .clicked()
-                {
-                    run_plugin = Some((info_plugin, json!({}), info_plugin.into()));
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button(probe_label)
+                .primary()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                run_plugin = Some((info_plugin, json!({}), info_plugin.into()));
+            }
+        });
     });
 
     if do_cancel {
@@ -223,18 +218,11 @@ pub fn render_csharp(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
                         let loading = st.pending_plugin.is_some() || st.pending_module.is_some();
                         match st.sub_mode {
                             CSharpSubMode::Assembly => {
-                                if ui
-                                    .button("选择本地 .exe/.dll")
-                                    .outline()
-                                    .small()
-                                    .clicked()
-                                {
+                                if ui.button("选择本地 .exe/.dll").outline().small().clicked() {
                                     ui.show_file_dialog(
                                         CS_PICK_DIALOG,
-                                        FileDialog::open_file().filter(
-                                            "PE Assembly",
-                                            &["exe", "dll", "bin"],
-                                        ),
+                                        FileDialog::open_file()
+                                            .filter("PE Assembly", &["exe", "dll", "bin"]),
                                     );
                                 }
                                 if !st.local_file_path.is_empty() {
@@ -299,7 +287,8 @@ pub fn render_csharp(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
                                                     .file_name()
                                                     .and_then(|n| n.to_str())
                                                     .unwrap_or("assembly.dll");
-                                                let meta = format!("{module_plugin} · peexec · {fname}");
+                                                let meta =
+                                                    format!("{module_plugin} · peexec · {fname}");
                                                 run_plugin = Some((
                                                     module_plugin,
                                                     json!({
@@ -339,10 +328,7 @@ pub fn render_csharp(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
                                     if !opts.is_empty() {
                                         ui.select(&mut st.module_name, &opts).w(160.0).small();
                                     } else {
-                                        ui.text_input(&mut st.module_name)
-                                            .mono()
-                                            .small()
-                                            .w(160.0);
+                                        ui.text_input(&mut st.module_name).mono().small().w(160.0);
                                     }
                                 });
                                 ui.row().w_fill().items_center().gap(6).children(|ui| {
@@ -407,7 +393,8 @@ pub fn render_csharp(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
                                             st.error = None;
                                             let mod_name = st.module_name.trim().to_string();
                                             let method = st.method.trim().to_string();
-                                            let meta = format!("{module_plugin} · {mod_name}.{method}");
+                                            let meta =
+                                                format!("{module_plugin} · {mod_name}.{method}");
                                             run_plugin = Some((
                                                 module_plugin,
                                                 json!({

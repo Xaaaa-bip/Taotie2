@@ -4,9 +4,9 @@ use chrono::Local;
 use cpui::{Shortcut, Ui};
 
 use crate::backend::PendingResult;
-use crate::ui::next::workbench::common::take_tab_refresh;
 use crate::ui::next::components;
 use crate::ui::next::state::{DesktopAppState, LogLevel, WorkbenchTab};
+use crate::ui::next::workbench::common::take_tab_refresh;
 
 #[derive(Default)]
 struct NoteTabState {
@@ -92,98 +92,93 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     let mut copy_val: Option<String> = None;
     components::toolbar_strip(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<NoteTabState>(shell_id);
-                let loading = st.pending_load.is_some();
-                let saving = st.pending_save.is_some();
-                let chars = st.note.chars().count();
-                let lines = st.note.lines().count();
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<NoteTabState>(shell_id);
+            let loading = st.pending_load.is_some();
+            let saving = st.pending_save.is_some();
+            let chars = st.note.chars().count();
+            let lines = st.note.lines().count();
 
-                if st.dirty {
-                    ui.row().size(6.0, 6.0).rounded_full().bg(palette.warning);
-                    ui.text("未保存")
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.warning);
-                    ui.text(format!("· {lines}行 {chars}字"))
-                        .text_sm()
-                        .text_color(palette.text_muted);
+            if st.dirty {
+                ui.row().size(6.0, 6.0).rounded_full().bg(palette.warning);
+                ui.text("未保存")
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.warning);
+                ui.text(format!("· {lines}行 {chars}字"))
+                    .text_sm()
+                    .text_color(palette.text_muted);
+            } else {
+                let status_text = if loading {
+                    format!("加载中... · {lines}行 {chars}字")
+                } else if let Some(ts) = &st.last_saved_at {
+                    format!("已保存 {ts} · {lines}行 {chars}字")
                 } else {
-                    let status_text = if loading {
-                        format!("加载中... · {lines}行 {chars}字")
-                    } else if let Some(ts) = &st.last_saved_at {
-                        format!("已保存 {ts} · {lines}行 {chars}字")
-                    } else {
-                        format!("已保存 · {lines}行 {chars}字")
-                    };
-                    ui.text(status_text)
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                }
-                if loading || saving {
-                    ui.spinner();
-                }
+                    format!("已保存 · {lines}行 {chars}字")
+                };
+                ui.text(status_text)
+                    .text_sm()
+                    .text_color(palette.text_muted);
+            }
+            if loading || saving {
+                ui.spinner();
+            }
 
-                ui.spacer();
+            ui.spacer();
 
-                let can_save = st.dirty && !saving && !loading;
-                let save_lbl = if saving { "保存中..." } else { "保存" };
-                if ui
-                    .button(save_lbl)
-                    .primary()
-                    .small()
-                    .disabled(!can_save)
-                    .tooltip("保存目标笔记 (Ctrl+S)")
-                    .clicked()
-                {
-                    do_save = true;
+            let can_save = st.dirty && !saving && !loading;
+            let save_lbl = if saving { "保存中..." } else { "保存" };
+            if ui
+                .button(save_lbl)
+                .primary()
+                .small()
+                .disabled(!can_save)
+                .tooltip("保存目标笔记 (Ctrl+S)")
+                .clicked()
+            {
+                do_save = true;
+            }
+            if ui
+                .button("重载")
+                .outline()
+                .small()
+                .disabled(loading || saving)
+                .tooltip("重新加载目标笔记")
+                .clicked()
+            {
+                do_load = true;
+                explicit_reload = true;
+            }
+            if ui
+                .button("复制")
+                .outline()
+                .small()
+                .disabled(st.note.is_empty())
+                .tooltip("复制笔记内容")
+                .clicked()
+            {
+                copy_val = Some(st.note.clone());
+            }
+            if ui
+                .button("+ 时间戳")
+                .outline()
+                .small()
+                .disabled(loading)
+                .tooltip("在末尾插入当前时间戳")
+                .clicked()
+            {
+                let stamp = Local::now().format("[%Y-%m-%d %H:%M:%S] ").to_string();
+                if !st.note.is_empty() && !st.note.ends_with('\n') {
+                    st.note.push('\n');
                 }
-                if ui
-                    .button("重载")
-                    .outline()
-                    .small()
-                    .disabled(loading || saving)
-                    .tooltip("重新加载目标笔记")
-                    .clicked()
-                {
-                    do_load = true;
-                    explicit_reload = true;
-                }
-                if ui
-                    .button("复制")
-                    .outline()
-                    .small()
-                    .disabled(st.note.is_empty())
-                    .tooltip("复制笔记内容")
-                    .clicked()
-                {
-                    copy_val = Some(st.note.clone());
-                }
-                if ui
-                    .button("+ 时间戳")
-                    .outline()
-                    .small()
-                    .disabled(loading)
-                    .tooltip("在末尾插入当前时间戳")
-                    .clicked()
-                {
-                    let stamp = Local::now().format("[%Y-%m-%d %H:%M:%S] ").to_string();
-                    if !st.note.is_empty() && !st.note.ends_with('\n') {
-                        st.note.push('\n');
-                    }
-                    st.note.push_str(&stamp);
-                    st.dirty = true;
-                    st.force_overwrite_on_load = false;
-                    focus_editor_end = true;
-                }
-            });
+                st.note.push_str(&stamp);
+                st.dirty = true;
+                st.force_overwrite_on_load = false;
+                focus_editor_end = true;
+            }
+        });
     });
     if let Some(txt) = copy_val {
         ui.copy_text(txt.as_str());

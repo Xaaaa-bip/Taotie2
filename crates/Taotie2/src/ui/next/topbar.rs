@@ -295,10 +295,7 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
                         } else {
                             "   "
                         };
-                        if ui
-                            .menu_item(format!("{marker}{}", tab.title))
-                            .clicked()
-                        {
+                        if ui.menu_item(format!("{marker}{}", tab.title)).clicked() {
                             if let WorkspaceTabKind::Page(page) = tab.kind {
                                 state.emit_event(UiEvent::OpenPage(page));
                             }

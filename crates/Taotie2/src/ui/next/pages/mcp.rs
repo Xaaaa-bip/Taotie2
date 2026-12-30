@@ -468,13 +468,18 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
     }
 
     if let Some(err) = page.error_message.clone() {
-        ui.row().w_fill().items_center().px(12).gap(8).children(|ui| {
-            ui.text(err.as_str()).text_sm().text_color(palette.danger);
-            ui.spacer();
-            if ui.button("关闭").outline().small().clicked() {
-                page.error_message = None;
-            }
-        });
+        ui.row()
+            .w_fill()
+            .items_center()
+            .px(12)
+            .gap(8)
+            .children(|ui| {
+                ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                ui.spacer();
+                if ui.button("关闭").outline().small().clicked() {
+                    page.error_message = None;
+                }
+            });
     }
 
     // Body.
@@ -1311,17 +1316,7 @@ fn code_block(ui: &mut Ui<'_>, palette: &Palette, id_salt: &str, code: &str, lan
         .border(1.0, palette.border)
         .rounded(4.0)
         .children(|ui| {
-            code_editor::render(
-                ui,
-                palette,
-                id_salt,
-                &mut text,
-                lang,
-                false,
-                true,
-                true,
-                "",
-            );
+            code_editor::render(ui, palette, id_salt, &mut text, lang, false, true, true, "");
         });
 }
 

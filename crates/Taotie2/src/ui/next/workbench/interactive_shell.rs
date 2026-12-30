@@ -1072,236 +1072,224 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     // 1. Slim multi-session terminal header bar.
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<InteractiveShellState>(shell_id);
-                let creating = st.pending_create.is_some();
-                let has_active = st.active_terminal_id.is_some();
-                let has_output = st.active_has_output();
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<InteractiveShellState>(shell_id);
+            let creating = st.pending_create.is_some();
+            let has_active = st.active_terminal_id.is_some();
+            let has_output = st.active_has_output();
 
-                let sessions_clone = st.sessions.clone();
-                for (idx, sess) in sessions_clone.iter().enumerate() {
-                    let is_sel =
-                        st.active_terminal_id.as_deref() == Some(sess.terminal_id.as_str());
-                    let label = format!("会话 {}", idx + 1);
-                    let tab_btn = ui.button(label).small();
-                    let tab_btn = if is_sel { tab_btn.primary() } else { tab_btn.ghost() };
-                    if tab_btn
-                        .tooltip(sess.terminal_id.clone())
-                        .clicked()
-                    {
-                        let tid = sess.terminal_id.clone();
-                        st.active_terminal_id = Some(tid.clone());
-                        st.cwd = sess.cwd.clone();
-                        st.prompt = if sess.prompt.is_empty() {
-                            "$".into()
-                        } else {
-                            sess.prompt.clone()
-                        };
-                        st.running = sess.running;
-                        st.last_exit_code = None;
-                        let is_empty_buf = st
-                            .buffer_for(&tid)
-                            .map(TerminalSessionBuffer::is_empty)
-                            .unwrap_or(true);
-                        if !sess.initial_output.is_empty() && is_empty_buf {
-                            st.append_output_for(&tid, &sess.initial_output);
-                        }
-                        do_load_history = Some(tid);
+            let sessions_clone = st.sessions.clone();
+            for (idx, sess) in sessions_clone.iter().enumerate() {
+                let is_sel = st.active_terminal_id.as_deref() == Some(sess.terminal_id.as_str());
+                let label = format!("会话 {}", idx + 1);
+                let tab_btn = ui.button(label).small();
+                let tab_btn = if is_sel {
+                    tab_btn.primary()
+                } else {
+                    tab_btn.ghost()
+                };
+                if tab_btn.tooltip(sess.terminal_id.clone()).clicked() {
+                    let tid = sess.terminal_id.clone();
+                    st.active_terminal_id = Some(tid.clone());
+                    st.cwd = sess.cwd.clone();
+                    st.prompt = if sess.prompt.is_empty() {
+                        "$".into()
+                    } else {
+                        sess.prompt.clone()
+                    };
+                    st.running = sess.running;
+                    st.last_exit_code = None;
+                    let is_empty_buf = st
+                        .buffer_for(&tid)
+                        .map(TerminalSessionBuffer::is_empty)
+                        .unwrap_or(true);
+                    if !sess.initial_output.is_empty() && is_empty_buf {
+                        st.append_output_for(&tid, &sess.initial_output);
                     }
-                    if ui
-                        .button("×")
-                        .ghost()
-                        .small()
-                        .w(22.0)
-                        .tooltip("关闭该终端会话")
-                        .clicked()
-                    {
-                        do_close_tid = Some(sess.terminal_id.clone());
-                    }
+                    do_load_history = Some(tid);
                 }
-                if !sessions_clone.is_empty() {
-                    components::status_badge(
-                        ui,
-                        if st.running { "运行中" } else { "已连接" },
-                        BadgeTone::Success,
-                    );
-                }
-
                 if ui
-                    .button(if has_active { "+ 新建" } else { "新建会话" })
-                    .outline()
+                    .button("×")
+                    .ghost()
                     .small()
-                    .disabled(creating)
+                    .w(22.0)
+                    .tooltip("关闭该终端会话")
                     .clicked()
                 {
-                    do_create = true;
+                    do_close_tid = Some(sess.terminal_id.clone());
                 }
-                if creating {
-                    ui.spinner();
-                }
-                if let Some(code) = st.last_exit_code {
-                    components::status_badge(
-                        ui,
-                        format!("exit {code}"),
-                        if code == 0 {
-                            BadgeTone::Success
-                        } else {
-                            BadgeTone::Warning
-                        },
-                    );
-                }
+            }
+            if !sessions_clone.is_empty() {
+                components::status_badge(
+                    ui,
+                    if st.running { "运行中" } else { "已连接" },
+                    BadgeTone::Success,
+                );
+            }
 
-                ui.spacer();
+            if ui
+                .button(if has_active {
+                    "+ 新建"
+                } else {
+                    "新建会话"
+                })
+                .outline()
+                .small()
+                .disabled(creating)
+                .clicked()
+            {
+                do_create = true;
+            }
+            if creating {
+                ui.spinner();
+            }
+            if let Some(code) = st.last_exit_code {
+                components::status_badge(
+                    ui,
+                    format!("exit {code}"),
+                    if code == 0 {
+                        BadgeTone::Success
+                    } else {
+                        BadgeTone::Warning
+                    },
+                );
+            }
 
-                let settings_resp = ui.button("设置 ▼").outline().small().response();
-                ui.popover(&settings_resp).children(|ui| {
-                    ui.column().w(310.0).gap(6).children(|ui| {
-                        ui.text("终端配置")
+            ui.spacer();
+
+            let settings_resp = ui.button("设置 ▼").outline().small().response();
+            ui.popover(&settings_resp).children(|ui| {
+                ui.column().w(310.0).gap(6).children(|ui| {
+                    ui.text("终端配置")
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(palette.text_primary);
+                    components::hline(ui, &palette);
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("终端程序")
                             .text_sm()
-                            .font_semibold()
-                            .text_color(palette.text_primary);
-                        components::hline(ui, &palette);
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("终端程序")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            ui.text_input(&mut st.program)
-                                .small()
-                                .w_fill()
-                                .placeholder("默认终端");
-                        });
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("工作目录")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            ui.text_input(&mut st.workdir)
-                                .small()
-                                .w_fill()
-                                .placeholder("工作目录");
-                        });
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("字符编码")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            for enc in ["utf-8", "gbk", "gb2312"] {
-                                let active = st.prefs.encoding.eq_ignore_ascii_case(enc);
-                                let btn = ui.button(enc.to_ascii_uppercase()).small();
-                                let btn = if active { btn.primary() } else { btn.ghost() };
-                                if btn.clicked() {
-                                    st.prefs.encoding = enc.to_string();
-                                }
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        ui.text_input(&mut st.program)
+                            .small()
+                            .w_fill()
+                            .placeholder("默认终端");
+                    });
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("工作目录")
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        ui.text_input(&mut st.workdir)
+                            .small()
+                            .w_fill()
+                            .placeholder("工作目录");
+                    });
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("字符编码")
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        for enc in ["utf-8", "gbk", "gb2312"] {
+                            let active = st.prefs.encoding.eq_ignore_ascii_case(enc);
+                            let btn = ui.button(enc.to_ascii_uppercase()).small();
+                            let btn = if active { btn.primary() } else { btn.ghost() };
+                            if btn.clicked() {
+                                st.prefs.encoding = enc.to_string();
                             }
-                        });
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("列 / 行")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            ui.number_input(&mut st.cols, 40..=240).w(64.0);
-                            ui.text("×").text_sm().muted();
-                            ui.number_input(&mut st.rows, 12..=80).w(64.0);
-                            if ui
-                                .button("应用")
-                                .outline()
-                                .small()
-                                .disabled(!has_active)
-                                .clicked()
-                            {
-                                do_resize = true;
-                            }
-                        });
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("字号 / 回滚")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            ui.number_input(&mut st.prefs.font_size, 10.0..=24.0)
-                                .step(1.0)
-                                .w(64.0);
-                            ui.number_input(&mut st.prefs.scrollback, 200..=20_000)
-                                .step(100)
-                                .w(84.0);
-                        });
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.text("轮询间隔")
-                                .text_sm()
-                                .text_color(palette.text_muted)
-                                .w(70.0);
-                            ui.number_input(&mut st.prefs.poll_interval_ms, 100..=5000)
-                                .step(50)
-                                .w(96.0);
-                            ui.text("ms").text_sm().muted();
-                        });
-                        ui.row().w_fill().items_center().gap(8).children(|ui| {
-                            ui.checkbox(&mut st.auto_scroll, "自动滚底");
-                            ui.checkbox(&mut st.prefs.echo_local, "本地回显");
-                        });
-                        components::hline(ui, &palette);
-                        ui.row().w_fill().items_center().gap(6).children(|ui| {
-                            ui.spacer();
-                            if ui.button("重置").outline().small().clicked() {
-                                st.prefs = TerminalPrefs::default();
-                            }
-                            if ui.button("保存设置").primary().small().clicked() {
-                                st.prefs.font_size = st.prefs.font_size.round().clamp(10.0, 24.0);
-                                do_save_prefs = true;
-                                ui.close_popover();
-                            }
-                        });
+                        }
+                    });
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("列 / 行")
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        ui.number_input(&mut st.cols, 40..=240).w(64.0);
+                        ui.text("×").text_sm().muted();
+                        ui.number_input(&mut st.rows, 12..=80).w(64.0);
+                        if ui
+                            .button("应用")
+                            .outline()
+                            .small()
+                            .disabled(!has_active)
+                            .clicked()
+                        {
+                            do_resize = true;
+                        }
+                    });
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("字号 / 回滚")
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        ui.number_input(&mut st.prefs.font_size, 10.0..=24.0)
+                            .step(1.0)
+                            .w(64.0);
+                        ui.number_input(&mut st.prefs.scrollback, 200..=20_000)
+                            .step(100)
+                            .w(84.0);
+                    });
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.text("轮询间隔")
+                            .text_sm()
+                            .text_color(palette.text_muted)
+                            .w(70.0);
+                        ui.number_input(&mut st.prefs.poll_interval_ms, 100..=5000)
+                            .step(50)
+                            .w(96.0);
+                        ui.text("ms").text_sm().muted();
+                    });
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.checkbox(&mut st.auto_scroll, "自动滚底");
+                        ui.checkbox(&mut st.prefs.echo_local, "本地回显");
+                    });
+                    components::hline(ui, &palette);
+                    ui.row().w_fill().items_center().gap(6).children(|ui| {
+                        ui.spacer();
+                        if ui.button("重置").outline().small().clicked() {
+                            st.prefs = TerminalPrefs::default();
+                        }
+                        if ui.button("保存设置").primary().small().clicked() {
+                            st.prefs.font_size = st.prefs.font_size.round().clamp(10.0, 24.0);
+                            do_save_prefs = true;
+                            ui.close_popover();
+                        }
                     });
                 });
-                if has_active
-                    && ui
-                        .button("中断")
-                        .outline()
-                        .small()
-                        .clicked()
-                {
-                    do_interrupt = true;
-                }
-                if ui
-                    .button("刷新")
-                    .outline()
-                    .small()
-                    .clicked()
-                {
-                    do_list = true;
-                }
-                if ui
-                    .button("复制")
-                    .outline()
-                    .small()
-                    .disabled(!has_output)
-                    .clicked()
-                {
-                    let text = st
-                        .active_buffer()
-                        .map(TerminalSessionBuffer::clean_text)
-                        .unwrap_or("")
-                        .to_string();
-                    ui.copy_text(text);
-                    copied_all = true;
-                }
-                if ui
-                    .button("清屏")
-                    .outline()
-                    .small()
-                    .disabled(!has_output)
-                    .clicked()
-                {
-                    st.clear_active_buffer();
-                }
             });
+            if has_active && ui.button("中断").outline().small().clicked() {
+                do_interrupt = true;
+            }
+            if ui.button("刷新").outline().small().clicked() {
+                do_list = true;
+            }
+            if ui
+                .button("复制")
+                .outline()
+                .small()
+                .disabled(!has_output)
+                .clicked()
+            {
+                let text = st
+                    .active_buffer()
+                    .map(TerminalSessionBuffer::clean_text)
+                    .unwrap_or("")
+                    .to_string();
+                ui.copy_text(text);
+                copied_all = true;
+            }
+            if ui
+                .button("清屏")
+                .outline()
+                .small()
+                .disabled(!has_output)
+                .clicked()
+            {
+                st.clear_active_buffer();
+            }
+        });
     });
     if copied_all {
         state.toast_info("终端输出已复制");
@@ -1388,13 +1376,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         ui.spinner();
                     }
                     ui.spacer();
-                    if has_active
-                        && ui
-                            .button("拉取输出")
-                            .outline()
-                            .small()
-                            .clicked()
-                    {
+                    if has_active && ui.button("拉取输出").outline().small().clicked() {
                         pull_poll = true;
                     }
                 });

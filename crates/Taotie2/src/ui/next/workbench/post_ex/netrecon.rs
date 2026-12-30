@@ -113,25 +113,20 @@ pub fn render_netrecon(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppSt
             .workbench_store
             .get_or_default::<NetReconState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("内网信息获取")
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_primary);
-                components::status_badge(ui, "Pillager / hunter", BadgeTone::Accent);
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("内网信息获取")
+                .mono()
+                .text_sm()
+                .text_color(palette.text_primary);
+            components::status_badge(ui, "Pillager / hunter", BadgeTone::Accent);
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-            });
+                ui.spinner().size(12);
+            }
+        });
     });
 
     if do_cancel {

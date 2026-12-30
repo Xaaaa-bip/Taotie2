@@ -8,8 +8,8 @@ pub mod next;
 
 pub use next::app::{CliLaunchArgs, DesktopApp};
 pub use next::state::{
-    DesktopAppState, LogLevel, ModalOwner, ModuleStateStore, OpenTargetWindow,
-    PageKind, TargetConnState, TasksDrawerTab, ToastItem, ToastLevel, ToolWindowKind, UiEvent,
-    UiLogLine, WorkbenchDomain, WorkbenchTab, WorkspaceTab, WorkspaceTabKind, ZipModalMode,
+    DesktopAppState, LogLevel, ModalOwner, ModuleStateStore, OpenTargetWindow, PageKind,
+    TargetConnState, TasksDrawerTab, ToastItem, ToastLevel, ToolWindowKind, UiEvent, UiLogLine,
+    WorkbenchDomain, WorkbenchTab, WorkspaceTab, WorkspaceTabKind, ZipModalMode,
 };
 pub use next::theme::{Palette, ThemeMode};

@@ -261,49 +261,44 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
             .workbench_store
             .get_or_default::<JvmProcessState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                for (tab, label) in [(JvmTab::List, "进程列表"), (JvmTab::Start, "启动子 JVM")] {
-                    let active = st.tab == tab;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.tab = tab;
-                    }
-                }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            for (tab, label) in [(JvmTab::List, "进程列表"), (JvmTab::Start, "启动子 JVM")] {
+                let active = st.tab == tab;
+                let btn = if active {
+                    ui.button(label).small().primary()
                 } else {
-                    match st.tab {
-                        JvmTab::List => {
-                            if ui.button("刷新列表").primary().small().clicked() {
-                                do_list = true;
-                            }
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.tab = tab;
+                }
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
+                }
+                ui.spinner().size(12);
+            } else {
+                match st.tab {
+                    JvmTab::List => {
+                        if ui.button("刷新列表").primary().small().clicked() {
+                            do_list = true;
                         }
-                        JvmTab::Start => {
-                            if ui
-                                .button("启动子 JVM (Ctrl+Enter)")
-                                .primary()
-                                .small()
-                                .clicked()
-                            {
-                                do_start = true;
-                            }
+                    }
+                    JvmTab::Start => {
+                        if ui
+                            .button("启动子 JVM (Ctrl+Enter)")
+                            .primary()
+                            .small()
+                            .clicked()
+                        {
+                            do_start = true;
                         }
                     }
                 }
-            });
+            }
+        });
     });
 
     if do_cancel {
@@ -327,7 +322,12 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                     let st = state
                         .workbench_store
                         .get_or_default::<JvmProcessState>(shell_id);
-                    (st.show_raw, !st.raw.is_empty(), st.pending.is_some(), st.rows.clone())
+                    (
+                        st.show_raw,
+                        !st.raw.is_empty(),
+                        st.pending.is_some(),
+                        st.rows.clone(),
+                    )
                 };
                 if show_raw && has_raw {
                     render_jvm_console(ui, &palette, state, shell_id, console_h);
@@ -340,7 +340,11 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                         .text_sm()
                         .font_semibold()
                         .text_color(palette.text_primary);
-                    components::status_badge(ui, format!("{} 个进程", rows.len()), BadgeTone::Accent);
+                    components::status_badge(
+                        ui,
+                        format!("{} 个进程", rows.len()),
+                        BadgeTone::Accent,
+                    );
                     ui.text("当前 JVM、jps 进程与本会话启动的子进程；子进程可直接停止")
                         .text_sm()
                         .text_color(palette.text_muted)
@@ -360,13 +364,19 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                     .clone()
                 {
                     let mut close = false;
-                    ui.row().w_fill().items_center().px(8).py(4).gap(8).children(|ui| {
-                        ui.text(err.as_str()).text_sm().text_color(palette.danger);
-                        ui.spacer();
-                        if ui.button("关闭").outline().small().clicked() {
-                            close = true;
-                        }
-                    });
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .px(8)
+                        .py(4)
+                        .gap(8)
+                        .children(|ui| {
+                            ui.text(err.as_str()).text_sm().text_color(palette.danger);
+                            ui.spacer();
+                            if ui.button("关闭").outline().small().clicked() {
+                                close = true;
+                            }
+                        });
                     if close {
                         state
                             .workbench_store
@@ -408,17 +418,26 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                                 }
                             });
                             for row in &rows {
-                                ui.row().w_fill().items_center().px(4).gap(8).children(|ui| {
-                                    ui.text(row.pid.as_str())
-                                        .mono()
-                                        .text_sm()
-                                        .text_color(palette.text_primary);
-                                    let display_name = if row.name.is_empty() {
-                                        row.main_class.as_str()
-                                    } else {
-                                        row.name.as_str()
-                                    };
-                                    ui.text(if display_name.is_empty() { "—" } else { display_name })
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .px(4)
+                                    .gap(8)
+                                    .children(|ui| {
+                                        ui.text(row.pid.as_str())
+                                            .mono()
+                                            .text_sm()
+                                            .text_color(palette.text_primary);
+                                        let display_name = if row.name.is_empty() {
+                                            row.main_class.as_str()
+                                        } else {
+                                            row.name.as_str()
+                                        };
+                                        ui.text(if display_name.is_empty() {
+                                            "—"
+                                        } else {
+                                            display_name
+                                        })
                                         .mono()
                                         .text_sm()
                                         .text_color(palette.text_primary)
@@ -426,42 +445,50 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                                             "{}\n主类: {}",
                                             display_name, row.main_class
                                         ));
-                                    let state_label = if row.state.is_empty() {
-                                        "unknown"
-                                    } else {
-                                        row.state.as_str()
-                                    };
-                                    let tone = if row.state == "running" {
-                                        BadgeTone::Success
-                                    } else {
-                                        BadgeTone::Neutral
-                                    };
-                                    components::status_badge(ui, state_label, tone);
-                                    if row.is_current {
-                                        components::status_badge(ui, "当前 JVM", BadgeTone::Accent);
-                                    } else if !row.isolated_id.is_empty() {
-                                        components::status_badge(
-                                            ui,
-                                            format!("子进程 {}", row.isolated_id),
-                                            BadgeTone::Accent,
-                                        );
-                                    } else {
-                                        components::status_badge(ui, "jps 进程", BadgeTone::Neutral);
-                                    }
-                                    if !row.isolated_id.is_empty() {
-                                        if ui
-                                            .button("停止")
-                                            .outline()
-                                            .small()
-                                            .disabled(loading)
-                                            .clicked()
-                                        {
-                                            stop_id = Some(row.isolated_id.clone());
+                                        let state_label = if row.state.is_empty() {
+                                            "unknown"
+                                        } else {
+                                            row.state.as_str()
+                                        };
+                                        let tone = if row.state == "running" {
+                                            BadgeTone::Success
+                                        } else {
+                                            BadgeTone::Neutral
+                                        };
+                                        components::status_badge(ui, state_label, tone);
+                                        if row.is_current {
+                                            components::status_badge(
+                                                ui,
+                                                "当前 JVM",
+                                                BadgeTone::Accent,
+                                            );
+                                        } else if !row.isolated_id.is_empty() {
+                                            components::status_badge(
+                                                ui,
+                                                format!("子进程 {}", row.isolated_id),
+                                                BadgeTone::Accent,
+                                            );
+                                        } else {
+                                            components::status_badge(
+                                                ui,
+                                                "jps 进程",
+                                                BadgeTone::Neutral,
+                                            );
                                         }
-                                    } else {
-                                        ui.text("—").muted();
-                                    }
-                                });
+                                        if !row.isolated_id.is_empty() {
+                                            if ui
+                                                .button("停止")
+                                                .outline()
+                                                .small()
+                                                .disabled(loading)
+                                                .clicked()
+                                            {
+                                                stop_id = Some(row.isolated_id.clone());
+                                            }
+                                        } else {
+                                            ui.text("—").muted();
+                                        }
+                                    });
                             }
                         });
                     });
@@ -482,7 +509,12 @@ pub fn render_jvm_process(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAp
                     });
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         form_label(ui, &palette, "ClassPath:");
-                        form_input(ui, &mut st.class_path, 220.0, "可选，如 /tmp/app.jar 或目录");
+                        form_input(
+                            ui,
+                            &mut st.class_path,
+                            220.0,
+                            "可选，如 /tmp/app.jar 或目录",
+                        );
                         form_label(ui, &palette, "程序参数:");
                         form_input(ui, &mut st.program_args, 160.0, "空格分隔");
                         form_label(ui, &palette, "工作目录:");

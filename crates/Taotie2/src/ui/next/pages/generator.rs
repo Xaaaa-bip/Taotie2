@@ -669,26 +669,15 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
         });
     } else {
         ui.scroll().fill().children(|ui| {
-            ui.column()
-                .w_fill()
-                .px(10)
-                .py(8)
-                .gap(0)
-                .children(|ui| {
-                    render_generator_params(ui, &palette, state, &mut page);
-                    components::hline(ui, &palette);
-                    ui.column().w_fill().py(7).children(|ui| {
-                        render_generator_params_footer(ui, &palette, state, &page);
-                    });
-                    components::hline(ui, &palette);
-                    render_generator_preview(
-                        ui,
-                        &palette,
-                        state,
-                        &mut page,
-                        Some(NARROW_CODE_H),
-                    );
+            ui.column().w_fill().px(10).py(8).gap(0).children(|ui| {
+                render_generator_params(ui, &palette, state, &mut page);
+                components::hline(ui, &palette);
+                ui.column().w_fill().py(7).children(|ui| {
+                    render_generator_params_footer(ui, &palette, state, &page);
                 });
+                components::hline(ui, &palette);
+                render_generator_preview(ui, &palette, state, &mut page, Some(NARROW_CODE_H));
+            });
         });
     }
 
@@ -696,11 +685,17 @@ pub fn render(ui: &mut Ui<'_>, state: &mut DesktopAppState) {
 }
 
 fn take_page_state(state: &mut DesktopAppState) -> GeneratorPageState {
-    std::mem::take(state.pages_store.get_or_default::<GeneratorPageState>(STATE_KEY))
+    std::mem::take(
+        state
+            .pages_store
+            .get_or_default::<GeneratorPageState>(STATE_KEY),
+    )
 }
 
 fn save_page_state(state: &mut DesktopAppState, page: GeneratorPageState) {
-    *state.pages_store.get_or_default::<GeneratorPageState>(STATE_KEY) = page;
+    *state
+        .pages_store
+        .get_or_default::<GeneratorPageState>(STATE_KEY) = page;
 }
 
 fn poll_pending(state: &mut DesktopAppState, page: &mut GeneratorPageState) {
@@ -1066,61 +1061,51 @@ fn render_generator_top_bar(
     let cats = available_categories(page.catalog.as_ref(), page.language);
 
     components::toolbar_strip(ui, palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(14)
-            .gap(6)
-            .children(|ui| {
-                for cat in &cats {
-                    let tab_label = if let Some(ref catalog) = page.catalog {
-                        let count = catalog
-                            .templates
-                            .iter()
-                            .filter(|t| page.language.matches(t) && cat.matches(t))
-                            .count();
-                        format!("{} ({count})", cat.label())
-                    } else {
-                        cat.label().to_string()
-                    };
-                    let active = page.category == *cat;
-                    let btn = ui.button(tab_label).small();
-                    let btn = if active { btn.primary() } else { btn.ghost() };
-                    if btn.clicked() && page.category != *cat {
-                        page.category = *cat;
-                        sync_selected_to_category(state, page);
-                    }
+        ui.row().fill().items_center().px(14).gap(6).children(|ui| {
+            for cat in &cats {
+                let tab_label = if let Some(ref catalog) = page.catalog {
+                    let count = catalog
+                        .templates
+                        .iter()
+                        .filter(|t| page.language.matches(t) && cat.matches(t))
+                        .count();
+                    format!("{} ({count})", cat.label())
+                } else {
+                    cat.label().to_string()
+                };
+                let active = page.category == *cat;
+                let btn = ui.button(tab_label).small();
+                let btn = if active { btn.primary() } else { btn.ghost() };
+                if btn.clicked() && page.category != *cat {
+                    page.category = *cat;
+                    sync_selected_to_category(state, page);
                 }
-                ui.vertical_separator();
-                ui.text_input(&mut page.template_search)
-                    .w(184.0)
-                    .small()
-                    .placeholder("过滤模板路径...");
+            }
+            ui.vertical_separator();
+            ui.text_input(&mut page.template_search)
+                .w(184.0)
+                .small()
+                .placeholder("过滤模板路径...");
 
-                ui.spacer();
-                if ui
-                    .button("刷新")
-                    .outline()
-                    .small()
-                    .clicked()
-                {
-                    do_refresh = true;
-                }
-                if ui
-                    .button(if generating {
-                        "生成中..."
-                    } else {
-                        "生成 (Ctrl+Enter)"
-                    })
-                    .primary()
-                    .small()
-                    .disabled(!can_generate)
-                    .tooltip("生成载荷 (Ctrl+Enter)")
-                    .clicked()
-                {
-                    do_generate = true;
-                }
-            });
+            ui.spacer();
+            if ui.button("刷新").outline().small().clicked() {
+                do_refresh = true;
+            }
+            if ui
+                .button(if generating {
+                    "生成中..."
+                } else {
+                    "生成 (Ctrl+Enter)"
+                })
+                .primary()
+                .small()
+                .disabled(!can_generate)
+                .tooltip("生成载荷 (Ctrl+Enter)")
+                .clicked()
+            {
+                do_generate = true;
+            }
+        });
     });
 
     if do_refresh && page.pending_catalog.is_none() {
@@ -1132,27 +1117,21 @@ fn render_generator_top_bar(
 }
 
 fn field_label(ui: &mut Ui<'_>, palette: &Palette, text: &str, required: bool, missing: bool) {
-    ui.row()
-        .w_fill()
-        .items_center()
-        .gap(3)
-        .children(|ui| {
-            ui.text(text)
+    ui.row().w_fill().items_center().gap(3).children(|ui| {
+        ui.text(text).text_sm().text_color(palette.text_muted);
+        if required {
+            ui.text("*")
+                .font_semibold()
                 .text_sm()
-                .text_color(palette.text_muted);
-            if required {
-                ui.text("*")
-                    .font_semibold()
-                    .text_sm()
-                    .text_color(palette.danger);
-            }
-            if missing {
-                ui.text("必填")
-                    .font_semibold()
-                    .text_sm()
-                    .text_color(palette.danger);
-            }
-        });
+                .text_color(palette.danger);
+        }
+        if missing {
+            ui.text("必填")
+                .font_semibold()
+                .text_sm()
+                .text_color(palette.danger);
+        }
+    });
 }
 
 fn render_memshell_params(ui: &mut Ui<'_>, palette: &Palette, page: &mut GeneratorPageState) {
@@ -1283,7 +1262,9 @@ fn generator_card<R>(
 fn generator_section_header(ui: &mut Ui<'_>, palette: &Palette, title: &str, hint: Option<&str>) {
     ui.column().w_fill().gap(3).children(|ui| {
         ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text(title).font_semibold().text_color(palette.text_primary);
+            ui.text(title)
+                .font_semibold()
+                .text_color(palette.text_primary);
             if let Some(hint) = hint {
                 ui.text(hint)
                     .text_sm()
@@ -1389,11 +1370,7 @@ fn render_generator_params(
             }
         }
         let prev_tpl = page.selected_template.clone();
-        if !prev_tpl.is_empty()
-            && !template_options
-                .iter()
-                .any(|(value, _)| *value == prev_tpl)
-        {
+        if !prev_tpl.is_empty() && !template_options.iter().any(|(value, _)| *value == prev_tpl) {
             template_options.insert(0, (prev_tpl.clone(), prev_tpl.clone()));
         }
         if template_options.is_empty() {
@@ -1448,10 +1425,7 @@ fn render_generator_params(
                     .iter()
                     .map(|c| (c.clone(), c.clone()))
                     .collect();
-                if !codec_options
-                    .iter()
-                    .any(|(v, _)| *v == page.selected_codec)
-                {
+                if !codec_options.iter().any(|(v, _)| *v == page.selected_codec) {
                     codec_options.insert(0, (page.selected_codec.clone(), codec_disp));
                 }
                 ui.select(&mut page.selected_codec, &codec_options)
@@ -1485,9 +1459,7 @@ fn render_generator_params(
                 "当前模板没有可用的流量配置"
             };
             ui.row().w_fill().items_center().gap(6).children(|ui| {
-                ui.text(empty_hint)
-                    .text_sm()
-                    .text_color(palette.text_muted);
+                ui.text(empty_hint).text_sm().text_color(palette.text_muted);
                 if ui
                     .button("去配置")
                     .outline()
@@ -1559,11 +1531,7 @@ fn render_generator_params(
             page.var_pass.trim().is_empty(),
         );
         ui.row().w_fill().gap(4).items_center().children(|ui| {
-            if ui
-                .text_input(&mut page.var_pass)
-                .w_fill()
-                .changed()
-            {
+            if ui.text_input(&mut page.var_pass).w_fill().changed() {
                 page.mark_params_dirty();
             }
             if ui
@@ -1638,15 +1606,10 @@ fn render_generator_params(
                 .map(|ext| (ext.to_string(), ext.to_string()))
                 .collect();
             let prev_type = page.file_type.clone();
-            if !file_type_options
-                .iter()
-                .any(|(v, _)| *v == page.file_type)
-            {
+            if !file_type_options.iter().any(|(v, _)| *v == page.file_type) {
                 let mut fallback = file_type_options.clone();
                 fallback.insert(0, (page.file_type.clone(), page.file_type.clone()));
-                ui.select(&mut page.file_type, &fallback)
-                    .w(field_w)
-                    .small();
+                ui.select(&mut page.file_type, &fallback).w(field_w).small();
             } else {
                 ui.select(&mut page.file_type, &file_type_options)
                     .w(field_w)
@@ -1799,9 +1762,7 @@ fn render_generator_params(
                     (CSharpUnicodeCase::Lower, "小写"),
                 ];
                 let mut case = prev_case;
-                ui.select(&mut case, &case_options)
-                    .w(field_w)
-                    .small();
+                ui.select(&mut case, &case_options).w(field_w).small();
                 if case != prev_case {
                     page.csharp_unicode_case = case;
                     obf_changed = true;
@@ -1836,19 +1797,14 @@ fn render_generator_params(
                     .map(|(v, _)| v.clone())
                     .unwrap_or_default();
             }
-            ui.select(&mut proc_choice, &proc_select)
-                .w(field_w)
-                .small();
+            ui.select(&mut proc_choice, &proc_select).w(field_w).small();
             if proc_choice != prev_proc {
                 page.selected_processor = proc_choice;
                 page.mark_params_dirty();
             }
             ui.column().h(4).w_fill();
             if ui
-                .checkbox(
-                    &mut page.obfuscate,
-                    "Java 字符串/标识符混淆（默认开启）",
-                )
+                .checkbox(&mut page.obfuscate, "Java 字符串/标识符混淆（默认开启）")
                 .changed()
             {
                 page.mark_params_dirty();
@@ -1957,13 +1913,11 @@ fn render_code_empty_panel(
         .rounded(4.0)
         .children(|ui| match action_label {
             Some(label) => {
-                ui.empty(title)
-                    .description(description)
-                    .children(|ui| {
-                        if ui.button(label).primary().clicked() {
-                            clicked = true;
-                        }
-                    });
+                ui.empty(title).description(description).children(|ui| {
+                    if ui.button(label).primary().clicked() {
+                        clicked = true;
+                    }
+                });
             }
             None => {
                 let _ = ui.empty(title).description(description);
@@ -2127,82 +2081,79 @@ fn render_generator_preview(
 
     // Single toolbar-height inspector header.
     components::toolbar_strip(ui, palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(8)
-            .gap(4)
-            .children(|ui| {
-                for tab in &available_tabs {
-                    let active = active_tab == *tab;
-                    let btn = ui.button(tab.label()).small();
-                    let btn = if active { btn.primary() } else { btn.ghost() };
-                    if btn.clicked() {
-                        clicked_tab = Some(*tab);
-                    }
+        ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+            for tab in &available_tabs {
+                let active = active_tab == *tab;
+                let btn = ui.button(tab.label()).small();
+                let btn = if active { btn.primary() } else { btn.ghost() };
+                if btn.clicked() {
+                    clicked_tab = Some(*tab);
                 }
-                if let Some(ref meta) = meta_text {
-                    ui.text(meta.as_str())
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                }
-                if active_tab == PreviewTab::Output && page.preview_edited {
-                    ui.text("已修改")
-                        .text_sm()
-                        .text_color(palette.warning);
-                }
-                ui.spacer();
-                if show_restore
-                    && ui
-                        .button("还原")
-                        .outline()
-                        .small()
-                        .tooltip("放弃手动修改，还原本次生成内容")
-                        .clicked()
-                {
-                    do_restore = true;
-                }
-                if ui
-                    .button("换行")
-                    .ghost()
-                    .small()
-                    .tooltip("切换代码区自动换行")
-                    .tooltip(if page.wrap_lines { "当前：自动换行" } else { "当前：不换行" })
-                    .clicked()
-                {
-                    do_toggle_wrap = true;
-                }
-                if ui
-                    .button("复制")
+            }
+            if let Some(ref meta) = meta_text {
+                ui.text(meta.as_str())
+                    .text_sm()
+                    .text_color(palette.text_muted);
+            }
+            if active_tab == PreviewTab::Output && page.preview_edited {
+                ui.text("已修改").text_sm().text_color(palette.warning);
+            }
+            ui.spacer();
+            if show_restore
+                && ui
+                    .button("还原")
                     .outline()
                     .small()
-                    .disabled(!can_copy)
-                    .tooltip(copy_hint)
+                    .tooltip("放弃手动修改，还原本次生成内容")
                     .clicked()
-                {
-                    do_copy = true;
-                }
-                if ui
-                    .button("清除结果")
-                    .outline()
-                    .small()
-                    .disabled(!can_clear)
-                    .tooltip("清除当前生成结果与生成信息")
-                    .clicked()
-                {
-                    do_clear = true;
-                }
-                if ui
-                    .button("保存...")
-                    .outline()
-                    .small()
-                    .disabled(!can_save)
-                    .tooltip("保存生成载荷到文件 (Ctrl+S)")
-                    .clicked()
-                {
-                    do_save = true;
-                }
-            });
+            {
+                do_restore = true;
+            }
+            if ui
+                .button("换行")
+                .ghost()
+                .small()
+                .tooltip("切换代码区自动换行")
+                .tooltip(if page.wrap_lines {
+                    "当前：自动换行"
+                } else {
+                    "当前：不换行"
+                })
+                .clicked()
+            {
+                do_toggle_wrap = true;
+            }
+            if ui
+                .button("复制")
+                .outline()
+                .small()
+                .disabled(!can_copy)
+                .tooltip(copy_hint)
+                .clicked()
+            {
+                do_copy = true;
+            }
+            if ui
+                .button("清除结果")
+                .outline()
+                .small()
+                .disabled(!can_clear)
+                .tooltip("清除当前生成结果与生成信息")
+                .clicked()
+            {
+                do_clear = true;
+            }
+            if ui
+                .button("保存...")
+                .outline()
+                .small()
+                .disabled(!can_save)
+                .tooltip("保存生成载荷到文件 (Ctrl+S)")
+                .clicked()
+            {
+                do_save = true;
+            }
+        });
     });
 
     if let Some(tab) = clicked_tab {

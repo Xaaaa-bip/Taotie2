@@ -102,8 +102,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 .map(|t| (t.elapsed().as_millis() as u64).max(1));
             match res {
                 Ok(v) => {
-                    st.result =
-                        serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string());
+                    st.result = serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string());
                     st.error = None;
                 }
                 Err(e) => {
@@ -122,37 +121,28 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     let _ = badge_generation;
 
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("外部插件")
-                    .text_sm()
-                    .font_semibold()
-                    .text_color(palette.text_primary);
-                components::status_badge(
-                    ui,
-                    format!("generation {generation}"),
-                    BadgeTone::Accent,
-                );
-                components::status_badge(
-                    ui,
-                    format!("当前目标可用工具: {}", tools.len()),
-                    BadgeTone::Neutral,
-                );
-                if let Some(ms) = elapsed_ms {
-                    components::status_badge(ui, format!("上次耗时 {ms} ms"), BadgeTone::Neutral);
-                }
-                if loading {
-                    ui.spinner().size(12);
-                }
-                ui.spacer();
-                if ui.button("刷新插件").outline().small().clicked() {
-                    do_refresh_plugins = true;
-                }
-            });
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("外部插件")
+                .text_sm()
+                .font_semibold()
+                .text_color(palette.text_primary);
+            components::status_badge(ui, format!("generation {generation}"), BadgeTone::Accent);
+            components::status_badge(
+                ui,
+                format!("当前目标可用工具: {}", tools.len()),
+                BadgeTone::Neutral,
+            );
+            if let Some(ms) = elapsed_ms {
+                components::status_badge(ui, format!("上次耗时 {ms} ms"), BadgeTone::Neutral);
+            }
+            if loading {
+                ui.spinner().size(12);
+            }
+            ui.spacer();
+            if ui.button("刷新插件").outline().small().clicked() {
+                do_refresh_plugins = true;
+            }
+        });
     });
 
     let win_h = ui.window_size().1;

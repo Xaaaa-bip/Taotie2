@@ -489,92 +489,82 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     // 1. Single Slim 30px toolbar: category pills + filter + actions.
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<BaseInfoState>(shell_id);
-                let loading_info = st.pending_info.is_some();
-                let loading_props = st.pending_props.is_some();
-                let loading_env = st.pending_env.is_some();
-                let loading = loading_info || loading_props || loading_env;
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<BaseInfoState>(shell_id);
+            let loading_info = st.pending_info.is_some();
+            let loading_props = st.pending_props.is_some();
+            let loading_env = st.pending_env.is_some();
+            let loading = loading_info || loading_props || loading_env;
 
-                for cat in BaseInfoCategory::ALL {
-                    let active = st.category == cat;
-                    let btn = ui.button(cat.label()).small();
-                    let btn = if active { btn.primary() } else { btn.ghost() };
-                    if btn.clicked() {
-                        st.category = cat;
-                    }
+            for cat in BaseInfoCategory::ALL {
+                let active = st.category == cat;
+                let btn = ui.button(cat.label()).small();
+                let btn = if active { btn.primary() } else { btn.ghost() };
+                if btn.clicked() {
+                    st.category = cat;
                 }
+            }
 
-                ui.vertical_separator();
-                let filter_resp = ui
-                    .text_input(&mut st.filter_text)
-                    .w(160.0)
-                    .small()
-                    .placeholder("过滤类别/键/值 (Ctrl+F)...")
-                    .response();
-                if focus_filter {
-                    ui.focus(&filter_resp);
-                }
-                if filter_resp.focused()
-                    && !st.filter_text.is_empty()
-                    && ui.key_pressed(Key::Escape)
-                {
-                    st.filter_text.clear();
-                }
+            ui.vertical_separator();
+            let filter_resp = ui
+                .text_input(&mut st.filter_text)
+                .w(160.0)
+                .small()
+                .placeholder("过滤类别/键/值 (Ctrl+F)...")
+                .response();
+            if focus_filter {
+                ui.focus(&filter_resp);
+            }
+            if filter_resp.focused() && !st.filter_text.is_empty() && ui.key_pressed(Key::Escape) {
+                st.filter_text.clear();
+            }
 
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        cancel_pending = true;
-                    }
-                } else if ui.button("刷新信息").primary().small().clicked() {
-                    action_refresh = true;
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    cancel_pending = true;
                 }
-                if ui.button("复制全部").outline().small().clicked() {
-                    let summary_export = merged_rows
-                        .iter()
-                        .map(|(g, k, v)| format!("[{g}] {k}: {v}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    copy_payload = Some((summary_export, "已复制到剪贴板"));
-                }
-                if ui.button("复制 JSON").outline().small().clicked() {
-                    copy_payload = Some((build_structured_json(&merged_rows), "已复制 JSON 到剪贴板"));
-                }
-                ui.vertical_separator();
-                if loading {
-                    ui.spinner();
-                    ui.text("探测中...")
-                        .text_sm()
-                        .text_color(palette.warning);
+            } else if ui.button("刷新信息").primary().small().clicked() {
+                action_refresh = true;
+            }
+            if ui.button("复制全部").outline().small().clicked() {
+                let summary_export = merged_rows
+                    .iter()
+                    .map(|(g, k, v)| format!("[{g}] {k}: {v}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                copy_payload = Some((summary_export, "已复制到剪贴板"));
+            }
+            if ui.button("复制 JSON").outline().small().clicked() {
+                copy_payload = Some((build_structured_json(&merged_rows), "已复制 JSON 到剪贴板"));
+            }
+            ui.vertical_separator();
+            if loading {
+                ui.spinner();
+                ui.text("探测中...").text_sm().text_color(palette.warning);
+            } else {
+                let (label, color, filled) = if has_info {
+                    ("已获取", palette.success, true)
+                } else if matches!(conn_state, TargetConnState::Online { .. }) {
+                    ("已在线", palette.success, true)
+                } else if matches!(conn_state, TargetConnState::Offline { .. }) {
+                    ("目标离线", palette.danger, true)
                 } else {
-                    let (label, color, filled) = if has_info {
-                        ("已获取", palette.success, true)
-                    } else if matches!(conn_state, TargetConnState::Online { .. }) {
-                        ("已在线", palette.success, true)
-                    } else if matches!(conn_state, TargetConnState::Offline { .. }) {
-                        ("目标离线", palette.danger, true)
+                    ("待探测", palette.text_muted, false)
+                };
+                {
+                    let dot = ui.row().size(6.0, 6.0).rounded_full();
+                    if filled {
+                        let _ = dot.bg(color);
                     } else {
-                        ("待探测", palette.text_muted, false)
-                    };
-                    {
-                        let dot = ui.row().size(6.0, 6.0).rounded_full();
-                        if filled {
-                            let _ = dot.bg(color);
-                        } else {
-                            let _ = dot.border(1.2, color);
-                        }
+                        let _ = dot.border(1.2, color);
                     }
-                    ui.text(label).text_sm().text_color(color);
                 }
-            });
+                ui.text(label).text_sm().text_color(color);
+            }
+        });
     });
 
     if cancel_pending {
@@ -815,11 +805,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     });
 
     // Persist selection.
-    let new_key = selected_row.and_then(|i| {
-        filtered
-            .get(i)
-            .map(|(g, k, _)| format!("{g}:{k}"))
-    });
+    let new_key = selected_row.and_then(|i| filtered.get(i).map(|(g, k, _)| format!("{g}:{k}")));
     state
         .workbench_store
         .get_or_default::<BaseInfoState>(shell_id)
@@ -886,9 +872,7 @@ fn render_value_inspector(
         .gap(3)
         .children(|ui| {
             ui.row().w_fill().items_center().gap(6).children(|ui| {
-                ui.text(group)
-                    .text_sm()
-                    .text_color(palette.text_muted);
+                ui.text(group).text_sm().text_color(palette.text_muted);
                 ui.text("·").text_sm().text_color(palette.text_disabled);
                 ui.text(key)
                     .text_sm()
@@ -900,12 +884,7 @@ fn render_value_inspector(
                 if ui.button("复制值").outline().small().clicked() {
                     *copy_payload = Some((val.to_string(), "已复制到剪贴板"));
                 }
-                if can_open_dir
-                    && ui
-                        .button("在文件管理中打开")
-                        .outline()
-                        .small()
-                        .clicked()
+                if can_open_dir && ui.button("在文件管理中打开").outline().small().clicked()
                 {
                     *navigate_dir = Some(val.trim().to_string());
                 }

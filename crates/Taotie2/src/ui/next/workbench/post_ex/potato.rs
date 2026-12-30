@@ -219,67 +219,67 @@ pub fn render_potato(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppStat
             .workbench_store
             .get_or_default::<PotatoState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("potato · 提权")
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_primary);
-                if st.mode == "context" {
-                    if st.ctx_active {
-                        let who = if !st.ctx_current_user.is_empty() {
-                            st.ctx_current_user.as_str()
-                        } else {
-                            "SYSTEM"
-                        };
-                        components::status_badge(
-                            ui,
-                            format!("SYSTEM 上下文已启用 · {who}"),
-                            BadgeTone::Success,
-                        );
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("potato · 提权")
+                .mono()
+                .text_sm()
+                .text_color(palette.text_primary);
+            if st.mode == "context" {
+                if st.ctx_active {
+                    let who = if !st.ctx_current_user.is_empty() {
+                        st.ctx_current_user.as_str()
                     } else {
-                        components::status_badge(ui, "上下文未启用", BadgeTone::Neutral);
-                    }
+                        "SYSTEM"
+                    };
+                    components::status_badge(
+                        ui,
+                        format!("SYSTEM 上下文已启用 · {who}"),
+                        BadgeTone::Success,
+                    );
                 } else {
-                    components::status_badge(ui, st.tool.as_str(), BadgeTone::Accent);
+                    components::status_badge(ui, "上下文未启用", BadgeTone::Neutral);
                 }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
-                } else if st.mode == "context" {
-                    if ui.button("刷新状态").outline().small().clicked() {
-                        do_status = true;
-                    }
-                    if st.ctx_active {
-                        if ui.button("释放上下文").outline().small().clicked() {
-                            do_release = true;
-                        }
-                        if ui.button("验证身份 (whoami)").outline().small().clicked() {
-                            do_verify = true;
-                        }
-                    } else if ui.button("提权并接管 (Prepare)").primary().small().clicked() {
-                        do_prepare = true;
-                    }
-                } else {
-                    let can_run = !st.command.trim().is_empty();
-                    if ui
-                        .button("执行 (Run)")
-                        .primary()
-                        .small()
-                        .disabled(!can_run)
-                        .clicked()
-                    {
-                        do_cmd = true;
-                    }
+            } else {
+                components::status_badge(ui, st.tool.as_str(), BadgeTone::Accent);
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-            });
+                ui.spinner().size(12);
+            } else if st.mode == "context" {
+                if ui.button("刷新状态").outline().small().clicked() {
+                    do_status = true;
+                }
+                if st.ctx_active {
+                    if ui.button("释放上下文").outline().small().clicked() {
+                        do_release = true;
+                    }
+                    if ui.button("验证身份 (whoami)").outline().small().clicked() {
+                        do_verify = true;
+                    }
+                } else if ui
+                    .button("提权并接管 (Prepare)")
+                    .primary()
+                    .small()
+                    .clicked()
+                {
+                    do_prepare = true;
+                }
+            } else {
+                let can_run = !st.command.trim().is_empty();
+                if ui
+                    .button("执行 (Run)")
+                    .primary()
+                    .small()
+                    .disabled(!can_run)
+                    .clicked()
+                {
+                    do_cmd = true;
+                }
+            }
+        });
     });
 
     if do_cancel {

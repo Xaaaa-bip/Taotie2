@@ -150,46 +150,41 @@ pub fn render_mimikatz(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppSt
             .get_or_default::<MimikatzState>(shell_id);
         let loading = st.pending.is_some();
         let can_run = !st.args.trim().is_empty();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("mimikatz · 内存凭据导出")
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_primary);
-                components::status_badge(ui, "mimikatz-64", BadgeTone::Accent);
-                if ctx_active && st.mode == "inproc" {
-                    components::status_badge(
-                        ui,
-                        "全局 SYSTEM 上下文已启用 · 跳过 Potato",
-                        BadgeTone::Success,
-                    );
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("mimikatz · 内存凭据导出")
+                .mono()
+                .text_sm()
+                .text_color(palette.text_primary);
+            components::status_badge(ui, "mimikatz-64", BadgeTone::Accent);
+            if ctx_active && st.mode == "inproc" {
+                components::status_badge(
+                    ui,
+                    "全局 SYSTEM 上下文已启用 · 跳过 Potato",
+                    BadgeTone::Success,
+                );
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
-                }
-                if ui
-                    .button("执行 (Run)")
-                    .primary()
-                    .small()
-                    .disabled(!can_run || loading)
-                    .tooltip(if can_run {
-                        "内存加载 mimikatz 并执行 (Ctrl+Enter)"
-                    } else {
-                        "请填写 mimikatz 参数"
-                    })
-                    .clicked()
-                {
-                    run_now = true;
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button("执行 (Run)")
+                .primary()
+                .small()
+                .disabled(!can_run || loading)
+                .tooltip(if can_run {
+                    "内存加载 mimikatz 并执行 (Ctrl+Enter)"
+                } else {
+                    "请填写 mimikatz 参数"
+                })
+                .clicked()
+            {
+                run_now = true;
+            }
+        });
     });
 
     if do_cancel {

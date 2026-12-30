@@ -678,12 +678,7 @@ pub fn breadcrumb_segments(path: &str) -> Vec<(String, String)> {
     segs
 }
 
-fn fm_do_list(
-    st: &mut FileManagerState,
-    backend: &BackendHandle,
-    shell_id: &str,
-    path: String,
-) {
+fn fm_do_list(st: &mut FileManagerState, backend: &BackendHandle, shell_id: &str, path: String) {
     st.current_path = path.clone();
     st.path_input = path.clone();
     if !st.visited_dirs.contains(&path) {
@@ -699,22 +694,12 @@ fn fm_do_list(
     st.pending_list = Some(backend.list_files(shell_id, path));
 }
 
-fn fm_do_read(
-    st: &mut FileManagerState,
-    backend: &BackendHandle,
-    shell_id: &str,
-    path: String,
-) {
+fn fm_do_read(st: &mut FileManagerState, backend: &BackendHandle, shell_id: &str, path: String) {
     st.op_started_at = Some(Instant::now());
     st.pending_read = Some(backend.read_file(shell_id, path));
 }
 
-fn fm_do_write(
-    st: &mut FileManagerState,
-    backend: &BackendHandle,
-    shell_id: &str,
-    path: String,
-) {
+fn fm_do_write(st: &mut FileManagerState, backend: &BackendHandle, shell_id: &str, path: String) {
     let enc = st.preview_encoding.unwrap_or(TextEncoding::Utf8);
     let bytes = encode_text(&st.preview_text, enc);
     st.op_started_at = Some(Instant::now());
@@ -838,10 +823,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
         .download_pick
         .take();
     if let Some((remote, fname)) = download_req {
-        ui.show_file_dialog(
-            DOWNLOAD_SAVE_KEY,
-            FileDialog::save_file().file_name(fname),
-        );
+        ui.show_file_dialog(DOWNLOAD_SAVE_KEY, FileDialog::save_file().file_name(fname));
         state
             .workbench_store
             .get_or_default::<FileManagerState>(shell_id)
@@ -1398,28 +1380,136 @@ fn render_tree_pane(
                 });
             });
 
-            ui.column()
-                .fill()
-                .px(4)
-                .py(4)
-                .gap(1)
-                .children(|ui| {
-                    ui.scroll().fill().children(|ui| {
-                        ui.column().w_fill().gap(1).children(|ui| {
-                            let (detected_win, win_expanded, unix_expanded) = {
+            ui.column().fill().px(4).py(4).gap(1).children(|ui| {
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().gap(1).children(|ui| {
+                        let (detected_win, win_expanded, unix_expanded) = {
+                            let st = state
+                                .workbench_store
+                                .get_or_default::<FileManagerState>(shell_id);
+                            (
+                                os_known_win
+                                    || is_windows_path(&st.current_path)
+                                    || st.entries.iter().any(|e| is_windows_path(&e.path))
+                                    || st.visited_dirs.iter().any(|p| is_windows_path(p)),
+                                st.tree_win_expanded,
+                                st.tree_unix_expanded,
+                            )
+                        };
+                        if detected_win {
+                            let nodes = {
                                 let st = state
                                     .workbench_store
                                     .get_or_default::<FileManagerState>(shell_id);
-                                (
-                                    os_known_win
-                                        || is_windows_path(&st.current_path)
-                                        || st.entries.iter().any(|e| is_windows_path(&e.path))
-                                        || st.visited_dirs.iter().any(|p| is_windows_path(p)),
-                                    st.tree_win_expanded,
-                                    st.tree_unix_expanded,
+                                let visited_win: Vec<String> = st
+                                    .visited_dirs
+                                    .iter()
+                                    .filter(|p| is_windows_path(p))
+                                    .cloned()
+                                    .collect();
+                                let cur_win = if is_windows_path(&st.current_path) {
+                                    st.current_path.clone()
+                                } else {
+                                    String::new()
+                                };
+                                let entries = st.entries.clone();
+                                let expanded = st.expanded_tree.clone();
+                                build_disk_tree(
+                                    WINDOWS_QUICK_DIRS,
+                                    &visited_win,
+                                    &cur_win,
+                                    &entries,
+                                    &expanded,
                                 )
                             };
-                            if detected_win {
+                            render_tree_node_list(ui, shell_id, palette, state, backend, nodes);
+                        } else if os_known_unix {
+                            let nodes = {
+                                let st = state
+                                    .workbench_store
+                                    .get_or_default::<FileManagerState>(shell_id);
+                                let visited: Vec<String> = st.visited_dirs.clone();
+                                let cur = st.current_path.clone();
+                                let entries = st.entries.clone();
+                                let expanded = st.expanded_tree.clone();
+                                build_disk_tree(
+                                    UNIX_QUICK_DIRS,
+                                    &visited,
+                                    &cur,
+                                    &entries,
+                                    &expanded,
+                                )
+                            };
+                            render_tree_node_list(ui, shell_id, palette, state, backend, nodes);
+                        } else {
+                            let mut toggle_unix = false;
+                            let mut toggle_win = false;
+                            ui.row().items_center().gap(4).children(|ui| {
+                                if ui
+                                    .button(if unix_expanded { "▾" } else { "▸" })
+                                    .ghost()
+                                    .small()
+                                    .w(18.0)
+                                    .clicked()
+                                    || ui.button("Linux / Unix 路径").ghost().small().clicked()
+                                {
+                                    toggle_unix = true;
+                                }
+                            });
+                            if toggle_unix {
+                                state
+                                    .workbench_store
+                                    .get_or_default::<FileManagerState>(shell_id)
+                                    .tree_unix_expanded = !unix_expanded;
+                            }
+                            if unix_expanded {
+                                let nodes = {
+                                    let st = state
+                                        .workbench_store
+                                        .get_or_default::<FileManagerState>(shell_id);
+                                    let visited_unix: Vec<String> = st
+                                        .visited_dirs
+                                        .iter()
+                                        .filter(|p| !is_windows_path(p))
+                                        .cloned()
+                                        .collect();
+                                    let cur_unix = if is_windows_path(&st.current_path) {
+                                        String::new()
+                                    } else {
+                                        st.current_path.clone()
+                                    };
+                                    let entries = st.entries.clone();
+                                    let expanded = st.expanded_tree.clone();
+                                    build_disk_tree(
+                                        UNIX_QUICK_DIRS,
+                                        &visited_unix,
+                                        &cur_unix,
+                                        &entries,
+                                        &expanded,
+                                    )
+                                };
+                                render_tree_node_list(ui, shell_id, palette, state, backend, nodes);
+                            }
+                            ui.column().h(4).w_fill();
+                            ui.row().items_center().gap(4).children(|ui| {
+                                if ui
+                                    .button(if win_expanded { "▾" } else { "▸" })
+                                    .ghost()
+                                    .small()
+                                    .w(18.0)
+                                    .clicked()
+                                    || ui.button("Windows 驱动器").ghost().small().clicked()
+                                {
+                                    toggle_win = true;
+                                }
+                            });
+                            if toggle_win {
+                                state
+                                    .workbench_store
+                                    .get_or_default::<FileManagerState>(shell_id)
+                                    .tree_win_expanded = !win_expanded;
+                            }
+                            if win_expanded {
                                 let nodes = {
                                     let st = state
                                         .workbench_store
@@ -1446,136 +1536,11 @@ fn render_tree_pane(
                                     )
                                 };
                                 render_tree_node_list(ui, shell_id, palette, state, backend, nodes);
-                            } else if os_known_unix {
-                                let nodes = {
-                                    let st = state
-                                        .workbench_store
-                                        .get_or_default::<FileManagerState>(shell_id);
-                                    let visited: Vec<String> = st.visited_dirs.clone();
-                                    let cur = st.current_path.clone();
-                                    let entries = st.entries.clone();
-                                    let expanded = st.expanded_tree.clone();
-                                    build_disk_tree(
-                                        UNIX_QUICK_DIRS,
-                                        &visited,
-                                        &cur,
-                                        &entries,
-                                        &expanded,
-                                    )
-                                };
-                                render_tree_node_list(ui, shell_id, palette, state, backend, nodes);
-                            } else {
-                                let mut toggle_unix = false;
-                                let mut toggle_win = false;
-                                ui.row().items_center().gap(4).children(|ui| {
-                                    if ui
-                                        .button(if unix_expanded { "▾" } else { "▸" })
-                                        .ghost()
-                                        .small()
-                                        .w(18.0)
-                                        .clicked()
-                                        || ui
-                                            .button("Linux / Unix 路径")
-                                            .ghost()
-                                            .small()
-                                            .clicked()
-                                    {
-                                        toggle_unix = true;
-                                    }
-                                });
-                                if toggle_unix {
-                                    state
-                                        .workbench_store
-                                        .get_or_default::<FileManagerState>(shell_id)
-                                        .tree_unix_expanded = !unix_expanded;
-                                }
-                                if unix_expanded {
-                                    let nodes = {
-                                        let st = state
-                                            .workbench_store
-                                            .get_or_default::<FileManagerState>(shell_id);
-                                        let visited_unix: Vec<String> = st
-                                            .visited_dirs
-                                            .iter()
-                                            .filter(|p| !is_windows_path(p))
-                                            .cloned()
-                                            .collect();
-                                        let cur_unix = if is_windows_path(&st.current_path) {
-                                            String::new()
-                                        } else {
-                                            st.current_path.clone()
-                                        };
-                                        let entries = st.entries.clone();
-                                        let expanded = st.expanded_tree.clone();
-                                        build_disk_tree(
-                                            UNIX_QUICK_DIRS,
-                                            &visited_unix,
-                                            &cur_unix,
-                                            &entries,
-                                            &expanded,
-                                        )
-                                    };
-                                    render_tree_node_list(
-                                        ui, shell_id, palette, state, backend, nodes,
-                                    );
-                                }
-                                ui.column().h(4).w_fill();
-                                ui.row().items_center().gap(4).children(|ui| {
-                                    if ui
-                                        .button(if win_expanded { "▾" } else { "▸" })
-                                        .ghost()
-                                        .small()
-                                        .w(18.0)
-                                        .clicked()
-                                        || ui
-                                            .button("Windows 驱动器")
-                                            .ghost()
-                                            .small()
-                                            .clicked()
-                                    {
-                                        toggle_win = true;
-                                    }
-                                });
-                                if toggle_win {
-                                    state
-                                        .workbench_store
-                                        .get_or_default::<FileManagerState>(shell_id)
-                                        .tree_win_expanded = !win_expanded;
-                                }
-                                if win_expanded {
-                                    let nodes = {
-                                        let st = state
-                                            .workbench_store
-                                            .get_or_default::<FileManagerState>(shell_id);
-                                        let visited_win: Vec<String> = st
-                                            .visited_dirs
-                                            .iter()
-                                            .filter(|p| is_windows_path(p))
-                                            .cloned()
-                                            .collect();
-                                        let cur_win = if is_windows_path(&st.current_path) {
-                                            st.current_path.clone()
-                                        } else {
-                                            String::new()
-                                        };
-                                        let entries = st.entries.clone();
-                                        let expanded = st.expanded_tree.clone();
-                                        build_disk_tree(
-                                            WINDOWS_QUICK_DIRS,
-                                            &visited_win,
-                                            &cur_win,
-                                            &entries,
-                                            &expanded,
-                                        )
-                                    };
-                                    render_tree_node_list(
-                                        ui, shell_id, palette, state, backend, nodes,
-                                    );
-                                }
                             }
-                        });
+                        }
                     });
                 });
+            });
         });
 }
 
@@ -1654,339 +1619,322 @@ fn render_right_pane(
     ui.column().fill().gap(0).children(|ui| {
         // Navigation / breadcrumb bar.
         workbench_toolbar(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(4)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<FileManagerState>(shell_id);
-                    let loading = st.pending_list.is_some();
-                    let modal_open = st.create_modal.is_some()
-                        || st.rename_target.is_some()
-                        || st.delete_confirm_path.is_some()
-                        || st.properties_entry.is_some();
+            ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<FileManagerState>(shell_id);
+                let loading = st.pending_list.is_some();
+                let modal_open = st.create_modal.is_some()
+                    || st.rename_target.is_some()
+                    || st.delete_confirm_path.is_some()
+                    || st.properties_entry.is_some();
 
-                    if ui
-                        .button(if st.show_tree { "◧" } else { "▢" })
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .tooltip(if st.show_tree {
-                            "隐藏左侧目录树"
-                        } else {
-                            "显示左侧目录树"
-                        })
-                        .clicked()
-                    {
-                        st.show_tree = !st.show_tree;
+                if ui
+                    .button(if st.show_tree { "◧" } else { "▢" })
+                    .ghost()
+                    .small()
+                    .w(24.0)
+                    .tooltip(if st.show_tree {
+                        "隐藏左侧目录树"
+                    } else {
+                        "显示左侧目录树"
+                    })
+                    .clicked()
+                {
+                    st.show_tree = !st.show_tree;
+                }
+                if ui
+                    .button("←")
+                    .ghost()
+                    .small()
+                    .w(24.0)
+                    .disabled(st.nav_history.is_empty())
+                    .tooltip("后退")
+                    .clicked()
+                {
+                    if let Some(prev) = st.nav_history.pop() {
+                        fm_do_list(st, backend, shell_id, prev);
                     }
-                    if ui
-                        .button("←")
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .disabled(st.nav_history.is_empty())
-                        .tooltip("后退")
-                        .clicked()
-                    {
-                        if let Some(prev) = st.nav_history.pop() {
-                            fm_do_list(st, backend, shell_id, prev);
-                        }
-                    }
-                    if ui
-                        .button("↑")
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .tooltip("返回上级目录")
-                        .clicked()
-                    {
-                        let parent = parent_remote_path(&st.current_path);
-                        if parent != st.current_path {
-                            if let Some(target) = st.request_navigate(parent) {
-                                fm_do_list(st, backend, shell_id, target);
-                            }
-                        }
-                    }
-                    if ui
-                        .button("↻")
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .tooltip("刷新当前目录")
-                        .clicked()
-                    {
-                        let cur = st.current_path.clone();
-                        if let Some(target) = st.request_navigate(cur) {
+                }
+                if ui
+                    .button("↑")
+                    .ghost()
+                    .small()
+                    .w(24.0)
+                    .tooltip("返回上级目录")
+                    .clicked()
+                {
+                    let parent = parent_remote_path(&st.current_path);
+                    if parent != st.current_path {
+                        if let Some(target) = st.request_navigate(parent) {
                             fm_do_list(st, backend, shell_id, target);
                         }
                     }
-                    ui.vertical_separator();
-
-                    if st.editing_path_bar {
-                        let focus_req = st.focus_path_bar;
-                        let resp = ui
-                            .text_input(&mut st.path_input)
-                            .mono()
-                            .small()
-                            .w_fill()
-                            .placeholder("输入远程路径，Enter 跳转，Esc 取消")
-                            .response();
-                        if focus_req {
-                            ui.focus(&resp);
-                            st.focus_path_bar = false;
-                        }
-                        if ui.key_pressed(Key::Escape) {
-                            st.path_input = st.current_path.clone();
-                            st.editing_path_bar = false;
-                        } else if resp.submitted() {
-                            let target = st.path_input.trim().to_string();
-                            st.editing_path_bar = false;
-                            if let Some(next) = st.request_navigate(target) {
-                                fm_do_list(st, backend, shell_id, next);
-                            }
-                        }
-                    } else {
-                        let segs = breadcrumb_segments(&st.current_path);
-                        let visible: Vec<(String, Option<String>)> = if segs.len() > 6 {
-                            let mut out = Vec::with_capacity(6);
-                            out.push((segs[0].0.clone(), Some(segs[0].1.clone())));
-                            out.push(("…".to_string(), None));
-                            for (lbl, full) in &segs[segs.len() - 4..] {
-                                out.push((lbl.clone(), Some(full.clone())));
-                            }
-                            out
-                        } else {
-                            segs.into_iter().map(|(l, f)| (l, Some(f))).collect()
-                        };
-                        ui.row()
-                            .h_fill()
-                            .w_fill()
-                            .items_center()
-                            .gap(1)
-                            .children(|ui| {
-                                let mut target_nav: Option<String> = None;
-                                for (lbl, target) in visible {
-                                    match target {
-                                        Some(target) => {
-                                            let is_cur = target == st.current_path;
-                                            let btn = ui.button(lbl).small();
-                                            let btn = if is_cur { btn.primary() } else { btn.ghost() };
-                                            if btn.tooltip(target.clone()).clicked() && !is_cur {
-                                                target_nav = Some(target);
-                                            }
-                                        }
-                                        None => {
-                                            ui.text("…").text_sm().muted();
-                                        }
-                                    }
-                                }
-                                ui.spacer();
-                                if ui
-                                    .button("✎")
-                                    .ghost()
-                                    .small()
-                                    .w(24.0)
-                                    .tooltip("点击输入路径 (Ctrl+L)")
-                                    .clicked()
-                                {
-                                    st.editing_path_bar = true;
-                                    st.path_input = st.current_path.clone();
-                                    st.focus_path_bar = true;
-                                }
-                                if let Some(target) = target_nav {
-                                    if let Some(next) = st.request_navigate(target) {
-                                        fm_do_list(st, backend, shell_id, next);
-                                    }
-                                }
-                            });
+                }
+                if ui
+                    .button("↻")
+                    .ghost()
+                    .small()
+                    .w(24.0)
+                    .tooltip("刷新当前目录")
+                    .clicked()
+                {
+                    let cur = st.current_path.clone();
+                    if let Some(target) = st.request_navigate(cur) {
+                        fm_do_list(st, backend, shell_id, target);
                     }
+                }
+                ui.vertical_separator();
 
-                    let focus_filter = st.focus_filter_bar;
-                    let filter_resp = ui
-                        .text_input(&mut st.filter_text)
+                if st.editing_path_bar {
+                    let focus_req = st.focus_path_bar;
+                    let resp = ui
+                        .text_input(&mut st.path_input)
+                        .mono()
                         .small()
-                        .w(136.0)
-                        .placeholder("过滤文件名 (Ctrl+F)")
+                        .w_fill()
+                        .placeholder("输入远程路径，Enter 跳转，Esc 取消")
                         .response();
-                    if focus_filter {
-                        ui.focus(&filter_resp);
-                        st.focus_filter_bar = false;
+                    if focus_req {
+                        ui.focus(&resp);
+                        st.focus_path_bar = false;
                     }
-                    if !st.filter_text.is_empty()
-                        && ui
-                            .button("×")
-                            .ghost()
-                            .small()
-                            .w(22.0)
-                            .tooltip("清除过滤")
-                            .clicked()
-                    {
-                        st.filter_text.clear();
-                    }
-                    if loading {
-                        ui.spinner();
-                        if ui.button("取消").outline().small().clicked() {
-                            st.pending_list = None;
-                            st.op_started_at = None;
+                    if ui.key_pressed(Key::Escape) {
+                        st.path_input = st.current_path.clone();
+                        st.editing_path_bar = false;
+                    } else if resp.submitted() {
+                        let target = st.path_input.trim().to_string();
+                        st.editing_path_bar = false;
+                        if let Some(next) = st.request_navigate(target) {
+                            fm_do_list(st, backend, shell_id, next);
                         }
                     }
-                    let _ = modal_open;
-                });
+                } else {
+                    let segs = breadcrumb_segments(&st.current_path);
+                    let visible: Vec<(String, Option<String>)> = if segs.len() > 6 {
+                        let mut out = Vec::with_capacity(6);
+                        out.push((segs[0].0.clone(), Some(segs[0].1.clone())));
+                        out.push(("…".to_string(), None));
+                        for (lbl, full) in &segs[segs.len() - 4..] {
+                            out.push((lbl.clone(), Some(full.clone())));
+                        }
+                        out
+                    } else {
+                        segs.into_iter().map(|(l, f)| (l, Some(f))).collect()
+                    };
+                    ui.row()
+                        .h_fill()
+                        .w_fill()
+                        .items_center()
+                        .gap(1)
+                        .children(|ui| {
+                            let mut target_nav: Option<String> = None;
+                            for (lbl, target) in visible {
+                                match target {
+                                    Some(target) => {
+                                        let is_cur = target == st.current_path;
+                                        let btn = ui.button(lbl).small();
+                                        let btn = if is_cur { btn.primary() } else { btn.ghost() };
+                                        if btn.tooltip(target.clone()).clicked() && !is_cur {
+                                            target_nav = Some(target);
+                                        }
+                                    }
+                                    None => {
+                                        ui.text("…").text_sm().muted();
+                                    }
+                                }
+                            }
+                            ui.spacer();
+                            if ui
+                                .button("✎")
+                                .ghost()
+                                .small()
+                                .w(24.0)
+                                .tooltip("点击输入路径 (Ctrl+L)")
+                                .clicked()
+                            {
+                                st.editing_path_bar = true;
+                                st.path_input = st.current_path.clone();
+                                st.focus_path_bar = true;
+                            }
+                            if let Some(target) = target_nav {
+                                if let Some(next) = st.request_navigate(target) {
+                                    fm_do_list(st, backend, shell_id, next);
+                                }
+                            }
+                        });
+                }
+
+                let focus_filter = st.focus_filter_bar;
+                let filter_resp = ui
+                    .text_input(&mut st.filter_text)
+                    .small()
+                    .w(136.0)
+                    .placeholder("过滤文件名 (Ctrl+F)")
+                    .response();
+                if focus_filter {
+                    ui.focus(&filter_resp);
+                    st.focus_filter_bar = false;
+                }
+                if !st.filter_text.is_empty()
+                    && ui
+                        .button("×")
+                        .ghost()
+                        .small()
+                        .w(22.0)
+                        .tooltip("清除过滤")
+                        .clicked()
+                {
+                    st.filter_text.clear();
+                }
+                if loading {
+                    ui.spinner();
+                    if ui.button("取消").outline().small().clicked() {
+                        st.pending_list = None;
+                        st.op_started_at = None;
+                    }
+                }
+                let _ = modal_open;
+            });
         });
 
         // Action bar.
         components::toolbar_strip(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(4)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<FileManagerState>(shell_id);
-                    let sel_entry = st
-                        .selected_path
-                        .as_ref()
-                        .and_then(|p| st.entries.iter().find(|e| e.path == *p).cloned());
-                    let has_sel = sel_entry.is_some();
-                    let has_file = sel_entry.as_ref().is_some_and(|e| !e.is_dir);
-                    let current_path = st.current_path.clone();
-                    let sel_path = st.selected_path.clone();
+            ui.row().fill().items_center().px(8).gap(4).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<FileManagerState>(shell_id);
+                let sel_entry = st
+                    .selected_path
+                    .as_ref()
+                    .and_then(|p| st.entries.iter().find(|e| e.path == *p).cloned());
+                let has_sel = sel_entry.is_some();
+                let has_file = sel_entry.as_ref().is_some_and(|e| !e.is_dir);
+                let current_path = st.current_path.clone();
+                let sel_path = st.selected_path.clone();
 
-                    if ui.button("上传").outline().small().clicked() {
-                        ui.show_file_dialog(UPLOAD_PICK_KEY, FileDialog::open_file());
+                if ui.button("上传").outline().small().clicked() {
+                    ui.show_file_dialog(UPLOAD_PICK_KEY, FileDialog::open_file());
+                }
+                if ui
+                    .button("下载")
+                    .outline()
+                    .small()
+                    .disabled(!has_file)
+                    .clicked()
+                {
+                    if let Some(sel) = sel_path.clone() {
+                        let fname = sel
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or("download.bin")
+                            .to_string();
+                        st.download_pick = Some((sel, fname));
                     }
-                    if ui
-                        .button("下载")
-                        .outline()
-                        .small()
-                        .disabled(!has_file)
-                        .clicked()
-                    {
-                        if let Some(sel) = sel_path.clone() {
-                            let fname = sel
-                                .rsplit(['/', '\\'])
-                                .next()
-                                .unwrap_or("download.bin")
-                                .to_string();
-                            st.download_pick = Some((sel, fname));
+                }
+                let new_resp = ui.button("新建 ▼").outline().small().response();
+                ui.popover(&new_resp).children(|ui| {
+                    ui.column().w(150.0).gap(2).children(|ui| {
+                        if ui.menu_item("新建文件").clicked() {
+                            st.create_modal = Some(CreateModalKind::NewFile);
+                            st.create_name_input.clear();
+                            st.create_file_content.clear();
+                            ui.open_dialog(CREATE_DIALOG_KEY);
                         }
-                    }
-                    let new_resp = ui.button("新建 ▼").outline().small().response();
-                    ui.popover(&new_resp).children(|ui| {
-                        ui.column().w(150.0).gap(2).children(|ui| {
-                            if ui.menu_item("新建文件").clicked() {
-                                st.create_modal = Some(CreateModalKind::NewFile);
-                                st.create_name_input.clear();
-                                st.create_file_content.clear();
-                                ui.open_dialog(CREATE_DIALOG_KEY);
-                            }
-                            if ui.menu_item("新建目录").clicked() {
-                                st.create_modal = Some(CreateModalKind::Mkdir);
-                                st.create_name_input.clear();
-                                ui.open_dialog(CREATE_DIALOG_KEY);
-                            }
-                        });
+                        if ui.menu_item("新建目录").clicked() {
+                            st.create_modal = Some(CreateModalKind::Mkdir);
+                            st.create_name_input.clear();
+                            ui.open_dialog(CREATE_DIALOG_KEY);
+                        }
                     });
-                    ui.vertical_separator();
-                    if ui
-                        .button("编辑")
-                        .outline()
-                        .small()
-                        .disabled(!has_file)
-                        .clicked()
-                    {
-                        if let Some(sel) = sel_path.clone() {
-                            fm_do_read(st, backend, shell_id, sel);
-                        }
-                    }
-                    if ui
-                        .button("删除")
-                        .outline()
-                        .small()
-                        .disabled(!has_sel)
-                        .clicked()
-                    {
-                        if let Some(sel) = sel_path.clone() {
-                            st.delete_confirm_path = Some(sel);
-                            ui.open_dialog(DELETE_DIALOG_KEY);
-                        }
-                    }
-                    if ui
-                        .button("属性")
-                        .outline()
-                        .small()
-                        .disabled(!has_sel)
-                        .clicked()
-                    {
-                        if let Some(entry) = sel_entry.clone() {
-                            open_properties_dialog(st, &entry);
-                            ui.open_dialog(PROP_DIALOG_KEY);
-                        }
-                    }
-                    ui.vertical_separator();
-                    let more_resp = ui.button("更多 ▼").outline().small().response();
-                    ui.popover(&more_resp).children(|ui| {
-                        ui.column().w(170.0).gap(2).children(|ui| {
-                            if ui
-                                .menu_item("重命名 (F2)")
-                                .disabled(!has_sel)
-                                .clicked()
-                            {
-                                if let Some(sel) = sel_path.clone() {
-                                    st.rename_new_name = sel
-                                        .rsplit(['/', '\\'])
-                                        .next()
-                                        .unwrap_or("")
-                                        .to_string();
-                                    st.rename_target = Some(sel);
-                                    ui.open_dialog(RENAME_DIALOG_KEY);
-                                }
-                            }
-                            if ui.menu_item("复制路径").disabled(!has_sel).clicked() {
-                                if let Some(sel) = sel_path.clone() {
-                                    ui.copy_text(sel);
-                                    *copy_toast = Some("已复制绝对路径");
-                                }
-                            }
-                            ui.menu_separator();
-                            if ui.menu_item("压缩").clicked() {
-                                let target = sel_path.clone().unwrap_or(current_path.clone());
-                                *open_zip = Some((ZipModalMode::Compress, target));
-                            }
-                            if ui.menu_item("查看压缩包").clicked() {
-                                let target = sel_path
-                                    .clone()
-                                    .unwrap_or_else(|| "/tmp/archive.zip".to_string());
-                                *open_zip = Some((ZipModalMode::Inspect, target));
-                            }
-                            if sel_entry
-                                .as_ref()
-                                .is_some_and(|e| e.name.to_ascii_lowercase().ends_with(".zip"))
-                                && ui.menu_item("解压 Zip").clicked()
-                            {
-                                if let Some(sel) = sel_path.clone() {
-                                    *open_zip = Some((ZipModalMode::Extract, sel));
-                                }
-                            }
-                            ui.menu_separator();
-                            if ui.menu_item("传输队列").clicked() {
-                                *open_transfers_drawer = true;
-                            }
-                        });
-                    });
-                    ui.spacer();
-                    if ui.button("刷新").outline().small().clicked() {
-                        if let Some(target) = st.request_navigate(current_path) {
-                            fm_do_list(st, backend, shell_id, target);
-                        }
-                    }
                 });
+                ui.vertical_separator();
+                if ui
+                    .button("编辑")
+                    .outline()
+                    .small()
+                    .disabled(!has_file)
+                    .clicked()
+                {
+                    if let Some(sel) = sel_path.clone() {
+                        fm_do_read(st, backend, shell_id, sel);
+                    }
+                }
+                if ui
+                    .button("删除")
+                    .outline()
+                    .small()
+                    .disabled(!has_sel)
+                    .clicked()
+                {
+                    if let Some(sel) = sel_path.clone() {
+                        st.delete_confirm_path = Some(sel);
+                        ui.open_dialog(DELETE_DIALOG_KEY);
+                    }
+                }
+                if ui
+                    .button("属性")
+                    .outline()
+                    .small()
+                    .disabled(!has_sel)
+                    .clicked()
+                {
+                    if let Some(entry) = sel_entry.clone() {
+                        open_properties_dialog(st, &entry);
+                        ui.open_dialog(PROP_DIALOG_KEY);
+                    }
+                }
+                ui.vertical_separator();
+                let more_resp = ui.button("更多 ▼").outline().small().response();
+                ui.popover(&more_resp).children(|ui| {
+                    ui.column().w(170.0).gap(2).children(|ui| {
+                        if ui.menu_item("重命名 (F2)").disabled(!has_sel).clicked() {
+                            if let Some(sel) = sel_path.clone() {
+                                st.rename_new_name =
+                                    sel.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+                                st.rename_target = Some(sel);
+                                ui.open_dialog(RENAME_DIALOG_KEY);
+                            }
+                        }
+                        if ui.menu_item("复制路径").disabled(!has_sel).clicked() {
+                            if let Some(sel) = sel_path.clone() {
+                                ui.copy_text(sel);
+                                *copy_toast = Some("已复制绝对路径");
+                            }
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("压缩").clicked() {
+                            let target = sel_path.clone().unwrap_or(current_path.clone());
+                            *open_zip = Some((ZipModalMode::Compress, target));
+                        }
+                        if ui.menu_item("查看压缩包").clicked() {
+                            let target = sel_path
+                                .clone()
+                                .unwrap_or_else(|| "/tmp/archive.zip".to_string());
+                            *open_zip = Some((ZipModalMode::Inspect, target));
+                        }
+                        if sel_entry
+                            .as_ref()
+                            .is_some_and(|e| e.name.to_ascii_lowercase().ends_with(".zip"))
+                            && ui.menu_item("解压 Zip").clicked()
+                        {
+                            if let Some(sel) = sel_path.clone() {
+                                *open_zip = Some((ZipModalMode::Extract, sel));
+                            }
+                        }
+                        ui.menu_separator();
+                        if ui.menu_item("传输队列").clicked() {
+                            *open_transfers_drawer = true;
+                        }
+                    });
+                });
+                ui.spacer();
+                if ui.button("刷新").outline().small().clicked() {
+                    if let Some(target) = st.request_navigate(current_path) {
+                        fm_do_list(st, backend, shell_id, target);
+                    }
+                }
+            });
         });
 
         // Filter + sort entries.
@@ -2101,8 +2049,7 @@ fn render_right_pane(
                                 .get_or_default::<FileManagerState>(shell_id);
                             if entry.is_dir {
                                 if ui.menu_item("打开目录").clicked() {
-                                    if let Some(target) = st.request_navigate(entry.path.clone())
-                                    {
+                                    if let Some(target) = st.request_navigate(entry.path.clone()) {
                                         fm_do_list(st, backend, shell_id, target);
                                     }
                                 }
@@ -2147,21 +2094,17 @@ fn render_right_pane(
                             ui.menu_separator();
                             if entry.name.to_ascii_lowercase().ends_with(".zip") {
                                 if ui.menu_item("查看压缩包").clicked() {
-                                    *open_zip =
-                                        Some((ZipModalMode::Inspect, entry.path.clone()));
+                                    *open_zip = Some((ZipModalMode::Inspect, entry.path.clone()));
                                 }
                                 if ui.menu_item("解压 Zip").clicked() {
-                                    *open_zip =
-                                        Some((ZipModalMode::Extract, entry.path.clone()));
+                                    *open_zip = Some((ZipModalMode::Extract, entry.path.clone()));
                                 }
                             } else {
                                 if ui.menu_item("压缩").clicked() {
-                                    *open_zip =
-                                        Some((ZipModalMode::Compress, entry.path.clone()));
+                                    *open_zip = Some((ZipModalMode::Compress, entry.path.clone()));
                                 }
                                 if ui.menu_item("查看压缩包").clicked() {
-                                    *open_zip =
-                                        Some((ZipModalMode::Inspect, entry.path.clone()));
+                                    *open_zip = Some((ZipModalMode::Inspect, entry.path.clone()));
                                 }
                             }
                             if ui.menu_item("传输队列").clicked() {
@@ -2260,131 +2203,114 @@ fn render_inline_editor(
     ui.column().fill().gap(0).children(|ui| {
         // Editor header.
         workbench_toolbar(ui, palette, |ui| {
-            ui.row()
-                .fill()
-                .items_center()
-                .px(8)
-                .gap(6)
-                .children(|ui| {
-                    let st = state
-                        .workbench_store
-                        .get_or_default::<FileManagerState>(shell_id);
-                    let active_enc = st.preview_encoding.unwrap_or(shell_encoding);
-                    if ui
-                        .button(if st.show_tree { "◧" } else { "▢" })
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .clicked()
-                    {
-                        st.show_tree = !st.show_tree;
+            ui.row().fill().items_center().px(8).gap(6).children(|ui| {
+                let st = state
+                    .workbench_store
+                    .get_or_default::<FileManagerState>(shell_id);
+                let active_enc = st.preview_encoding.unwrap_or(shell_encoding);
+                if ui
+                    .button(if st.show_tree { "◧" } else { "▢" })
+                    .ghost()
+                    .small()
+                    .w(24.0)
+                    .clicked()
+                {
+                    st.show_tree = !st.show_tree;
+                }
+                ui.text(file_name.as_str())
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.text_primary)
+                    .tooltip(edit_path.clone());
+                if st.preview_dirty {
+                    ui.row().size(6.0, 6.0).rounded_full().bg(palette.warning);
+                    components::status_badge(ui, "未保存", BadgeTone::Warning);
+                }
+                if st.preview_is_binary {
+                    components::status_badge(ui, "二进制只读", BadgeTone::Neutral);
+                    if st.preview_raw_bytes.len() > BINARY_HEX_PREVIEW_BYTES {
+                        let label = if st.preview_hex_full {
+                            "仅显示前 4 KB"
+                        } else {
+                            "显示全部十六进制"
+                        };
+                        if ui.button(label).outline().small().clicked() {
+                            st.preview_hex_full = !st.preview_hex_full;
+                            st.preview_text = format_binary_preview(
+                                &st.preview_raw_bytes,
+                                st.preview_size,
+                                st.preview_hex_full,
+                            );
+                        }
                     }
-                    ui.text(file_name.as_str())
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary)
-                        .tooltip(edit_path.clone());
+                } else if st.preview_truncated {
+                    components::status_badge(ui, "仅读取前 5 MB（只读）", BadgeTone::Warning);
+                }
+                if st.pending_read.is_some() || st.pending_write.is_some() {
+                    ui.spinner();
+                }
+                ui.spacer();
+                let mut chosen_enc = active_enc;
+                let enc_opts = [
+                    (TextEncoding::Auto, "Auto"),
+                    (TextEncoding::Utf8, "UTF-8"),
+                    (TextEncoding::Gbk, "GBK"),
+                    (TextEncoding::Gb2312, "GB2312"),
+                ];
+                ui.select(&mut chosen_enc, &enc_opts).w(84.0).small();
+                if chosen_enc != active_enc {
+                    st.redecode_preview(chosen_enc);
+                }
+                if ui
+                    .button("查找")
+                    .outline()
+                    .small()
+                    .tooltip("查找 (Ctrl+F)")
+                    .clicked()
+                {
+                    st.editor_find_open = !st.editor_find_open;
+                    if st.editor_find_open {
+                        st.focus_editor_find = true;
+                    }
+                }
+                if ui.button("复制").outline().small().clicked() {
+                    ui.copy_text(st.preview_text.clone());
+                    *copy_toast = Some("已复制文件内容");
+                }
+                if ui.button("重载").outline().small().clicked() {
                     if st.preview_dirty {
-                        ui.row().size(6.0, 6.0).rounded_full().bg(palette.warning);
-                        components::status_badge(ui, "未保存", BadgeTone::Warning);
+                        st.dirty_guard_action = Some(DirtyGuardAction::ReloadEditor);
+                    } else {
+                        fm_do_read(st, backend, shell_id, edit_path.clone());
                     }
-                    if st.preview_is_binary {
-                        components::status_badge(ui, "二进制只读", BadgeTone::Neutral);
-                        if st.preview_raw_bytes.len() > BINARY_HEX_PREVIEW_BYTES {
-                            let label = if st.preview_hex_full {
-                                "仅显示前 4 KB"
-                            } else {
-                                "显示全部十六进制"
-                            };
-                            if ui
-                                .button(label)
-                                .outline()
-                                .small()
-                                .clicked()
-                            {
-                                st.preview_hex_full = !st.preview_hex_full;
-                                st.preview_text = format_binary_preview(
-                                    &st.preview_raw_bytes,
-                                    st.preview_size,
-                                    st.preview_hex_full,
-                                );
-                            }
-                        }
-                    } else if st.preview_truncated {
-                        components::status_badge(ui, "仅读取前 5 MB（只读）", BadgeTone::Warning);
-                    }
-                    if st.pending_read.is_some() || st.pending_write.is_some() {
-                        ui.spinner();
-                    }
-                    ui.spacer();
-                    let mut chosen_enc = active_enc;
-                    let enc_opts = [
-                        (TextEncoding::Auto, "Auto"),
-                        (TextEncoding::Utf8, "UTF-8"),
-                        (TextEncoding::Gbk, "GBK"),
-                        (TextEncoding::Gb2312, "GB2312"),
-                    ];
-                    ui.select(&mut chosen_enc, &enc_opts).w(84.0).small();
-                    if chosen_enc != active_enc {
-                        st.redecode_preview(chosen_enc);
-                    }
-                    if ui
-                        .button("查找")
-                        .outline()
-                        .small()
-                        .tooltip("查找 (Ctrl+F)")
-                        .clicked()
-                    {
-                        st.editor_find_open = !st.editor_find_open;
-                        if st.editor_find_open {
-                            st.focus_editor_find = true;
-                        }
-                    }
-                    if ui
-                        .button("复制")
-                        .outline()
-                        .small()
-                        .clicked()
-                    {
-                        ui.copy_text(st.preview_text.clone());
-                        *copy_toast = Some("已复制文件内容");
-                    }
-                    if ui.button("重载").outline().small().clicked() {
-                        if st.preview_dirty {
-                            st.dirty_guard_action = Some(DirtyGuardAction::ReloadEditor);
-                        } else {
-                            fm_do_read(st, backend, shell_id, edit_path.clone());
-                        }
-                    }
-                    if ui
-                        .button(if st.preview_dirty {
-                            "保存修改"
-                        } else {
-                            "保存"
-                        })
-                        .primary()
-                        .small()
-                        .disabled(
-                            st.preview_is_binary
-                                || st.preview_truncated
-                                || st.pending_write.is_some(),
-                        )
-                        .tooltip("Ctrl+S 保存")
-                        .clicked()
-                    {
-                        fm_do_write(st, backend, shell_id, edit_path.clone());
-                    }
-                    if ui
-                        .button("×")
-                        .ghost()
-                        .small()
-                        .w(22.0)
-                        .tooltip("关闭编辑器 (Esc)")
-                        .clicked()
-                    {
-                        st.request_close_editor();
-                    }
-                });
+                }
+                if ui
+                    .button(if st.preview_dirty {
+                        "保存修改"
+                    } else {
+                        "保存"
+                    })
+                    .primary()
+                    .small()
+                    .disabled(
+                        st.preview_is_binary || st.preview_truncated || st.pending_write.is_some(),
+                    )
+                    .tooltip("Ctrl+S 保存")
+                    .clicked()
+                {
+                    fm_do_write(st, backend, shell_id, edit_path.clone());
+                }
+                if ui
+                    .button("×")
+                    .ghost()
+                    .small()
+                    .w(22.0)
+                    .tooltip("关闭编辑器 (Esc)")
+                    .clicked()
+                {
+                    st.request_close_editor();
+                }
+            });
         });
         components::hline(ui, palette);
 
@@ -2428,12 +2354,7 @@ fn render_inline_editor(
                         if ui.button("取消").outline().small().clicked() {
                             cancel = true;
                         }
-                        if ui
-                            .button("放弃未保存修改")
-                            .danger()
-                            .small()
-                            .clicked()
-                        {
+                        if ui.button("放弃未保存修改").danger().small().clicked() {
                             discard = true;
                         }
                     });
@@ -2497,8 +2418,7 @@ fn render_inline_editor(
                         st.editor_find_match_idx = 0;
                     }
                     if find_resp.focused() && ui.key_pressed(Key::Enter) && !matches.is_empty() {
-                        st.editor_find_match_idx =
-                            (st.editor_find_match_idx + 1) % matches.len();
+                        st.editor_find_match_idx = (st.editor_find_match_idx + 1) % matches.len();
                     }
                     if ui
                         .button("↑")
@@ -2575,25 +2495,22 @@ fn render_inline_editor(
             .as_deref()
             .map(CodeLang::detect)
             .unwrap_or(CodeLang::Auto);
-        ui.column()
-            .fill()
-            .bg(palette.code_bg)
-            .children(|ui| {
-                let changed = code_editor::render(
-                    ui,
-                    palette,
-                    &format!("fm_editor_{shell_id}"),
-                    &mut st.preview_text,
-                    preview_lang,
-                    editable,
-                    true,
-                    true,
-                    "",
-                );
-                if editable && changed {
-                    st.preview_dirty = true;
-                }
-            });
+        ui.column().fill().bg(palette.code_bg).children(|ui| {
+            let changed = code_editor::render(
+                ui,
+                palette,
+                &format!("fm_editor_{shell_id}"),
+                &mut st.preview_text,
+                preview_lang,
+                editable,
+                true,
+                true,
+                "",
+            );
+            if editable && changed {
+                st.preview_dirty = true;
+            }
+        });
     });
 }
 
@@ -2751,103 +2668,101 @@ fn render_properties_dialog(
     }
     let mut close = false;
     let mut attr_request: Option<(String, String, String)> = None;
-    ui.dialog(PROP_DIALOG_KEY)
-        .title("文件属性")
-        .children(|ui| {
-            ui.column().w(420.0).gap(6).children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<FileManagerState>(shell_id);
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text("名称:").w(96.0).text_sm().muted();
-                    ui.text(entry.name.as_str()).mono().text_sm();
-                });
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text("绝对路径:").w(96.0).text_sm().muted();
-                    ui.text(entry.path.as_str())
-                        .mono()
-                        .text_sm()
-                        .truncate()
-                        .w_fill()
-                        .tooltip(entry.path.clone());
-                });
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text("类型:").w(96.0).text_sm().muted();
-                    ui.text(if entry.is_dir { "目录" } else { "文件" })
-                        .text_sm();
-                });
-                ui.row().w_fill().gap(8).children(|ui| {
-                    ui.text("大小:").w(96.0).text_sm().muted();
-                    ui.text(if entry.is_dir {
-                        "-".to_string()
-                    } else {
-                        format!("{} ({} 字节)", format_bytes(entry.size), entry.size)
-                    })
+    ui.dialog(PROP_DIALOG_KEY).title("文件属性").children(|ui| {
+        ui.column().w(420.0).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<FileManagerState>(shell_id);
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text("名称:").w(96.0).text_sm().muted();
+                ui.text(entry.name.as_str()).mono().text_sm();
+            });
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text("绝对路径:").w(96.0).text_sm().muted();
+                ui.text(entry.path.as_str())
+                    .mono()
+                    .text_sm()
+                    .truncate()
+                    .w_fill()
+                    .tooltip(entry.path.clone());
+            });
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text("类型:").w(96.0).text_sm().muted();
+                ui.text(if entry.is_dir { "目录" } else { "文件" })
                     .text_sm();
-                });
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text("文件权限:").w(96.0).text_sm().muted();
-                    ui.text_input(&mut st.properties_permission_input)
-                        .mono()
-                        .small()
-                        .w(110.0)
-                        .placeholder("RWX");
-                    if ui
-                        .button("修改")
-                        .outline()
-                        .small()
-                        .disabled(st.pending_prop_attr.is_some())
-                        .clicked()
-                    {
-                        attr_request = Some((
-                            entry.path.clone(),
-                            "fileBasicAttr".to_string(),
-                            st.properties_permission_input.trim().to_string(),
-                        ));
-                    }
-                });
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    ui.text("修改时间:").w(96.0).text_sm().muted();
-                    ui.text_input(&mut st.properties_time_input)
-                        .mono()
-                        .small()
-                        .w(190.0)
-                        .placeholder("yyyy-MM-dd HH:mm:ss");
-                    if ui
-                        .button("修改")
-                        .outline()
-                        .small()
-                        .disabled(st.pending_prop_attr.is_some())
-                        .clicked()
-                    {
-                        attr_request = Some((
-                            entry.path.clone(),
-                            "fileTimeAttr".to_string(),
-                            st.properties_time_input.trim().to_string(),
-                        ));
-                    }
-                });
-                if st.pending_prop_attr.is_some() {
-                    ui.row().items_center().gap(6).children(|ui| {
-                        ui.spinner();
-                        ui.text("正在修改文件属性...")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                    });
+            });
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.text("大小:").w(96.0).text_sm().muted();
+                ui.text(if entry.is_dir {
+                    "-".to_string()
+                } else {
+                    format!("{} ({} 字节)", format_bytes(entry.size), entry.size)
+                })
+                .text_sm();
+            });
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text("文件权限:").w(96.0).text_sm().muted();
+                ui.text_input(&mut st.properties_permission_input)
+                    .mono()
+                    .small()
+                    .w(110.0)
+                    .placeholder("RWX");
+                if ui
+                    .button("修改")
+                    .outline()
+                    .small()
+                    .disabled(st.pending_prop_attr.is_some())
+                    .clicked()
+                {
+                    attr_request = Some((
+                        entry.path.clone(),
+                        "fileBasicAttr".to_string(),
+                        st.properties_permission_input.trim().to_string(),
+                    ));
                 }
-                components::hline(ui, palette);
-                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    if ui.button("复制路径").outline().small().clicked() {
-                        ui.copy_text(entry.path.clone());
-                        *copy_toast = Some("路径已复制到剪贴板");
-                    }
-                    ui.spacer();
-                    if ui.button("关闭").primary().small().clicked() {
-                        close = true;
-                    }
+            });
+            ui.row().w_fill().items_center().gap(8).children(|ui| {
+                ui.text("修改时间:").w(96.0).text_sm().muted();
+                ui.text_input(&mut st.properties_time_input)
+                    .mono()
+                    .small()
+                    .w(190.0)
+                    .placeholder("yyyy-MM-dd HH:mm:ss");
+                if ui
+                    .button("修改")
+                    .outline()
+                    .small()
+                    .disabled(st.pending_prop_attr.is_some())
+                    .clicked()
+                {
+                    attr_request = Some((
+                        entry.path.clone(),
+                        "fileTimeAttr".to_string(),
+                        st.properties_time_input.trim().to_string(),
+                    ));
+                }
+            });
+            if st.pending_prop_attr.is_some() {
+                ui.row().items_center().gap(6).children(|ui| {
+                    ui.spinner();
+                    ui.text("正在修改文件属性...")
+                        .text_sm()
+                        .text_color(palette.text_muted);
                 });
+            }
+            components::hline(ui, palette);
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                if ui.button("复制路径").outline().small().clicked() {
+                    ui.copy_text(entry.path.clone());
+                    *copy_toast = Some("路径已复制到剪贴板");
+                }
+                ui.spacer();
+                if ui.button("关闭").primary().small().clicked() {
+                    close = true;
+                }
             });
         });
+    });
     if let Some((path, attr_type, attr)) = attr_request {
         let st = state
             .workbench_store
@@ -2888,51 +2803,46 @@ fn render_create_dialog(
     };
     let mut close = false;
     let mut confirmed = false;
-    ui.dialog(CREATE_DIALOG_KEY)
-        .title(title)
-        .children(|ui| {
-            ui.column().w(420.0).gap(6).children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<FileManagerState>(shell_id);
-                ui.text(format!("当前目录: {}", st.current_path))
+    ui.dialog(CREATE_DIALOG_KEY).title(title).children(|ui| {
+        ui.column().w(420.0).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<FileManagerState>(shell_id);
+            ui.text(format!("当前目录: {}", st.current_path))
+                .text_sm()
+                .text_color(palette.text_muted);
+            let name_resp = ui
+                .text_input(&mut st.create_name_input)
+                .w_fill()
+                .placeholder(match kind {
+                    CreateModalKind::Mkdir => "目录名称或完整路径",
+                    CreateModalKind::NewFile => "文件名称或完整路径",
+                })
+                .response();
+            if kind == CreateModalKind::NewFile {
+                ui.text("文件内容:")
                     .text_sm()
                     .text_color(palette.text_muted);
-                let name_resp = ui
-                    .text_input(&mut st.create_name_input)
-                    .w_fill()
-                    .placeholder(match kind {
-                        CreateModalKind::Mkdir => "目录名称或完整路径",
-                        CreateModalKind::NewFile => "文件名称或完整路径",
-                    })
-                    .response();
-                if kind == CreateModalKind::NewFile {
-                    ui.text("文件内容:")
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                    ui.textarea(&mut st.create_file_content)
-                        .mono()
-                        .multiline(6)
-                        .w_fill();
+                ui.textarea(&mut st.create_file_content)
+                    .mono()
+                    .multiline(6)
+                    .w_fill();
+            }
+            if kind == CreateModalKind::Mkdir && name_resp.focused() && ui.key_pressed(Key::Enter) {
+                confirmed = true;
+            }
+            components::hline(ui, palette);
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                ui.spacer();
+                if ui.button("取消").outline().small().clicked() {
+                    close = true;
                 }
-                if kind == CreateModalKind::Mkdir
-                    && name_resp.focused()
-                    && ui.key_pressed(Key::Enter)
-                {
+                if ui.button("确定").primary().small().clicked() {
                     confirmed = true;
                 }
-                components::hline(ui, palette);
-                ui.row().w_fill().items_center().gap(6).children(|ui| {
-                    ui.spacer();
-                    if ui.button("取消").outline().small().clicked() {
-                        close = true;
-                    }
-                    if ui.button("确定").primary().small().clicked() {
-                        confirmed = true;
-                    }
-                });
             });
         });
+    });
     if confirmed {
         let st = state
             .workbench_store
@@ -2992,9 +2902,7 @@ fn render_rename_dialog(
                 let st = state
                     .workbench_store
                     .get_or_default::<FileManagerState>(shell_id);
-                ui.text(format!("原路径: {old_path}"))
-                    .text_sm()
-                    .muted();
+                ui.text(format!("原路径: {old_path}")).text_sm().muted();
                 let name_resp = ui
                     .text_input(&mut st.rename_new_name)
                     .w_fill()

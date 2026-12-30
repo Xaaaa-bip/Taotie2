@@ -387,167 +387,145 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     // Bar 1: counts + filter + refresh.
     components::toolbar_strip(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<PortForwardState>(shell_id);
-                let total_count = st.forwards.len();
-                let active_count = st
-                    .forwards
-                    .iter()
-                    .filter(|f| is_active_status(&f.status))
-                    .count();
-                let active_conns: u64 = st.forwards.iter().map(|f| f.active_connections).sum();
-                let refreshing = st.pending_list.is_some();
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<PortForwardState>(shell_id);
+            let total_count = st.forwards.len();
+            let active_count = st
+                .forwards
+                .iter()
+                .filter(|f| is_active_status(&f.status))
+                .count();
+            let active_conns: u64 = st.forwards.iter().map(|f| f.active_connections).sum();
+            let refreshing = st.pending_list.is_some();
 
-                ui.row()
-                    .size(7.0, 7.0)
-                    .rounded_full()
-                    .bg(if active_count > 0 {
-                        palette.success
-                    } else {
-                        palette.text_muted
-                    });
-                let active_label = format!("活跃 {active_count}/{total_count}");
-                if active_count > 0 {
-                    ui.text(active_label)
-                        .text_sm()
-                        .font_semibold()
-                        .text_color(palette.text_primary);
+            ui.row()
+                .size(7.0, 7.0)
+                .rounded_full()
+                .bg(if active_count > 0 {
+                    palette.success
                 } else {
-                    ui.text(active_label)
-                        .text_sm()
-                        .text_color(palette.text_muted);
-                }
-                ui.text(format!("· 连接 {active_conns}"))
+                    palette.text_muted
+                });
+            let active_label = format!("活跃 {active_count}/{total_count}");
+            if active_count > 0 {
+                ui.text(active_label)
+                    .text_sm()
+                    .font_semibold()
+                    .text_color(palette.text_primary);
+            } else {
+                ui.text(active_label)
                     .text_sm()
                     .text_color(palette.text_muted);
-                ui.vertical_separator();
+            }
+            ui.text(format!("· 连接 {active_conns}"))
+                .text_sm()
+                .text_color(palette.text_muted);
+            ui.vertical_separator();
 
-                let filter_resp = ui
-                    .text_input(&mut st.filter_keyword)
-                    .w(150.0)
+            let filter_resp = ui
+                .text_input(&mut st.filter_keyword)
+                .w(150.0)
+                .small()
+                .placeholder("筛选地址 / 备注 / 错误...")
+                .response();
+            if focus_filter {
+                ui.focus(&filter_resp);
+            }
+            if filter_resp.focused() && !st.filter_keyword.is_empty() && ui.key_pressed(Key::Escape)
+            {
+                st.filter_keyword.clear();
+            }
+            if !st.filter_keyword.is_empty()
+                && ui
+                    .button("×")
+                    .ghost()
                     .small()
-                    .placeholder("筛选地址 / 备注 / 错误...")
-                    .response();
-                if focus_filter {
-                    ui.focus(&filter_resp);
-                }
-                if filter_resp.focused()
-                    && !st.filter_keyword.is_empty()
-                    && ui.key_pressed(Key::Escape)
-                {
-                    st.filter_keyword.clear();
-                }
-                if !st.filter_keyword.is_empty()
-                    && ui
-                        .button("×")
-                        .ghost()
-                        .small()
-                        .w(24.0)
-                        .tooltip("清空筛选")
-                        .clicked()
-                {
-                    st.filter_keyword.clear();
-                }
+                    .w(24.0)
+                    .tooltip("清空筛选")
+                    .clicked()
+            {
+                st.filter_keyword.clear();
+            }
 
-                ui.checkbox(&mut st.only_running, "仅运行中");
-                ui.spacer();
-                if refreshing {
-                    ui.spinner();
-                }
-                ui.checkbox(&mut st.auto_refresh, "5s 自动");
-                if ui.button("刷新").outline().small().clicked() {
-                    do_refresh = true;
-                    do_refresh_logs = true;
-                }
-            });
+            ui.checkbox(&mut st.only_running, "仅运行中");
+            ui.spacer();
+            if refreshing {
+                ui.spinner();
+            }
+            ui.checkbox(&mut st.auto_refresh, "5s 自动");
+            if ui.button("刷新").outline().small().clicked() {
+                do_refresh = true;
+                do_refresh_logs = true;
+            }
+        });
     });
 
     ui.column().h(4).w_fill();
 
     // Bar 2: create form.
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<PortForwardState>(shell_id);
-                let creating = st.pending_create.is_some();
-                let kind_opts = [
-                    ("local_forward".to_string(), "本地 L→R".to_string()),
-                    ("remote_forward".to_string(), "远端 R→L".to_string()),
-                ];
-                let mut chosen_kind = st.kind.clone();
-                if !kind_opts.iter().any(|(v, _)| *v == chosen_kind) {
-                    chosen_kind = "local_forward".to_string();
-                }
-                ui.select(&mut chosen_kind, &kind_opts)
-                    .w(96.0)
-                    .small();
-                if chosen_kind != st.kind {
-                    st.kind = chosen_kind;
-                }
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<PortForwardState>(shell_id);
+            let creating = st.pending_create.is_some();
+            let kind_opts = [
+                ("local_forward".to_string(), "本地 L→R".to_string()),
+                ("remote_forward".to_string(), "远端 R→L".to_string()),
+            ];
+            let mut chosen_kind = st.kind.clone();
+            if !kind_opts.iter().any(|(v, _)| *v == chosen_kind) {
+                chosen_kind = "local_forward".to_string();
+            }
+            ui.select(&mut chosen_kind, &kind_opts).w(96.0).small();
+            if chosen_kind != st.kind {
+                st.kind = chosen_kind;
+            }
 
-                ui.text("监听")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let listen_resp = ui
-                    .text_input(&mut st.listen_addr)
-                    .mono()
-                    .small()
-                    .w(140.0)
-                    .placeholder("127.0.0.1:18080")
-                    .response();
-                ui.text("→").text_sm().text_color(palette.text_muted);
-                ui.text("目标")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let target_resp = ui
-                    .text_input(&mut st.target_addr)
-                    .mono()
-                    .small()
-                    .w(140.0)
-                    .placeholder("127.0.0.1:8080")
-                    .response();
-                ui.text("备注")
-                    .text_sm()
-                    .text_color(palette.text_muted);
-                let remark_resp = ui
-                    .text_input(&mut st.remark)
-                    .small()
-                    .w(110.0)
-                    .placeholder("可选备注")
-                    .response();
-                if !creating
-                    && (listen_resp.submitted()
-                        || target_resp.submitted()
-                        || remark_resp.submitted())
-                {
-                    do_create = true;
-                }
-                if ui
-                    .button("添加并启动")
-                    .primary()
-                    .small()
-                    .disabled(creating)
-                    .clicked()
-                {
-                    do_create = true;
-                }
-                if creating {
-                    ui.spinner();
-                }
-            });
+            ui.text("监听").text_sm().text_color(palette.text_muted);
+            let listen_resp = ui
+                .text_input(&mut st.listen_addr)
+                .mono()
+                .small()
+                .w(140.0)
+                .placeholder("127.0.0.1:18080")
+                .response();
+            ui.text("→").text_sm().text_color(palette.text_muted);
+            ui.text("目标").text_sm().text_color(palette.text_muted);
+            let target_resp = ui
+                .text_input(&mut st.target_addr)
+                .mono()
+                .small()
+                .w(140.0)
+                .placeholder("127.0.0.1:8080")
+                .response();
+            ui.text("备注").text_sm().text_color(palette.text_muted);
+            let remark_resp = ui
+                .text_input(&mut st.remark)
+                .small()
+                .w(110.0)
+                .placeholder("可选备注")
+                .response();
+            if !creating
+                && (listen_resp.submitted() || target_resp.submitted() || remark_resp.submitted())
+            {
+                do_create = true;
+            }
+            if ui
+                .button("添加并启动")
+                .primary()
+                .small()
+                .disabled(creating)
+                .clicked()
+            {
+                do_create = true;
+            }
+            if creating {
+                ui.spinner();
+            }
+        });
     });
 
     // Error banner.
@@ -604,9 +582,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         .truncate()
                         .w_fill()
                         .tooltip(confirm_summary.clone());
-                    ui.text("Esc 取消")
-                        .text_sm()
-                        .text_color(palette.text_muted);
+                    ui.text("Esc 取消").text_sm().text_color(palette.text_muted);
                     if ui.button("取消").outline().small().clicked() {
                         cancel_confirm = true;
                     }
@@ -663,8 +639,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
     } else {
         metrics::SUB_BAR_H + 2.0
     };
-    let table_pane_h = (win_h - 62.0 - 30.0 - 30.0 - 4.0 - reserved_log_h - 12.0)
-        .max(120.0);
+    let table_pane_h = (win_h - 62.0 - 30.0 - 30.0 - 4.0 - reserved_log_h - 12.0).max(120.0);
 
     let mut selected_row: Option<usize> = selected_id
         .as_deref()
@@ -792,10 +767,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                         ui.text(st_label)
                             .text_sm()
                             .text_color(txt_c)
-                            .tooltip(format!(
-                                "状态: {}\n创建时间: {created_str}",
-                                item.status
-                            ));
+                            .tooltip(format!("状态: {}\n创建时间: {created_str}", item.status));
                     });
                 });
                 let traffic_str = format!(
@@ -825,9 +797,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 let (note, is_err) = note_text(item);
                 row.cell(|ui| {
                     if note.is_empty() {
-                        ui.text("—")
-                            .text_sm()
-                            .text_color(palette.text_disabled);
+                        ui.text("—").text_sm().text_color(palette.text_disabled);
                     } else {
                         let tip = if is_err && !item.remark.is_empty() {
                             format!("错误: {note}\n备注: {}", item.remark)
@@ -910,7 +880,11 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
             }
         }
 
-        if selected_row != selected_id.as_deref().and_then(|id| visible_rows.iter().position(|r| r.id == id)) {
+        if selected_row
+            != selected_id
+                .as_deref()
+                .and_then(|id| visible_rows.iter().position(|r| r.id == id))
+        {
             if let Some(i) = selected_row {
                 if let Some(item) = visible_rows.get(i) {
                     next_selected = Some(item.id.clone());

@@ -1405,7 +1405,10 @@ impl DesktopAppState {
         if !self.tabs[idx].closable {
             return;
         }
-        let was_tasks = matches!(&self.tabs[idx].kind, WorkspaceTabKind::Page(PageKind::Tasks));
+        let was_tasks = matches!(
+            &self.tabs[idx].kind,
+            WorkspaceTabKind::Page(PageKind::Tasks)
+        );
         self.tabs.remove(idx);
         if was_tasks {
             self.tasks_drawer_open = false;

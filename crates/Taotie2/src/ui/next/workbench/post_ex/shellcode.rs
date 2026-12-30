@@ -53,10 +53,7 @@ pub fn detect_shellcode_input_kind(bytes: &[u8]) -> &'static str {
     }
     if bytes.len() >= 64 && bytes[0] == b'M' && bytes[1] == b'Z' {
         if let Some(lfanew) = le32_le(bytes, 0x3c).map(|v| v as usize) {
-            if lfanew > 0
-                && lfanew + 26 <= bytes.len()
-                && &bytes[lfanew..lfanew + 4] == b"PE\0\0"
-            {
+            if lfanew > 0 && lfanew + 26 <= bytes.len() && &bytes[lfanew..lfanew + 4] == b"PE\0\0" {
                 let magic = le16_le(bytes, lfanew + 24).unwrap_or(0);
                 let dd = if magic == 0x20b {
                     Some(lfanew + 24 + 112)
@@ -584,51 +581,46 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
             }
             _ => "pid 模式必须填写大于 0 的目标进程 PID",
         };
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                for &(key, label) in SHELLCODE_SUBTABS {
-                    let active = st.sub_tab == key;
-                    let btn = if active {
-                        ui.button(label).small().primary()
-                    } else {
-                        ui.button(label).small().ghost()
-                    };
-                    if btn.clicked() {
-                        st.sub_tab = key.to_string();
-                    }
-                }
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            for &(key, label) in SHELLCODE_SUBTABS {
+                let active = st.sub_tab == key;
+                let btn = if active {
+                    ui.button(label).small().primary()
                 } else {
-                    if ui
-                        .button("执行 (Run)")
-                        .primary()
-                        .small()
-                        .disabled(!can_run)
-                        .tooltip(disabled_tip)
-                        .clicked()
-                    {
-                        run_sc = true;
-                    }
-                    if ui
-                        .button("加载 (Load)")
-                        .outline()
-                        .small()
-                        .tooltip("加载 shellcode 模块并检查 JNI 支持")
-                        .clicked()
-                    {
-                        do_load = true;
-                    }
+                    ui.button(label).small().ghost()
+                };
+                if btn.clicked() {
+                    st.sub_tab = key.to_string();
                 }
-            });
+            }
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
+                }
+                ui.spinner().size(12);
+            } else {
+                if ui
+                    .button("执行 (Run)")
+                    .primary()
+                    .small()
+                    .disabled(!can_run)
+                    .tooltip(disabled_tip)
+                    .clicked()
+                {
+                    run_sc = true;
+                }
+                if ui
+                    .button("加载 (Load)")
+                    .outline()
+                    .small()
+                    .tooltip("加载 shellcode 模块并检查 JNI 支持")
+                    .clicked()
+                {
+                    do_load = true;
+                }
+            }
+        });
     });
     if hotkey {
         let can_run = {
@@ -682,7 +674,8 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                         if ui.button("选择文件").outline().small().clicked() {
                             ui.show_file_dialog(
                                 SC_PE_DIALOG,
-                                FileDialog::open_file().filter("PE Executable", &["exe", "dll", "bin"]),
+                                FileDialog::open_file()
+                                    .filter("PE Executable", &["exe", "dll", "bin"]),
                             );
                         }
                         if st.pe_path.trim().is_empty() {
@@ -690,7 +683,11 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                         } else if let Some((label, tone)) = cached_file_badge(ui, &st.pe_path) {
                             components::status_badge(ui, &label, tone);
                         }
-                        components::status_badge(ui, format!("Arch:{arch_label}"), BadgeTone::Neutral);
+                        components::status_badge(
+                            ui,
+                            format!("Arch:{arch_label}"),
+                            BadgeTone::Neutral,
+                        );
                     });
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         form_label(ui, &palette, "执行方式:");
@@ -751,7 +748,12 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                 plugin_form_strip(ui, &palette, |ui| {
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         form_label(ui, &palette, ".NET 可执行程序集路径(可拖拽):");
-                        form_input(ui, &mut st.assembly_path, 360.0, "本地 .NET 程序集路径，可直接拖入");
+                        form_input(
+                            ui,
+                            &mut st.assembly_path,
+                            360.0,
+                            "本地 .NET 程序集路径，可直接拖入",
+                        );
                         if ui.button("选择文件").outline().small().clicked() {
                             ui.show_file_dialog(
                                 SC_ASSEMBLY_DIALOG,
@@ -760,10 +762,15 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                         }
                         if st.assembly_path.trim().is_empty() {
                             components::status_badge(ui, "未选择文件", BadgeTone::Neutral);
-                        } else if let Some((label, tone)) = cached_file_badge(ui, &st.assembly_path) {
+                        } else if let Some((label, tone)) = cached_file_badge(ui, &st.assembly_path)
+                        {
                             components::status_badge(ui, &label, tone);
                         }
-                        components::status_badge(ui, format!("Arch:{arch_label}"), BadgeTone::Neutral);
+                        components::status_badge(
+                            ui,
+                            format!("Arch:{arch_label}"),
+                            BadgeTone::Neutral,
+                        );
                     });
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         form_label(ui, &palette, "注入进程文件:");
@@ -796,7 +803,12 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                     ui.row().w_fill().items_center().gap(6).children(|ui| {
                         form_label(ui, &palette, "注入进程文件:");
                         if st.mode == "spawn" {
-                            form_input(ui, &mut st.excute_file, 320.0, DEFAULT_SHELLCODE_SPAWN_FILE);
+                            form_input(
+                                ui,
+                                &mut st.excute_file,
+                                320.0,
+                                DEFAULT_SHELLCODE_SPAWN_FILE,
+                            );
                         } else {
                             let mut disabled = st.excute_file.clone();
                             ui.text_input(&mut disabled)
@@ -811,7 +823,11 @@ pub fn render_shellcode(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppS
                             .map(|m| ((*m).to_string(), (*m).to_string()))
                             .collect();
                         ui.select(&mut st.mode, &opts).w(96.0).small();
-                        components::status_badge(ui, format!("Arch:{arch_label}"), BadgeTone::Neutral);
+                        components::status_badge(
+                            ui,
+                            format!("Arch:{arch_label}"),
+                            BadgeTone::Neutral,
+                        );
                         form_label(ui, &palette, "readWait(ms):");
                         ui.number_input(&mut st.read_wait_ms, 0..=MAX_SHELLCODE_WAIT_MS)
                             .w(90.0)

@@ -707,9 +707,7 @@ fn render_summary_strip(
         .px(10)
         .children(|ui| {
             ui.row().fill().items_center().children(|ui| {
-                ui.text(left_text)
-                    .text_sm()
-                    .text_color(palette.text_muted);
+                ui.text(left_text).text_sm().text_color(palette.text_muted);
                 ui.spacer();
                 if let Some(right) = right_text {
                     ui.text(right)
@@ -859,241 +857,218 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
 
     // Single compound toolbar: sub-mode tabs + active-mode parameters.
     workbench_toolbar(ui, &palette, |ui| {
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                let st = state
-                    .workbench_store
-                    .get_or_default::<NetworkState>(shell_id);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            let st = state
+                .workbench_store
+                .get_or_default::<NetworkState>(shell_id);
 
-                for (mode, label) in [
-                    (NetSubMode::Netstat, "网络连接"),
-                    (NetSubMode::PortScan, "端口扫描"),
-                    (NetSubMode::TcpProbe, "端口探测"),
-                ] {
-                    let active = st.sub_mode == mode;
-                    let btn = ui.button(label).small();
-                    let btn = if active { btn.primary() } else { btn.ghost() };
-                    if btn.clicked() {
-                        st.sub_mode = mode;
+            for (mode, label) in [
+                (NetSubMode::Netstat, "网络连接"),
+                (NetSubMode::PortScan, "端口扫描"),
+                (NetSubMode::TcpProbe, "端口探测"),
+            ] {
+                let active = st.sub_mode == mode;
+                let btn = ui.button(label).small();
+                let btn = if active { btn.primary() } else { btn.ghost() };
+                if btn.clicked() {
+                    st.sub_mode = mode;
+                }
+            }
+            ui.vertical_separator();
+
+            match st.sub_mode {
+                NetSubMode::Netstat => {
+                    let loading = st.pending_netstat.is_some();
+                    ui.text("协议:").text_sm().text_color(palette.text_muted);
+                    for (proto, label) in [
+                        (NetProtoFilter::All, "ALL"),
+                        (NetProtoFilter::Tcp, "TCP"),
+                        (NetProtoFilter::Udp, "UDP"),
+                    ] {
+                        let active = st.netstat_proto == proto;
+                        let btn = ui.button(label).small();
+                        let btn = if active { btn.primary() } else { btn.ghost() };
+                        if btn.clicked() {
+                            st.netstat_proto = proto;
+                        }
+                    }
+                    ui.vertical_separator();
+                    ui.text("状态:").text_sm().text_color(palette.text_muted);
+                    for (state_filter, label) in [
+                        (NetStateFilter::All, "ALL"),
+                        (NetStateFilter::Listen, "LISTEN"),
+                        (NetStateFilter::Estab, "ESTAB"),
+                    ] {
+                        let active = st.netstat_state == state_filter;
+                        let btn = ui.button(label).small();
+                        let btn = if active { btn.primary() } else { btn.ghost() };
+                        if btn.clicked() {
+                            st.netstat_state = state_filter;
+                        }
+                    }
+                    ui.vertical_separator();
+                    let search_resp = ui
+                        .text_input(&mut st.netstat_filter)
+                        .w(150.0)
+                        .small()
+                        .placeholder("筛选 (Ctrl+F)")
+                        .response();
+                    if focus_netstat_search {
+                        ui.focus(&search_resp);
+                    }
+                    if search_resp.focused()
+                        && ui.key_pressed(Key::Escape)
+                        && !st.netstat_filter.is_empty()
+                    {
+                        st.netstat_filter.clear();
+                    }
+                    if !st.netstat_filter.is_empty()
+                        && ui
+                            .button("×")
+                            .ghost()
+                            .small()
+                            .w(24.0)
+                            .tooltip("清除过滤")
+                            .clicked()
+                    {
+                        st.netstat_filter.clear();
+                    }
+                    ui.checkbox(&mut st.raw_netstat, "原始输出")
+                        .tooltip("切换原始 netstat 文本视图");
+
+                    let has_netstat = !st.netstat_text.trim().is_empty();
+                    ui.spacer();
+                    if loading {
+                        ui.spinner();
+                        if ui.button("取消").outline().small().clicked() {
+                            cancel_netstat = true;
+                        }
+                    }
+                    if ui
+                        .button("复制 TSV")
+                        .outline()
+                        .small()
+                        .disabled(!has_netstat)
+                        .clicked()
+                    {
+                        copy_tsv_req = true;
+                    }
+                    if ui
+                        .button("刷新")
+                        .primary()
+                        .small()
+                        .disabled(loading)
+                        .clicked()
+                    {
+                        do_netstat = true;
                     }
                 }
-                ui.vertical_separator();
-
-                match st.sub_mode {
-                    NetSubMode::Netstat => {
-                        let loading = st.pending_netstat.is_some();
-                        ui.text("协议:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        for (proto, label) in [
-                            (NetProtoFilter::All, "ALL"),
-                            (NetProtoFilter::Tcp, "TCP"),
-                            (NetProtoFilter::Udp, "UDP"),
-                        ] {
-                            let active = st.netstat_proto == proto;
-                            let btn = ui.button(label).small();
-                            let btn = if active { btn.primary() } else { btn.ghost() };
-                            if btn.clicked() {
-                                st.netstat_proto = proto;
-                            }
-                        }
-                        ui.vertical_separator();
-                        ui.text("状态:")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        for (state_filter, label) in [
-                            (NetStateFilter::All, "ALL"),
-                            (NetStateFilter::Listen, "LISTEN"),
-                            (NetStateFilter::Estab, "ESTAB"),
-                        ] {
-                            let active = st.netstat_state == state_filter;
-                            let btn = ui.button(label).small();
-                            let btn = if active { btn.primary() } else { btn.ghost() };
-                            if btn.clicked() {
-                                st.netstat_state = state_filter;
-                            }
-                        }
-                        ui.vertical_separator();
-                        let search_resp = ui
-                            .text_input(&mut st.netstat_filter)
-                            .w(150.0)
-                            .small()
-                            .placeholder("筛选 (Ctrl+F)")
-                            .response();
-                        if focus_netstat_search {
-                            ui.focus(&search_resp);
-                        }
-                        if search_resp.focused()
-                            && ui.key_pressed(Key::Escape)
-                            && !st.netstat_filter.is_empty()
-                        {
-                            st.netstat_filter.clear();
-                        }
-                        if !st.netstat_filter.is_empty()
-                            && ui
-                                .button("×")
-                                .ghost()
-                                .small()
-                                .w(24.0)
-                                .tooltip("清除过滤")
-                                .clicked()
-                        {
-                            st.netstat_filter.clear();
-                        }
-                        ui.checkbox(&mut st.raw_netstat, "原始输出")
-                            .tooltip("切换原始 netstat 文本视图");
-
-                        let has_netstat = !st.netstat_text.trim().is_empty();
-                        ui.spacer();
-                        if loading {
-                            ui.spinner();
-                            if ui.button("取消").outline().small().clicked() {
-                                cancel_netstat = true;
-                            }
-                        }
-                        if ui
-                            .button("复制 TSV")
-                            .outline()
-                            .small()
-                            .disabled(!has_netstat)
-                            .clicked()
-                        {
-                            copy_tsv_req = true;
-                        }
-                        if ui
-                            .button("刷新")
-                            .primary()
-                            .small()
-                            .disabled(loading)
-                            .clicked()
-                        {
-                            do_netstat = true;
-                        }
-                    }
-                    NetSubMode::PortScan => {
-                        let loading = st.pending_scan.is_some();
-                        ui.text("主机")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        let host_resp = ui
-                            .text_input(&mut st.scan_host)
-                            .small()
-                            .w(108.0)
-                            .placeholder("127.0.0.1")
-                            .response();
-                        ui.text("端口")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        let ports_resp = ui
-                            .text_input(&mut st.scan_ports)
-                            .small()
-                            .w(138.0)
-                            .placeholder("80,443,8000-8010")
-                            .response();
-                        let preset_resp = ui.button("预设 ▼").outline().small().response();
-                        ui.popover(&preset_resp).children(|ui| {
-                            ui.column().w(220.0).gap(2).children(|ui| {
-                                for &(label, ports) in PORT_SCAN_PRESETS {
-                                    let selected = st.scan_ports.trim() == ports;
-                                    if ui.menu_item(label).checked(selected).clicked() {
-                                        st.scan_ports = ports.to_string();
-                                    }
+                NetSubMode::PortScan => {
+                    let loading = st.pending_scan.is_some();
+                    ui.text("主机").text_sm().text_color(palette.text_muted);
+                    let host_resp = ui
+                        .text_input(&mut st.scan_host)
+                        .small()
+                        .w(108.0)
+                        .placeholder("127.0.0.1")
+                        .response();
+                    ui.text("端口").text_sm().text_color(palette.text_muted);
+                    let ports_resp = ui
+                        .text_input(&mut st.scan_ports)
+                        .small()
+                        .w(138.0)
+                        .placeholder("80,443,8000-8010")
+                        .response();
+                    let preset_resp = ui.button("预设 ▼").outline().small().response();
+                    ui.popover(&preset_resp).children(|ui| {
+                        ui.column().w(220.0).gap(2).children(|ui| {
+                            for &(label, ports) in PORT_SCAN_PRESETS {
+                                let selected = st.scan_ports.trim() == ports;
+                                if ui.menu_item(label).checked(selected).clicked() {
+                                    st.scan_ports = ports.to_string();
                                 }
-                            });
-                        });
-                        ui.number_input(&mut st.scan_timeout_ms, 50..=10_000)
-                            .step(50)
-                            .w(96.0);
-                        ui.text("ms")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        let only_btn = ui.button("仅开放").small();
-                        let only_btn = if st.scan_only_open {
-                            only_btn.primary()
-                        } else {
-                            only_btn.ghost()
-                        };
-                        if only_btn.tooltip("仅显示开放端口").clicked() {
-                            st.scan_only_open = !st.scan_only_open;
-                        }
-                        ui.checkbox(&mut st.scan_raw_view, "原始输出")
-                            .tooltip("切换原始 JSON 结果视图");
-
-                        let can_scan = !loading
-                            && !st.scan_host.trim().is_empty()
-                            && !st.scan_ports.trim().is_empty();
-                        if can_scan && (host_resp.submitted() || ports_resp.submitted()) {
-                            do_scan = true;
-                        }
-                        ui.spacer();
-                        if loading {
-                            ui.spinner();
-                            if ui.button("取消").outline().small().clicked() {
-                                cancel_scan = true;
                             }
-                        }
-                        if ui
-                            .button("开始扫描")
-                            .primary()
-                            .small()
-                            .disabled(!can_scan)
-                            .clicked()
-                        {
-                            do_scan = true;
+                        });
+                    });
+                    ui.number_input(&mut st.scan_timeout_ms, 50..=10_000)
+                        .step(50)
+                        .w(96.0);
+                    ui.text("ms").text_sm().text_color(palette.text_muted);
+                    let only_btn = ui.button("仅开放").small();
+                    let only_btn = if st.scan_only_open {
+                        only_btn.primary()
+                    } else {
+                        only_btn.ghost()
+                    };
+                    if only_btn.tooltip("仅显示开放端口").clicked() {
+                        st.scan_only_open = !st.scan_only_open;
+                    }
+                    ui.checkbox(&mut st.scan_raw_view, "原始输出")
+                        .tooltip("切换原始 JSON 结果视图");
+
+                    let can_scan = !loading
+                        && !st.scan_host.trim().is_empty()
+                        && !st.scan_ports.trim().is_empty();
+                    if can_scan && (host_resp.submitted() || ports_resp.submitted()) {
+                        do_scan = true;
+                    }
+                    ui.spacer();
+                    if loading {
+                        ui.spinner();
+                        if ui.button("取消").outline().small().clicked() {
+                            cancel_scan = true;
                         }
                     }
-                    NetSubMode::TcpProbe => {
-                        let loading = st.pending_probe.is_some();
-                        ui.text("主机")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        let host_resp = ui
-                            .text_input(&mut st.probe_host)
-                            .small()
-                            .w(164.0)
-                            .placeholder("127.0.0.1")
-                            .response();
-                        ui.text("端口")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.number_input(&mut st.probe_port, 1..=65535).w(80.0);
-                        ui.text("超时")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                        ui.number_input(&mut st.probe_timeout_ms, 100..=30_000)
-                            .step(100)
-                            .w(96.0);
-                        ui.text("ms")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-
-                        let can_probe = !loading && !st.probe_host.trim().is_empty();
-                        if can_probe && host_resp.submitted() {
-                            do_probe = true;
-                        }
-                        ui.spacer();
-                        if loading {
-                            ui.spinner();
-                            if ui.button("取消").outline().small().clicked() {
-                                cancel_probe = true;
-                            }
-                        }
-                        if ui
-                            .button("探测端口")
-                            .primary()
-                            .small()
-                            .disabled(!can_probe)
-                            .clicked()
-                        {
-                            do_probe = true;
-                        }
+                    if ui
+                        .button("开始扫描")
+                        .primary()
+                        .small()
+                        .disabled(!can_scan)
+                        .clicked()
+                    {
+                        do_scan = true;
                     }
                 }
-            });
+                NetSubMode::TcpProbe => {
+                    let loading = st.pending_probe.is_some();
+                    ui.text("主机").text_sm().text_color(palette.text_muted);
+                    let host_resp = ui
+                        .text_input(&mut st.probe_host)
+                        .small()
+                        .w(164.0)
+                        .placeholder("127.0.0.1")
+                        .response();
+                    ui.text("端口").text_sm().text_color(palette.text_muted);
+                    ui.number_input(&mut st.probe_port, 1..=65535).w(80.0);
+                    ui.text("超时").text_sm().text_color(palette.text_muted);
+                    ui.number_input(&mut st.probe_timeout_ms, 100..=30_000)
+                        .step(100)
+                        .w(96.0);
+                    ui.text("ms").text_sm().text_color(palette.text_muted);
+
+                    let can_probe = !loading && !st.probe_host.trim().is_empty();
+                    if can_probe && host_resp.submitted() {
+                        do_probe = true;
+                    }
+                    ui.spacer();
+                    if loading {
+                        ui.spinner();
+                        if ui.button("取消").outline().small().clicked() {
+                            cancel_probe = true;
+                        }
+                    }
+                    if ui
+                        .button("探测端口")
+                        .primary()
+                        .small()
+                        .disabled(!can_probe)
+                        .clicked()
+                    {
+                        do_probe = true;
+                    }
+                }
+            }
+        });
     });
 
     if cancel_netstat {
@@ -1287,12 +1262,18 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
             let mut sort_update: Option<(NetstatSortCol, bool)> = None;
             if raw_text.trim().is_empty() {
                 if loading_now {
-                    ui.row().w_fill().items_center().gap(8).px(16).py(18).children(|ui| {
-                        ui.spinner();
-                        ui.text("正在采集远端网络连接...")
-                            .text_sm()
-                            .text_color(palette.text_muted);
-                    });
+                    ui.row()
+                        .w_fill()
+                        .items_center()
+                        .gap(8)
+                        .px(16)
+                        .py(18)
+                        .children(|ui| {
+                            ui.spinner();
+                            ui.text("正在采集远端网络连接...")
+                                .text_sm()
+                                .text_color(palette.text_muted);
+                        });
                 } else {
                     wb_empty_table_hint(
                         ui,
@@ -1393,10 +1374,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                                 2 => NetstatSortCol::Remote,
                                 _ => NetstatSortCol::State,
                             };
-                            sort_update = Some((
-                                col,
-                                s.direction == SortDirection::Ascending,
-                            ));
+                            sort_update = Some((col, s.direction == SortDirection::Ascending));
                         }
                     }
                     if selected_row != selected_state {
@@ -1591,12 +1569,18 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                 let mut copy_req: Option<String> = None;
                 if visible_rows.is_empty() {
                     if loading_now {
-                        ui.row().w_fill().items_center().gap(8).px(16).py(18).children(|ui| {
-                            ui.spinner();
-                            ui.text("正在执行远端端口扫描...")
-                                .text_sm()
-                                .text_color(palette.text_muted);
-                        });
+                        ui.row()
+                            .w_fill()
+                            .items_center()
+                            .gap(8)
+                            .px(16)
+                            .py(18)
+                            .children(|ui| {
+                                ui.spinner();
+                                ui.text("正在执行远端端口扫描...")
+                                    .text_sm()
+                                    .text_color(palette.text_muted);
+                            });
                     } else if parsed_scan_rows.is_empty() {
                         wb_empty_table_hint(
                             ui,
@@ -1665,18 +1649,14 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                                         .description(ep_str.as_str())
                                         .clicked()
                                     {
-                                        probe_prefill_req =
-                                            Some((resolved_host.clone(), r.port));
+                                        probe_prefill_req = Some((resolved_host.clone(), r.port));
                                     }
                                     if ui
                                         .menu_item("一键转发此端口")
-                                        .description(format!(
-                                            "预填目标 {ep_str} 并切换到端口转发"
-                                        ))
+                                        .description(format!("预填目标 {ep_str} 并切换到端口转发"))
                                         .clicked()
                                     {
-                                        forward_prefill_req =
-                                            Some((resolved_host.clone(), r.port));
+                                        forward_prefill_req = Some((resolved_host.clone(), r.port));
                                     }
                                 });
                                 ui.text(resolved_host.as_str())
@@ -1719,10 +1699,7 @@ pub fn render(ui: &mut Ui<'_>, shell_id: &str, state: &mut DesktopAppState) {
                                 2 => PortScanSortCol::Status,
                                 _ => PortScanSortCol::Service,
                             };
-                            sort_update = Some((
-                                col,
-                                s.direction == SortDirection::Ascending,
-                            ));
+                            sort_update = Some((col, s.direction == SortDirection::Ascending));
                         }
                     }
                     if selected_row != selected_state {

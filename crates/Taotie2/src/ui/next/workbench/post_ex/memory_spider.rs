@@ -129,38 +129,33 @@ pub fn render_memory_spider(ui: &mut Ui<'_>, shell_id: &str, state: &mut Desktop
             .workbench_store
             .get_or_default::<MemorySpiderState>(shell_id);
         let loading = st.pending.is_some();
-        ui.row()
-            .fill()
-            .items_center()
-            .px(10)
-            .gap(6)
-            .children(|ui| {
-                ui.text("memoryspider · 内存凭据扫描")
-                    .mono()
-                    .text_sm()
-                    .text_color(palette.text_primary);
-                components::status_badge(
-                    ui,
-                    memory_spider_mode_label(&st.scope, is_dotnet),
-                    BadgeTone::Accent,
-                );
-                ui.spacer();
-                if loading {
-                    if ui.button("取消").outline().small().clicked() {
-                        do_cancel = true;
-                    }
-                    ui.spinner().size(12);
+        ui.row().fill().items_center().px(10).gap(6).children(|ui| {
+            ui.text("memoryspider · 内存凭据扫描")
+                .mono()
+                .text_sm()
+                .text_color(palette.text_primary);
+            components::status_badge(
+                ui,
+                memory_spider_mode_label(&st.scope, is_dotnet),
+                BadgeTone::Accent,
+            );
+            ui.spacer();
+            if loading {
+                if ui.button("取消").outline().small().clicked() {
+                    do_cancel = true;
                 }
-                if ui
-                    .button("开始扫描 (Ctrl+Enter)")
-                    .primary()
-                    .small()
-                    .disabled(loading)
-                    .clicked()
-                {
-                    do_run = true;
-                }
-            });
+                ui.spinner().size(12);
+            }
+            if ui
+                .button("开始扫描 (Ctrl+Enter)")
+                .primary()
+                .small()
+                .disabled(loading)
+                .clicked()
+            {
+                do_run = true;
+            }
+        });
     });
     if hotkey && !do_cancel {
         let loading = state
