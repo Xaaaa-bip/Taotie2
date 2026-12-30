@@ -103,6 +103,27 @@ public class FileMan {
         return out;
     }
 
+    /** Java 6+ File flag lookup via reflection so the module also runs on Java 5 OJVMs. */
+    private static boolean fileFlag(File f, String method, boolean fallback) {
+        try {
+            Object v = File.class.getMethod(method, new Class[0]).invoke(f, new Object[0]);
+            return v instanceof Boolean ? ((Boolean) v).booleanValue() : fallback;
+        } catch (Throwable ignore) {
+            return fallback;
+        }
+    }
+
+    /** Java 6+ File.setReadable/setWritable/setExecutable via reflection (Java 5 safe). */
+    private static boolean setFileFlag(File f, String method, boolean value) {
+        try {
+            Object v = File.class.getMethod(method, new Class[] { Boolean.TYPE })
+                    .invoke(f, new Object[] { Boolean.valueOf(value) });
+            return v instanceof Boolean ? ((Boolean) v).booleanValue() : false;
+        } catch (Throwable ignore) {
+            return false;
+        }
+    }
+
     private static String permissionString(File f) {
         StringBuilder sb = new StringBuilder();
         if (f.canRead()) {
@@ -111,11 +132,8 @@ public class FileMan {
         if (f.canWrite()) {
             sb.append('W');
         }
-        try {
-            if (f.canExecute()) {
-                sb.append('X');
-            }
-        } catch (Throwable ignore) {
+        if (fileFlag(f, "canExecute", false)) {
+            sb.append('X');
         }
         return sb.length() == 0 ? "F" : sb.toString();
     }
@@ -135,7 +153,7 @@ public class FileMan {
         out.put("permission", permissionString(f));
         out.put("readable", Boolean.valueOf(f.canRead()));
         out.put("writable", Boolean.valueOf(f.canWrite()));
-        out.put("executable", Boolean.valueOf(f.canExecute()));
+        out.put("executable", Boolean.valueOf(fileFlag(f, "canExecute", false)));
         return out;
     }
 
@@ -164,28 +182,16 @@ public class FileMan {
         if ("fileBasicAttr".equalsIgnoreCase(type) || "basic".equalsIgnoreCase(type) || "permission".equalsIgnoreCase(type)) {
             String upper = attr.toUpperCase();
             if (upper.indexOf('R') >= 0) {
-                try {
-                    f.setReadable(true);
-                } catch (Throwable ignore) {
-                }
+                setFileFlag(f, "setReadable", true);
             }
             if (upper.indexOf('W') >= 0) {
-                try {
-                    f.setWritable(true);
-                } catch (Throwable ignore) {
-                }
+                setFileFlag(f, "setWritable", true);
             }
             if (upper.indexOf('X') >= 0) {
-                try {
-                    f.setExecutable(true);
-                } catch (Throwable ignore) {
-                }
+                setFileFlag(f, "setExecutable", true);
             }
             if (upper.indexOf('W') < 0) {
-                try {
-                    f.setWritable(false);
-                } catch (Throwable ignore) {
-                }
+                setFileFlag(f, "setWritable", false);
             }
             ok = true;
         } else if ("fileTimeAttr".equalsIgnoreCase(type) || "time".equalsIgnoreCase(type) || "mtime".equalsIgnoreCase(type)) {

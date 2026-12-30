@@ -3,8 +3,8 @@
 use egui::{Align, CornerRadius, Frame, Layout, Margin, Rect, RichText, Stroke, Vec2};
 
 use crate::ui::components::{
-    icon_button, icon_text_button, secondary_button, target_status_dot,
-    truncate_middle, vline, IconKind,
+    icon_button, icon_text_button, secondary_button, target_status_dot, truncate_middle, vline,
+    IconKind,
 };
 use crate::ui::state::{
     DesktopAppState, TargetConnState, TasksDrawerTab, ToolWindowKind, UiEvent, WorkbenchTab,
@@ -604,7 +604,7 @@ pub fn render(ctx: &egui::Context, state: &mut DesktopAppState) {
                                 state.emit_event(UiEvent::OpenCreateShellModal);
                                 ui.close_menu();
                             }
-                            if ui.button("数据库 Shell (SQL Server)...").clicked() {
+                            if ui.button("数据库 Shell...").clicked() {
                                 state.emit_event(UiEvent::OpenCreateDatabaseShellModal);
                                 ui.close_menu();
                             }

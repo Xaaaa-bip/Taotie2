@@ -1643,11 +1643,7 @@ fn render_generator_params(
                 .width(field_w)
                 .show_ui(ui, |ui| {
                     for name in &profiles {
-                        ui.selectable_value(
-                            &mut page.selected_c2_profile,
-                            name.clone(),
-                            name,
-                        );
+                        ui.selectable_value(&mut page.selected_c2_profile, name.clone(), name);
                     }
                 });
             if page.selected_c2_profile != prev_profile {
@@ -2957,10 +2953,7 @@ mod tests {
             ],
         };
         assert_eq!(
-            available_c2_profiles(
-                Some(&cat),
-                SELF_DEVELOPED_NODEJS_TEMPLATE
-            ),
+            available_c2_profiles(Some(&cat), SELF_DEVELOPED_NODEJS_TEMPLATE),
             vec!["default_json", "biz_oa_attachment_upload"]
         );
         assert_eq!(

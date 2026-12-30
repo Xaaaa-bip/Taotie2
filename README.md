@@ -14,6 +14,7 @@
   - .NET Framework：`ASPX / ASHX / ASMX / SOAP` 动态加载器，`Kx7Qm` 核心与按需模块（`relay_core.dll` + `relay_m_*.dll`）。
   - .NET Core：`cshtml`（ASP.NET Core Razor）载荷与 `relay_core.dll` + 23 个按需 `relay_m_*.dll` 模块。
   - SQL Server 数据库 Shell：通过 SQL Server CLR 将 .NET 运行时承载在数据库进程内，直接以数据库连接作为载荷通道（`jdbc:sqlserver://host:port;databaseName=库名`，数据库用户名填入连接密码、数据库密码填入通信密钥）；自动注册 CLR 加载器/运行时/按需模块程序集并调用 `WSN_DB_CALL` 分发 WSNP 请求，命令/文件/进程等操作以 SQL Server 服务账号权限运行；需要 `sa`/sysadmin 以启用 CLR 与数据库 `TRUSTWORTHY`。目标菜单「新建数据库 Shell...」可直接创建。
+  - Oracle 数据库 Shell：通过 Oracle JVM（OJVM）Java 存储过程将 Java 运行时承载在数据库进程内，直接以数据库连接作为载荷通道（`jdbc:oracle:thin:@host:port:SID` 或 `jdbc:oracle:thin:@//host:port/service`）；客户端优先使用官方纯 Rust Thin 驱动（`oracledb` crate，Oracle 12c+ 免 Oracle Client/免 Java），旧版本（10g/11g）自动回退到内嵌 Java JDBC 桥接（`ojdbc5.jar`，仅需本机 `java`，同样免 Oracle Client）；首次连接自动授予 `JAVASYSPRIV`/Java 权限、安装 `WsOracleDbShell` Java Source 与 `WSN_DB_CALL(BLOB)` 函数，并复用现有 Java 运行时与按需模块分发 WSNP 请求；命令/文件/进程/终端等操作以 Oracle 服务账号权限运行。数据库内核加载器与 Java 运行时按 Java 5 字节码/API 编译（`java.sql.Blob` 原地读写、无 MethodHandle/反射分发），兼容 OJVM Java 5+（Oracle 10g R2 / 11g / 12c / 19c / 21c）。
   - Node.js：单文件 CommonJS `.js` 载荷（独立 `node payload.js` 启动 HTTP 服务，或 `require` 挂载到 Express / 原生 `http` 路由），核心载荷仅包含协议分发与信道解析，加密链实现按所选流量模板实际使用的步骤生成（不使用的链步骤不会写入，简单 xor 载荷约 14KB）；8 个基础模块（`info / cmdexec / filemanager / taskmanager / interactive_shell / portscan / database / zip`）由驱动按需下发并动态加载（首次调用或目标 Node 进程重启后自动重发）；支持常见加密链组合（`xor / rc4 / base64 / hex / url / gzip / json / form / aes128 / aes256`）；SQLite 使用 Node 内置 `node:sqlite` 或 `sqlite3` CLI，MySQL / PostgreSQL / MSSQL / Oracle 使用目标端可选的 `mysql2` / `pg` / `mssql` / `oracledb` 驱动；不含后渗透模块。
   - 统一的操作模型：基础信息、命令执行、交互终端、文件管理、数据库、网络与隧道、代码执行、内存马、后渗透等。
 - **流量加密与 C2Profile**
@@ -73,7 +74,13 @@ Genshin Impact/
 ## 环境要求
 
 - 支持 Windows、macOS、Linux 构建和运行客户端 / CLI（核心驱动的目标端运行时另行生成对应平台载荷）。
-- Rust stable 工具链（edition 2021）；桌面端依赖 `eframe` / `egui 0.31`。
+- Rust 工具链 **1.89 及以上**（Oracle 驱动 `oracledb 26.0.0-beta.7` 使用 edition 2024，要求 rustc ≥ 1.89；建议使用当前 stable，实测 1.100.1）。桌面端依赖 `eframe` / `egui 0.31`。
+- C 编译器与 CMake：`oracledb` 依赖 `rustls 0.23` → `aws-lc-rs` → `aws-lc-sys`，首次编译会编译原生 C/汇编代码，需要提前准备：
+  - **Windows（MSVC）**：Visual Studio Build Tools（勾选“使用 C++ 的桌面开发”）、CMake、NASM；在 “x64 Native Tools Command Prompt for VS” 中执行，或使用 `windows-latest` CI runner。
+  - **Windows（GNU）**：w64devkit（自带 gcc/g++/cmake/make）。把 `w64devkit\bin` 加入 `PATH`，设置 `CC`/`CXX`，并配置 GNU linker（见下方「Windows GNU 工具链配置」）。
+  - **Linux**：`build-essential cmake nasm perl pkg-config`（桌面端另需 X11/Wayland/OpenGL 开发库，见下）。
+  - **macOS**：`xcode-select --install`，并 `brew install cmake nasm`。
+- 国内网络访问 crates.io 较慢时，可在 `%USERPROFILE%\.cargo\config.toml`（Linux/macOS 为 `~/.cargo/config.toml`）配置镜像（如 `replace-with = "rsproxy-sparse"`）。
 - 发布矩阵覆盖：
   - Windows：`x86_64`（64 位）
   - Linux：`x86_64`（64 位）、`i686`（32 位）
@@ -82,20 +89,29 @@ Genshin Impact/
 - Linux 构建桌面端需要常见 X11/Wayland/OpenGL 开发库：
 
 ```bash
-sudo apt-get install -y libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev   libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev   libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev pkg-config
+sudo apt-get install -y \
+  build-essential cmake nasm perl pkg-config \
+  libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev \
+  libxrandr-dev libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
+  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev
 ```
 
 - 运行已生成的载荷 / 驱动无需额外 JDK、.NET SDK 或 npm 依赖；如需重新编译 Java / C# 运行时，请使用对应语言的传统工具链（JDK、.NET Framework `csc`、MinGW-w64 gcc）。
+- Oracle 数据库 Shell 不再需要 Oracle Client / Instant Client：Oracle 12c+ 使用纯 Rust `oracledb` Thin 驱动，无需任何外部依赖；Oracle 10g/11g 自动回退 Java JDBC 桥接（内嵌 `ojdbc5.jar` + 本机 `PATH` 或 `JAVA_HOME` 中的 `java` 5+）。数据库内 Java 加载器兼容 OJVM Java 5+；Windows OJVM 的命令执行使用随仓库内置的 `assets/runtime/java/modassets/wsnext_wcmd_x64.exe`（通过 `wcmd.dat` 资产按需下发，以 `CREATE_NO_WINDOW` 启动 `cmd.exe`），目标机无需额外安装组件。
 
 ## 构建
 
-仓库中已包含构建所需的运行时资源，可直接编译：
+仓库中已包含构建所需的运行时资源（Java/C# 运行时、数据库 Shell 加载器、Windows 命令 helper 等），可直接编译，不需要安装 JDK、.NET SDK 或 Oracle Client。
+
+### 编译命令
 
 ```bash
 # 工作区（CLI、服务端、MCP、核心库）
 cargo build --release --workspace
+# 或仅编译 CLI（生成 ws.exe / ws）
+cargo build --release -p ws-cli
 
-# 桌面客户端
+# 桌面客户端（独立 workspace，必须显式指定 manifest）
 cargo build --release --manifest-path apps/ws-desktop/Cargo.toml
 ```
 
@@ -103,6 +119,74 @@ cargo build --release --manifest-path apps/ws-desktop/Cargo.toml
 
 - Windows：`target/release/ws.exe`、`apps/ws-desktop/target/release/ws-next-desktop.exe`
 - Linux / macOS：`target/release/ws`、`apps/ws-desktop/target/release/ws-next-desktop`
+
+说明：
+
+- 根目录 `cargo build --release --workspace` **不会**编译桌面端，桌面端必须带 `--manifest-path apps/ws-desktop/Cargo.toml`。
+- Windows 上重新编译桌面端前请**先关闭正在运行的 `ws-next-desktop.exe`**，否则会报 `failed to remove file ... 拒绝访问`。不方便关闭时可加 `--target-dir target\desktop-release` 输出到其他目录（会重新编译依赖，耗时更长）。
+- 根目录存在多个二进制目标（`ws`、`ws-sidecar-echo`），直接 `cargo run` 会报 `could not determine which binary to run`。请使用：
+  ```bash
+  cargo run --release -p ws-cli --bin ws -- serve --db demo.db --bind 127.0.0.1 --port 8088
+  ```
+  或直接运行编译好的 `target\release\ws.exe`。
+- 首次编译 `aws-lc-sys` 耗时较长属正常现象；后续增量编译会使用缓存。
+
+### Windows GNU 工具链配置
+
+使用 `x86_64-pc-windows-gnu` 工具链（本机实测环境）时，需要 w64devkit 并把 gcc 配为 C 编译器和 linker：
+
+```powershell
+$env:PATH = "D:\work\tools\w64devkit\w64devkit\bin;$env:PATH"
+$env:CC   = "D:\work\tools\w64devkit\w64devkit\bin\gcc.exe"
+$env:CXX  = "D:\work\tools\w64devkit\w64devkit\bin\g++.exe"
+```
+
+在 `%USERPROFILE%\.cargo\config.toml` 中配置 linker（路径按实际安装位置修改）：
+
+```toml
+[target.x86_64-pc-windows-gnu]
+linker = "D:/work/tools/w64devkit/w64devkit/bin/gcc.exe"
+```
+
+从 Git Bash 编译时可将 `CC` 直接写在命令前：
+
+```bash
+CC="D:/work/tools/w64devkit/w64devkit/bin/gcc.exe" cargo build --release -p ws-cli
+```
+
+使用 MSVC 工具链时不需要 `CC`，但必须安装 Visual Studio C++ Build Tools、CMake 和 NASM，并从 VS 原生工具命令行运行。
+
+### 常见编译错误
+
+| 报错 | 原因与处理 |
+| --- | --- |
+| `oracledb v26.0.0-beta.7 ... requires rustc 1.89 or newer` | Rust 版本太低，执行 `rustup update stable` |
+| `failed to find tool "gcc"` / `failed to run custom build command for aws-lc-sys` / `cmake not found` | 缺少 C 编译器 / CMake / NASM，按上方环境要求安装并设置 `CC`、`CXX`、`linker` |
+| `couldn't read ...assets/runtime/java/modassets/wsnext_wcmd_x64.exe` | 资源文件不完整（未同步新增二进制），拉取完整仓库或重新编译 helper（见下文） |
+| `failed to remove file ...ws-next-desktop.exe: 拒绝访问` | 桌面端正在运行，关闭后重编 |
+| `could not determine which binary to run` | 指定 `-p ws-cli --bin ws` 或直接运行 `ws.exe` |
+| 下载依赖超时 | 配置 crates.io 镜像（如 rsproxy）或代理，并使用 `--locked` 固定依赖版本 |
+
+### 重新编译运行时资源（可选）
+
+仅在修改目标端运行时源码时需要；仓库已内置编译好的资源。
+
+```bash
+# Java 运行时：必须使用 JDK 8（新版本 JDK 已移除 -source 1.5 支持）
+# 源码按 Java 5 / classfile 49 编译，以兼容旧 OJVM / 老 JVM
+find assets/runtime/java/src -name '*.java' > /tmp/java_sources.txt
+javac -encoding UTF-8 -source 1.5 -target 1.5 -g:none \
+  -d assets/runtime/java/classes @/tmp/java_sources.txt
+
+# Windows 命令 helper（MinGW-w64 gcc，x64）
+gcc -Os -s -municode \
+  -o assets/runtime/java/modassets/wsnext_wcmd_x64.exe \
+  assets/runtime/java/modassets/wsnext_wcmd.c
+```
+
+- SQL Server CLR 加载器：`assets/runtime/dbshell/mssql_clr.cs` 用 .NET Framework `csc` 编译为 `mssql_clr.dll`。
+- Oracle Java 加载器：`assets/runtime/dbshell/oracle_dbshell.java` 作为 Java Source 源码内嵌，由客户端首次连接时自动安装。
+- Oracle JDBC 回退桥：`assets/runtime/dbshell/WsOracleJdbcBridge.java` 用 `javac -source 1.5 -target 1.5` 编译为同名 `.class`。
 
 ## 测试与检查
 
@@ -193,14 +277,28 @@ ws.exe serve --db "%APPDATA%\ws-next\data.db"
 2. `cargo clippy --workspace --all-targets -- -D warnings`
 3. `cargo test --workspace`
 4. 桌面客户端的 `fmt` / `clippy` / `test`
-5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.6`：
-   - `Genshin-Impact-1.6-windows-x64.zip`
-   - `Genshin-Impact-1.6-linux-x64.tar.gz`
-   - `Genshin-Impact-1.6-linux-x86.tar.gz`（i686 32 位）
-   - `Genshin-Impact-1.6-macos-x64.tar.gz`（Intel）
-   - `Genshin-Impact-1.6-macos-arm64.tar.gz`（Apple Silicon）
+5. `main` 分支推送或手动触发且全部检查通过后：按目标矩阵编译 release 版本（CLI 与桌面端），打包并统一发布到 tag / Release `1.7`：
+   - `Genshin-Impact-1.7-windows-x64.zip`
+   - `Genshin-Impact-1.7-linux-x64.tar.gz`
+   - `Genshin-Impact-1.7-linux-x86.tar.gz`（i686 32 位）
+   - `Genshin-Impact-1.7-macos-x64.tar.gz`（Intel）
+   - `Genshin-Impact-1.7-macos-arm64.tar.gz`（Apple Silicon）
 
 ## 更新日志
+
+### 1.7 (2026-12-30)
+
+#### 运行时与数据库 Shell
+
+- 新增 **Oracle 数据库 Shell**：支持 `jdbc:oracle:thin:@host:port:SID`、`jdbc:oracle:thin:@//host:port/service`、`host:port/service` 以及完整 TNS 描述符 URL；桌面端「新建数据库 Shell...」支持选择 Oracle 并填写主机/端口/服务名（SID / Service Name）/用户名/密码，编辑已有 Oracle 数据库 Shell 可正确回填。
+- 客户端采用双后端：Oracle 12c+ 默认使用官方纯 Rust Thin 驱动 `oracledb`（免 Oracle Client、免 Java；超过 RAW 32KB 的请求通过 `WSN_DB_CHUNK_PKG` 分块拼接 BLOB）；连接失败（如旧版 Oracle）时自动回退内嵌 Java JDBC 桥接 `WsOracleJdbcBridge` + `ojdbc5.jar`（仅需本机 `java`，免 Oracle Client）。
+- 首次连接自动：授予当前用户 `JAVASYSPRIV` 并在权限允许时刷新 `DBMS_JAVA` AllPermission、安装 Java Source `WsOracleDbShell`（重载式 WSN1 引导帧解析 + 动态类加载）与 PL/SQL 函数 `WSN_DB_CALL(BLOB) RETURN BLOB`；每次新会话 Bootstrap 时重新加载运行时的 Java 类，升级客户端后立即生效。
+- 复用现有 Java WSNP 运行时与模块（info / cmdexec / fileman / taskmanager / interactive_shell / portscan / zip / database 等），已在本机 Oracle 21c XE（SYSTEM 与仅 `JAVASYSPRIV` 的普通用户）实测连接、命令执行、文件读写、进程列表、端口扫描与交互终端。
+- Java 运行时适配 OJVM 与低版本：对照 Godzilla/GSL 的 `OracleChannel` + `oracleShell.javax` 实现改为 `java.sql.Blob` 输入/原地写回（不依赖 `oracle.sql.BLOB`/服务端 JDBC/temp LOB）、通过 `WsDispatchBridge` 虚方法 `equals()` 完成请求/响应分发（不使用反射 `Method.invoke` 或 Java 7 `MethodHandle`）、Java Source 经 PL/SQL `EXECUTE IMMEDIATE` 安装；全部 Java 运行时类按 Java 5（classfile 49）编译，`FileMan` 的 `canExecute/setReadable/setWritable/setExecutable` 改为反射兼容 Java 5，`Info` 在无 `getenv.*` 权限时安全降级为空环境变量，`TaskManagerModule` 通过反射读取共享原生资源避免 OJVM 动态类加载器 `LinkageError: loader constraints violated`。
+- 修复 Oracle OJVM（JServer VM）Windows 命令执行无回显：新增内置 Windows 命令 helper `wsnext_wcmd_x64.exe`（`assets/runtime/java/modassets/wsnext_wcmd.c`，通过 `wcmd.dat` 资产按需下发），以 `CREATE_NO_WINDOW` 启动 `cmd.exe` 并合并 stdout/stderr；`CmdExec` 与 `InteractiveShell` 在 OJVM 下自动使用该 helper，`whoami`、`hostname`、`ipconfig | findstr`、批处理与管道等命令均可正常回显。
+- 修复 Oracle 数据库 Shell 第 15 次左右调用出现 `LinkageError: loader constraints violated`：`WsOracleDbShell` 缓存 `WsDispatchBridge` 实例、`WsRuntime` 缓存模块单例，OJVM 下保持 native Method accessor 并关闭反射 accessor 膨胀，避免动态 ClassLoader 触发 accessor 生成失败。
+- 桌面端新建/目标菜单中的「数据库 Shell (SQL Server)...」统一更名为「数据库 Shell...」。
+- 构建文档补充：Rust ≥ 1.89 要求、`aws-lc-sys` 需要的 C 编译器/CMake/NASM、Windows GNU/MSVC 工具链配置、桌面端独立 workspace 编译方式、`cargo run` 指定 `-p ws-cli --bin ws` 以及运行时资源重编命令。
 
 ### 1.6 (2026-12-29)
 

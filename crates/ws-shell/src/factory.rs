@@ -34,6 +34,16 @@ pub fn build_session(
         profile.req_right.clear();
         return Ok(ShellSession::new(profile, codec, channel, driver));
     }
+    if ws_core::model::is_oracle_database_url(&profile.url) {
+        let driver: Arc<dyn RuntimeDriver> = Arc::new(ws_runtime::WsDriver::new());
+        let codec: Arc<dyn TrafficCodec> = Arc::new(ChainCodec::from_spec("dbraw", "raw")?);
+        let channel =
+            Arc::new(ws_runtime::OracleDbChannel::new(&profile)?) as Arc<dyn RequestChannel>;
+        let mut profile = profile;
+        profile.req_left.clear();
+        profile.req_right.clear();
+        return Ok(ShellSession::new(profile, codec, channel, driver));
+    }
     let driver = registry::driver_for_profile(&profile);
     if let Some(c2) = c2_profile {
         let codec: Arc<dyn TrafficCodec> = Arc::new(ProfileCodec::new(c2.clone()));

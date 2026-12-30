@@ -26,7 +26,12 @@ public class InteractiveShell {
         String workdir = args.get("workdir") == null ? "" : String.valueOf(args.get("workdir")).trim();
         List<String> cmd = new ArrayList<String>();
         if (program.length() == 0) {
-            if (win) {
+            String helper = win ? CmdExec.winCmdHelperIfNeeded() : null;
+            if (helper != null) {
+                // Oracle OJVM: let the helper create cmd.exe with CREATE_NO_WINDOW.
+                cmd.add(helper);
+                cmd.add("--shell");
+            } else if (win) {
                 cmd.add("cmd.exe");
                 // Suppress cmd.exe command echo; the UI renders the local prompt line.
                 cmd.add("/Q");

@@ -2397,11 +2397,16 @@ impl DesktopApp {
                             };
 
                             label(ui, "数据库主机(可填完整的JDBC URL):");
+                            let host_hint = if modal.db_kind == "Oracle" {
+                                "127.0.0.1 或完整 jdbc:oracle:thin:@..."
+                            } else {
+                                "127.0.0.1 或完整 jdbc:sqlserver://..."
+                            };
                             let host_edit = ui.add_sized(
                                 egui::vec2(field_w, metrics::CONTROL_H),
                                 egui::TextEdit::singleline(&mut modal.db_host)
                                     .vertical_align(egui::Align::Center)
-                                    .hint_text("127.0.0.1 或完整 jdbc:sqlserver://..."),
+                                    .hint_text(host_hint),
                             );
                             if host_edit.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2411,11 +2416,16 @@ impl DesktopApp {
                             ui.end_row();
 
                             label(ui, "端口:");
+                            let port_hint = if modal.db_kind == "Oracle" {
+                                "1521"
+                            } else {
+                                "1433"
+                            };
                             let port_edit = ui.add_sized(
                                 egui::vec2(160.0, metrics::CONTROL_H),
                                 egui::TextEdit::singleline(&mut modal.db_port)
                                     .vertical_align(egui::Align::Center)
-                                    .hint_text("1433"),
+                                    .hint_text(port_hint),
                             );
                             if port_edit.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2425,6 +2435,7 @@ impl DesktopApp {
                             ui.end_row();
 
                             label(ui, "数据库类型:");
+                            let prev_db_kind = modal.db_kind.clone();
                             egui::ComboBox::from_id_salt("sf_db_kind_gsl5")
                                 .selected_text(&modal.db_kind)
                                 .width(160.0)
@@ -2437,6 +2448,22 @@ impl DesktopApp {
                                         );
                                     }
                                 });
+                            if modal.db_kind != prev_db_kind {
+                                let port = modal.db_port.trim();
+                                let default_port = if modal.db_kind == "Oracle" {
+                                    "1521"
+                                } else {
+                                    "1433"
+                                };
+                                if port.is_empty() || port == "1433" || port == "1521" {
+                                    modal.db_port = default_port.to_string();
+                                }
+                                if modal.db_kind == "Oracle"
+                                    && modal.db_service_name.trim().is_empty()
+                                {
+                                    modal.db_service_name = "XE".to_string();
+                                }
+                            }
                             ui.end_row();
 
                             let is_oracle = modal.db_kind == "Oracle";
@@ -2445,7 +2472,8 @@ impl DesktopApp {
                                 ui.add_sized(
                                     egui::vec2(field_w, metrics::CONTROL_H),
                                     egui::TextEdit::singleline(&mut modal.db_service_name)
-                                        .vertical_align(egui::Align::Center),
+                                        .vertical_align(egui::Align::Center)
+                                        .hint_text("SID / Service Name，例如 XE"),
                                 );
                             });
                             ui.end_row();
@@ -2468,11 +2496,16 @@ impl DesktopApp {
                             ui.end_row();
 
                             label(ui, "用户名:");
+                            let user_hint = if modal.db_kind == "Oracle" {
+                                "system"
+                            } else {
+                                "sa"
+                            };
                             let user_edit = ui.add_sized(
                                 egui::vec2(field_w, metrics::CONTROL_H),
                                 egui::TextEdit::singleline(&mut modal.password)
                                     .vertical_align(egui::Align::Center)
-                                    .hint_text("sa"),
+                                    .hint_text(user_hint),
                             );
                             if user_edit.lost_focus()
                                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -2543,11 +2576,9 @@ impl DesktopApp {
                                 .selected_text(proxy_label)
                                 .width(160.0)
                                 .show_ui(ui, |ui| {
-                                    for (value, text) in [
-                                        ("off", "NO_PROXY"),
-                                        ("http", "HTTP"),
-                                        ("socks5", "SOCKS"),
-                                    ] {
+                                    for (value, text) in
+                                        [("off", "NO_PROXY"), ("http", "HTTP"), ("socks5", "SOCKS")]
+                                    {
                                         ui.selectable_value(
                                             &mut modal.proxy_kind,
                                             value.to_string(),
@@ -2568,11 +2599,7 @@ impl DesktopApp {
                                         TextEncoding::Gbk,
                                         TextEncoding::Gb2312,
                                     ] {
-                                        ui.selectable_value(
-                                            &mut modal.encoding,
-                                            enc,
-                                            enc.as_str(),
-                                        );
+                                        ui.selectable_value(&mut modal.encoding, enc, enc.as_str());
                                     }
                                 });
                             ui.end_row();
@@ -3454,10 +3481,7 @@ impl DesktopApp {
                     let busy = modal.saving || modal.test_pending.is_some();
                     let action_label = if modal.is_edit { "修改" } else { "添加" };
                     if ui
-                        .add_enabled_ui(
-                            !busy,
-                            |ui| primary_button(ui, palette, action_label),
-                        )
+                        .add_enabled_ui(!busy, |ui| primary_button(ui, palette, action_label))
                         .inner
                         .clicked()
                         || (!modal.saving && enter_in_singleline)
@@ -4285,15 +4309,39 @@ impl ShellFormModal {
             url: p.url.clone(),
             url_error: None,
             c2_error: None,
-            db_mode: ws_core::model::is_sqlserver_database_url(&p.url),
-            db_host: parse_jdbc_sqlserver_host(&p.url).unwrap_or_else(|| p.url.clone()),
-            db_port: parse_jdbc_sqlserver_port(&p.url)
+            db_mode: ws_core::model::is_sqlserver_database_url(&p.url)
+                || ws_core::model::is_oracle_database_url(&p.url),
+            db_host: parse_jdbc_oracle_host(&p.url)
+                .or_else(|| parse_jdbc_sqlserver_host(&p.url))
+                .unwrap_or_else(|| p.url.clone()),
+            db_port: parse_jdbc_oracle_port(&p.url)
+                .or_else(|| parse_jdbc_sqlserver_port(&p.url))
                 .map(|p| p.to_string())
-                .unwrap_or_else(|| "1433".to_string()),
-            db_kind: "SQL Server".to_string(),
+                .unwrap_or_else(|| {
+                    if ws_core::model::is_oracle_database_url(&p.url) {
+                        "1521".to_string()
+                    } else {
+                        "1433".to_string()
+                    }
+                }),
+            db_kind: if ws_core::model::is_oracle_database_url(&p.url) {
+                "Oracle".to_string()
+            } else {
+                "SQL Server".to_string()
+            },
             db_group: "/".to_string(),
-            db_service_name: "ORCL".to_string(),
-            db_service_type: "SID".to_string(),
+            db_service_name: parse_jdbc_oracle_service(&p.url)
+                .map(|(service, _)| service)
+                .unwrap_or_else(|| "ORCL".to_string()),
+            db_service_type: parse_jdbc_oracle_service(&p.url)
+                .map(|(_, is_sid)| {
+                    if is_sid {
+                        "SID".to_string()
+                    } else {
+                        "Service Name".to_string()
+                    }
+                })
+                .unwrap_or_else(|| "SID".to_string()),
             runtime: p.runtime,
             runtime_touched: true,
             encoding: p.encoding,
@@ -4386,10 +4434,10 @@ impl ShellFormModal {
         if u.is_empty() {
             self.url_error = Some("目标地址不能为空".to_string());
         } else if is_db_shell {
-            if !ws_core::model::is_sqlserver_database_url(u) {
-                self.url_error = Some(
-                    "Oracle 数据库 Shell 暂未实现，当前仅支持 SQL Server".to_string(),
-                );
+            let is_sqlserver = ws_core::model::is_sqlserver_database_url(u);
+            let is_oracle = ws_core::model::is_oracle_database_url(u);
+            if !is_sqlserver && !is_oracle {
+                self.url_error = Some("仅支持 SQL Server / Oracle 数据库 Shell".to_string());
             } else if self.password.trim().is_empty() || self.secret_key.trim().is_empty() {
                 self.url_error = Some("请填写数据库用户名与数据库密码".to_string());
             } else if self
@@ -4400,6 +4448,15 @@ impl ShellFormModal {
                 .unwrap_or(true)
             {
                 self.url_error = Some("端口必须是 1-65535".to_string());
+            } else if is_oracle
+                && !self
+                    .db_host
+                    .trim()
+                    .to_ascii_lowercase()
+                    .starts_with("jdbc:")
+                && self.db_service_name.trim().is_empty()
+            {
+                self.url_error = Some("请填写服务名（SID 或 Service Name）".to_string());
             }
         } else if !(u.starts_with("http://") || u.starts_with("https://")) {
             self.url_error = Some("目标地址必须以 http:// 或 https:// 开头".to_string());
@@ -4410,9 +4467,7 @@ impl ShellFormModal {
         }
 
         let proxy_port_num = self.proxy_port.trim().parse::<u16>().unwrap_or(0);
-        if self.proxy_kind != "off"
-            && (self.proxy_host.trim().is_empty() || proxy_port_num == 0)
-        {
+        if self.proxy_kind != "off" && (self.proxy_host.trim().is_empty() || proxy_port_num == 0) {
             self.proxy_error = Some("启用代理时主机与端口均不能为空".to_string());
         }
 
@@ -4457,22 +4512,26 @@ impl ShellFormModal {
             self.url.trim().to_string()
         };
         let is_sqlserver_db = ws_core::model::is_sqlserver_database_url(&url);
+        let is_oracle_db = ws_core::model::is_oracle_database_url(&url);
+        let is_db_shell = is_sqlserver_db || is_oracle_db;
         ShellProfile {
             id: self.id.clone(),
             url,
             runtime: if is_sqlserver_db {
                 RuntimeKind::NetFramework
+            } else if is_oracle_db {
+                RuntimeKind::Java
             } else {
                 self.runtime
             },
             // 载荷、服务端模式与加密链全部由流量配置 (C2Profile) 决定；这两个字段仅保留历史兼容默认值。
             server_mode: ServerMode::Mini,
-            payload: if is_sqlserver_db {
+            payload: if is_db_shell {
                 "dbshell".to_string()
             } else {
                 "wsnext".to_string()
             },
-            cryption: if is_sqlserver_db {
+            cryption: if is_db_shell {
                 "db".to_string()
             } else {
                 "xor".to_string()
@@ -4486,7 +4545,7 @@ impl ShellFormModal {
             headers,
             req_left: String::new(),
             req_right: String::new(),
-            c2_profile: if is_sqlserver_db {
+            c2_profile: if is_db_shell {
                 String::new()
             } else {
                 self.c2_profile.trim().to_string()
@@ -4545,6 +4604,64 @@ fn parse_jdbc_sqlserver_port(url: &str) -> Option<u16> {
     }
     rest.rsplit_once(':')
         .and_then(|(_, p)| p.trim().parse::<u16>().ok())
+}
+
+fn parse_jdbc_oracle_target(url: &str) -> Option<(String, u16, String, bool)> {
+    let trimmed = url.trim();
+    if !trimmed.to_ascii_lowercase().starts_with("jdbc:oracle:") {
+        return None;
+    }
+    let rest = &trimmed["jdbc:oracle:".len()..];
+    let (_, after_driver) = rest.split_once(':')?;
+    let mut target = after_driver.trim();
+    if target.starts_with('@') {
+        target = &target[1..];
+    } else {
+        let at = target.find('@')?;
+        target = &target[at + 1..];
+    }
+    let target = target.trim();
+    if target.starts_with('(') {
+        return None;
+    }
+    if let Some(stripped) = target.strip_prefix("//") {
+        let (host_port, service) = stripped.split_once('/')?;
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h.trim().to_string(), p.trim().parse::<u16>().ok()?),
+            None => (host_port.trim().to_string(), 1521),
+        };
+        return Some((host, port, service.trim().to_string(), false));
+    }
+    if let Some((host_port, service)) = target.split_once('/') {
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h.trim().to_string(), p.trim().parse::<u16>().ok()?),
+            None => (host_port.trim().to_string(), 1521),
+        };
+        return Some((host, port, service.trim().to_string(), false));
+    }
+    let parts: Vec<&str> = target.split(':').collect();
+    if parts.len() == 3 {
+        let port = parts[1].trim().parse::<u16>().ok()?;
+        return Some((
+            parts[0].trim().to_string(),
+            port,
+            parts[2].trim().to_string(),
+            true,
+        ));
+    }
+    None
+}
+
+fn parse_jdbc_oracle_host(url: &str) -> Option<String> {
+    parse_jdbc_oracle_target(url).map(|(host, _, _, _)| host)
+}
+
+fn parse_jdbc_oracle_port(url: &str) -> Option<u16> {
+    parse_jdbc_oracle_target(url).map(|(_, port, _, _)| port)
+}
+
+fn parse_jdbc_oracle_service(url: &str) -> Option<(String, bool)> {
+    parse_jdbc_oracle_target(url).map(|(_, _, service, is_sid)| (service, is_sid))
 }
 
 fn infer_runtime_from_url(url: &str) -> Option<RuntimeKind> {
@@ -4792,6 +4909,49 @@ BAZ=qux"
         assert!(p.c2_profile.is_empty());
         assert_eq!(p.auth.password, "sa");
         assert_eq!(p.auth.secret_key, "SqlServer@2026");
+    }
+
+    #[test]
+    fn shell_form_modal_supports_oracle_database_shell() {
+        let mut modal = ShellFormModal::new_database_shell();
+        modal.db_kind = "Oracle".to_string();
+        modal.db_host = "127.0.0.1".to_string();
+        modal.db_port = "1521".to_string();
+        modal.db_service_name = "XE".to_string();
+        modal.db_service_type = "SID".to_string();
+        modal.password = "system".to_string();
+        modal.secret_key = "Oracle12345".to_string();
+        assert!(modal.validate(), "{:?}", modal.url_error);
+        let p = modal.to_shell_profile();
+        assert_eq!(p.url, "jdbc:oracle:thin:@127.0.0.1:1521:XE");
+        assert_eq!(p.runtime, RuntimeKind::Java);
+        assert_eq!(p.payload, "dbshell");
+        assert_eq!(p.cryption, "db");
+        assert!(p.c2_profile.is_empty());
+
+        modal.db_service_type = "Service Name".to_string();
+        modal.db_service_name = "XEPDB1".to_string();
+        assert!(modal.validate(), "{:?}", modal.url_error);
+        let p = modal.to_shell_profile();
+        assert_eq!(p.url, "jdbc:oracle:thin:@//127.0.0.1:1521/XEPDB1");
+        assert_eq!(p.runtime, RuntimeKind::Java);
+
+        let restored = ShellFormModal::from_existing(&p);
+        assert!(restored.db_mode);
+        assert_eq!(restored.db_kind, "Oracle");
+        assert_eq!(restored.db_host, "127.0.0.1");
+        assert_eq!(restored.db_port, "1521");
+        assert_eq!(restored.db_service_name, "XEPDB1");
+        assert_eq!(restored.db_service_type, "Service Name");
+
+        let mut missing_service = ShellFormModal::new_database_shell();
+        missing_service.db_kind = "Oracle".to_string();
+        missing_service.db_host = "127.0.0.1".to_string();
+        missing_service.db_port = "1521".to_string();
+        missing_service.db_service_name.clear();
+        missing_service.password = "system".to_string();
+        missing_service.secret_key = "Oracle12345".to_string();
+        assert!(!missing_service.validate());
     }
 
     #[test]

@@ -2,6 +2,7 @@ package zq7kx.modules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,6 +19,82 @@ public class CmdExec {
      */
     public Object exec(Map args) throws Exception {
         return run(args);
+    }
+
+    private static volatile String cachedWinHelper = null;
+
+    private static boolean needsWinCmdHelper() {
+        if (!System.getProperty("os.name", "").toLowerCase().contains("win")) {
+            return false;
+        }
+        String vm = System.getProperty("java.vm.name", "").toLowerCase();
+        String os = System.getProperty("os.name", "").toLowerCase();
+        return vm.indexOf("jserver") >= 0 || os.indexOf("unknown") >= 0;
+    }
+
+    /** Returns the bundled Windows cmd.exe helper path when running under Oracle OJVM. */
+    public static String winCmdHelperIfNeeded() {
+        if (!needsWinCmdHelper()) {
+            return null;
+        }
+        return winCmdHelperPath();
+    }
+
+    static synchronized String winCmdHelperPath() {
+        if (cachedWinHelper != null) {
+            File f = new File(cachedWinHelper);
+            if (f.isFile() && f.length() > 0) {
+                return cachedWinHelper;
+            }
+        }
+        try {
+            byte[] data = zq7kx.WsRuntime.asset("wcmd.dat");
+            if (data == null || data.length == 0) {
+                return null;
+            }
+            File dir = new File(System.getProperty("java.io.tmpdir", "."));
+            if (!dir.isDirectory()) {
+                dir.mkdirs();
+            }
+            File target = new File(dir, "wsnext_wcmd_x64.exe");
+            if (!(target.isFile() && target.length() == data.length)) {
+                File tmp = new File(dir, "wsnext_wcmd_" + System.nanoTime() + ".tmp");
+                FileOutputStream fos = new FileOutputStream(tmp);
+                try {
+                    fos.write(data);
+                } finally {
+                    fos.close();
+                }
+                if (target.exists()) {
+                    target.delete();
+                }
+                if (!tmp.renameTo(target)) {
+                    FileOutputStream fos2 = new FileOutputStream(target);
+                    try {
+                        fos2.write(data);
+                    } finally {
+                        fos2.close();
+                    }
+                    tmp.delete();
+                }
+            }
+            cachedWinHelper = target.getAbsolutePath();
+            return cachedWinHelper;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String quoteWin(String s) {
+        return "\"" + s + "\"";
+    }
+
+    private static String psEncoded(String command) {
+        try {
+            return zq7kx.Wb64.encodeToString(command.getBytes("UTF-16LE"));
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     private static String decodeOutput(byte[] data, Map args) {
@@ -58,6 +135,7 @@ public class CmdExec {
         String program = args.get("program") == null ? "" : String.valueOf(args.get("program")).trim();
         boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
         List<String> cmdLine = new ArrayList<String>();
+        String shellCommand = command;
         if (program.length() == 0) {
             if (windows) {
                 cmdLine.add("cmd.exe");
@@ -77,20 +155,24 @@ public class CmdExec {
                 if (command.length() > 0) {
                     cmdLine.add(command);
                 }
+                shellCommand = command;
             } else if (base.equals("powershell") || base.equals("powershell.exe") || base.equals("pwsh") || base.equals("pwsh.exe")) {
                 cmdLine.add(program);
                 cmdLine.add("-NoProfile");
                 cmdLine.add("-Command");
                 cmdLine.add(command);
+                shellCommand = quoteWin(program) + " -NoProfile -EncodedCommand " + psEncoded(command);
             } else if (base.equals("sh") || base.equals("bash") || base.equals("zsh") || base.equals("dash")) {
                 cmdLine.add(program);
                 cmdLine.add("-lc");
                 cmdLine.add(command);
+                shellCommand = quoteWin(program) + " -lc " + quoteWin(command);
             } else {
                 cmdLine.add(program);
                 if (command.length() > 0) {
                     cmdLine.add(command);
                 }
+                shellCommand = quoteWin(program) + (command.length() > 0 ? " " + command : "");
             }
         }
         Object cwd = args.get("workdir");
@@ -119,14 +201,30 @@ public class CmdExec {
             out.put("elevated", Boolean.TRUE);
             return out;
         }
-        ProcessBuilder pb = new ProcessBuilder(cmdLine);
-        pb.redirectErrorStream(true);
-        if (workdir.length() > 0) {
-            pb.directory(new File(workdir));
+        String helper = windows ? winCmdHelperIfNeeded() : null;
+        Process p;
+        InputStream in;
+        if (helper != null && shellCommand != null) {
+            List<String> helperCmd = new ArrayList<String>();
+            helperCmd.add(helper);
+            helperCmd.add("--cmd");
+            helperCmd.add(shellCommand);
+            ProcessBuilder pb = new ProcessBuilder(helperCmd);
+            if (workdir.length() > 0) {
+                pb.directory(new File(workdir));
+            }
+            p = pb.start();
+            in = p.getInputStream();
+        } else {
+            ProcessBuilder pb = new ProcessBuilder(cmdLine);
+            pb.redirectErrorStream(true);
+            if (workdir.length() > 0) {
+                pb.directory(new File(workdir));
+            }
+            p = pb.start();
+            in = p.getInputStream();
         }
-        Process p = pb.start();
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        InputStream in = p.getInputStream();
         byte[] buf = new byte[4096];
         int n;
         while ((n = in.read(buf)) != -1) {

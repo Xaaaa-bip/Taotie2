@@ -647,14 +647,8 @@ fn render_filter_sidebar(
 
                     let payload_all_active =
                         page.runtime_filter.is_none() && page.db_filter.is_none();
-                    if sidebar_nav_item(
-                        ui,
-                        palette,
-                        "全部",
-                        Some(total_count),
-                        payload_all_active,
-                    )
-                    .clicked()
+                    if sidebar_nav_item(ui, palette, "全部", Some(total_count), payload_all_active)
+                        .clicked()
                     {
                         page.runtime_filter = None;
                         page.db_filter = None;
@@ -664,8 +658,7 @@ fn render_filter_sidebar(
                         if count == 0 && page.runtime_filter != Some(rt) {
                             continue;
                         }
-                        let active =
-                            page.runtime_filter == Some(rt) && page.db_filter.is_none();
+                        let active = page.runtime_filter == Some(rt) && page.db_filter.is_none();
                         if sidebar_nav_item(
                             ui,
                             palette,
@@ -689,7 +682,8 @@ fn render_filter_sidebar(
                     ui.add_space(2.0);
 
                     let db_all_active = matches!(page.db_filter, Some(DbShellFilter::All));
-                    if sidebar_nav_item(ui, palette, "全部", Some(db_count), db_all_active).clicked()
+                    if sidebar_nav_item(ui, palette, "全部", Some(db_count), db_all_active)
+                        .clicked()
                     {
                         page.runtime_filter = None;
                         page.db_filter = if db_all_active {
@@ -1251,7 +1245,7 @@ fn render_full_bleed_table(
                         actions.new_shell = true;
                         ui.close_menu();
                     }
-                    if ui.button("新建数据库 Shell (SQL Server)...").clicked() {
+                    if ui.button("新建数据库 Shell...").clicked() {
                         actions.new_database_shell = true;
                         ui.close_menu();
                     }
@@ -1350,16 +1344,19 @@ fn render_empty_table_state(
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let pad = ((ui.available_width() - 184.0) * 0.5).max(0.0);
                 ui.add_space(pad);
-                ui.menu_button(RichText::new("+ 新建目标").color(palette.accent_text), |ui| {
-                    if ui.button("普通 WebShell 目标...").clicked() {
-                        actions.new_shell = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("数据库 Shell (SQL Server)...").clicked() {
-                        actions.new_database_shell = true;
-                        ui.close_menu();
-                    }
-                });
+                ui.menu_button(
+                    RichText::new("+ 新建目标").color(palette.accent_text),
+                    |ui| {
+                        if ui.button("普通 WebShell 目标...").clicked() {
+                            actions.new_shell = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("数据库 Shell...").clicked() {
+                            actions.new_database_shell = true;
+                            ui.close_menu();
+                        }
+                    },
+                );
                 if secondary_button(ui, palette, "导入配置...").clicked() {
                     actions.import = true;
                 }
@@ -1602,7 +1599,7 @@ fn bind_row_cell_events(
                 actions.new_shell = true;
                 ui.close_menu();
             }
-            if ui.button("新建数据库 Shell (SQL Server)...").clicked() {
+            if ui.button("新建数据库 Shell...").clicked() {
                 actions.new_database_shell = true;
                 ui.close_menu();
             }

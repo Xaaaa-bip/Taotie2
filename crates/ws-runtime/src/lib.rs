@@ -6,6 +6,7 @@ pub mod dotnet;
 pub mod json_driver;
 pub mod node;
 pub mod operation;
+pub mod oracle_dbshell;
 pub mod registry;
 pub mod traits;
 pub mod wsnp;
@@ -15,6 +16,7 @@ pub use dotnet::{DotnetFlavor, DotnetWsDriver};
 pub use json_driver::JsonDriver;
 pub use node::NodeJsDriver;
 pub use operation::{BasicInfo, FileEntry, Operation, OperationResult};
+pub use oracle_dbshell::OracleDbChannel;
 pub use registry::{
     driver_for_profile, driver_for_runtime, driver_names, select_driver_kind, DriverKind,
     DriverRegistry,

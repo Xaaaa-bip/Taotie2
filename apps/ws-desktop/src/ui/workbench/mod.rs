@@ -229,7 +229,11 @@ impl WorkbenchNavMemory {
             TopWorkbenchGroup::TaskManager => WorkbenchTab::TaskManager,
             TopWorkbenchGroup::PostExHub => self
                 .last_postex
-                .filter(|tab| postex_items_for_runtime(runtime_lower).iter().any(|(t, _)| t == tab))
+                .filter(|tab| {
+                    postex_items_for_runtime(runtime_lower)
+                        .iter()
+                        .any(|(t, _)| t == tab)
+                })
                 .or_else(|| {
                     postex_items_for_runtime(runtime_lower)
                         .first()

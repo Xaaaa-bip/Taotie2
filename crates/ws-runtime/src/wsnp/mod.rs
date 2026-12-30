@@ -43,6 +43,10 @@ pub const RUNTIME_CLASSES: &[(&str, &[u8])] = &[
         "zq7kx/Wb64.class",
         include_bytes!("../../../../assets/runtime/java/classes/zq7kx/Wb64.class"),
     ),
+    (
+        "zq7kx/WsDispatchBridge.class",
+        include_bytes!("../../../../assets/runtime/java/classes/zq7kx/WsDispatchBridge.class"),
+    ),
 ];
 
 fn gzip_bytes(data: &[u8]) -> Vec<u8> {
@@ -126,6 +130,9 @@ pub(crate) fn bundled_asset_bytes(name: &str) -> &'static [u8] {
         "c1.dat" => {
             include_bytes!("../../../../assets/runtime/java/modassets/coercedpotato_x64.dll")
         }
+        "wcmd.dat" => {
+            include_bytes!("../../../../assets/runtime/java/modassets/wsnext_wcmd_x64.exe")
+        }
         _ => &[],
     }
 }
@@ -140,6 +147,7 @@ pub const BUNDLED_ASSET_NAMES: &[&str] = &[
     "pf.dat",
     "d1.dat",
     "c1.dat",
+    "wcmd.dat",
 ];
 
 /// Opaque wire identifier for a canonical module name (FNV-1a 32-bit hex).
@@ -167,7 +175,7 @@ const MODULES: &[RuntimeModule] = &[
         bytes: include_bytes!(
             "../../../../assets/runtime/java/classes/zq7kx/modules/CmdExec.class"
         ),
-        assets: &[],
+        assets: &["wcmd.dat"],
     },
     RuntimeModule {
         name: "fileman",
@@ -183,7 +191,7 @@ const MODULES: &[RuntimeModule] = &[
         bytes: include_bytes!(
             "../../../../assets/runtime/java/classes/zq7kx/modules/InteractiveShell.class"
         ),
-        assets: &[],
+        assets: &["wcmd.dat"],
     },
     RuntimeModule {
         name: "tcp_proxy",
@@ -1664,7 +1672,10 @@ mod tests {
         assert!(shellcode.assets.contains(&"lib64.dat"));
         assert!(shellcode.assets.contains(&"i64.dat"));
         assert!(runtime_module("bof").unwrap().assets.contains(&"lib64.dat"));
-        assert!(runtime_module("cmdexec").unwrap().assets.is_empty());
+        assert!(runtime_module("cmdexec")
+            .unwrap()
+            .assets
+            .contains(&"wcmd.dat"));
     }
 
     #[test]
@@ -2146,9 +2157,10 @@ mod tests {
                     )
                 })
                 .collect();
-            assert_eq!(ops, vec!["ping:", "call:exec"]);
+            assert_eq!(ops, vec!["ping:", "asset:", "call:exec"]);
+            assert_eq!(st.requests[1]["name"], "wcmd.dat");
             assert!(
-                st.requests[1].get("data").is_some(),
+                st.requests[2].get("data").is_some(),
                 "first call ships class bytes"
             );
         }
@@ -2167,9 +2179,9 @@ mod tests {
         assert_eq!(out, "ran:whoami");
         {
             let st = channel.state.lock().unwrap();
-            assert_eq!(st.requests.len(), 3);
+            assert_eq!(st.requests.len(), 4);
             assert!(
-                st.requests[2].get("data").is_none(),
+                st.requests[3].get("data").is_none(),
                 "loaded module sends no class bytes"
             );
         }

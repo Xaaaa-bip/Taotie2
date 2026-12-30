@@ -61,7 +61,20 @@ public class TaskManagerModule {
     }
 
     private static byte[] loadNativeAsset() throws Exception {
-        byte[] shared = zq7kx.WsRuntime.asset("lib64.dat");
+        byte[] shared = null;
+        try {
+            // Resolve WsRuntime through reflection instead of a direct class reference:
+            // on Oracle JVM (OJVM) dynamic loaders that resolved Process classes first
+            // can otherwise fail with LinkageError "loader constraints violated".
+            Class<?> rt = Class.forName(
+                    "zq7kx.WsRuntime", false, TaskManagerModule.class.getClassLoader());
+            java.lang.reflect.Method am = rt.getMethod("asset", new Class[] { String.class });
+            Object av = am.invoke(null, new Object[] { "lib64.dat" });
+            if (av instanceof byte[]) {
+                shared = (byte[]) av;
+            }
+        } catch (Throwable ignore) {
+        }
         if (shared != null && shared.length > 0) {
             return shared;
         }

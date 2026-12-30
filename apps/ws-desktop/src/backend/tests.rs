@@ -886,10 +886,7 @@ fn generator_catalog_compose_and_save() {
     assert!(cat.java_loader_codecs.is_empty());
     assert!(cat.processors.iter().any(|p| p == "jsp_escapes"));
     assert!(cat.c2_profiles.iter().any(|p| p == "default_json"));
-    assert!(cat
-        .nodejs_c2_profiles
-        .iter()
-        .any(|p| p == "default_json"));
+    assert!(cat.nodejs_c2_profiles.iter().any(|p| p == "default_json"));
     assert!(cat
         .nodejs_c2_profiles
         .iter()
@@ -929,7 +926,10 @@ fn generator_catalog_compose_and_save() {
         .wait_blocking()
         .expect_err("Node.js + xml profile must be rejected");
     let msg = err.to_string();
-    assert!(msg.contains("does not support chain step") && msg.contains("xml"), "{msg}");
+    assert!(
+        msg.contains("does not support chain step") && msg.contains("xml"),
+        "{msg}"
+    );
 
     // Built-in stego samples must look like business traffic: no password bind-key leak,
     // and real response Content-Types for PDF/PNG/GIF.

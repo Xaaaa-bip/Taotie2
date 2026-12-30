@@ -54,13 +54,21 @@ public class Info {
         out.put("serverSoftware", "");
         out.put("ips", ips());
         out.put("drives", drives(win));
-        out.put("env", new LinkedHashMap<String, Object>(System.getenv()));
+        Map<String, Object> env = new LinkedHashMap<String, Object>();
+        try {
+            env.putAll(System.getenv());
+        } catch (Throwable ignore) {
+        }
+        out.put("env", env);
         Map<String, Object> sysProps = new LinkedHashMap<String, Object>();
-        java.util.Properties props = System.getProperties();
-        java.util.Enumeration<?> propNames = props.propertyNames();
-        while (propNames.hasMoreElements()) {
-            String pn = String.valueOf(propNames.nextElement());
-            sysProps.put(pn, String.valueOf(props.getProperty(pn)));
+        try {
+            java.util.Properties props = System.getProperties();
+            java.util.Enumeration<?> propNames = props.propertyNames();
+            while (propNames.hasMoreElements()) {
+                String pn = String.valueOf(propNames.nextElement());
+                sysProps.put(pn, String.valueOf(props.getProperty(pn)));
+            }
+        } catch (Throwable ignore) {
         }
         out.put("systemProperties", sysProps);
         out.put("timestamp", Long.valueOf(System.currentTimeMillis()));
@@ -118,11 +126,14 @@ public class Info {
     public Object props(Map args) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         Map<String, Object> props = new LinkedHashMap<String, Object>();
-        java.util.Properties p = System.getProperties();
-        java.util.Enumeration<?> en = p.propertyNames();
-        while (en.hasMoreElements()) {
-            String k = String.valueOf(en.nextElement());
-            props.put(k, String.valueOf(p.getProperty(k)));
+        try {
+            java.util.Properties p = System.getProperties();
+            java.util.Enumeration<?> en = p.propertyNames();
+            while (en.hasMoreElements()) {
+                String k = String.valueOf(en.nextElement());
+                props.put(k, String.valueOf(p.getProperty(k)));
+            }
+        } catch (Throwable ignore) {
         }
         out.put("success", Boolean.TRUE);
         out.put("properties", props);
@@ -131,8 +142,13 @@ public class Info {
 
     public Object env(Map args) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
+        Map<String, Object> env = new LinkedHashMap<String, Object>();
+        try {
+            env.putAll(System.getenv());
+        } catch (Throwable ignore) {
+        }
         out.put("success", Boolean.TRUE);
-        out.put("env", new LinkedHashMap<String, Object>(System.getenv()));
+        out.put("env", env);
         return out;
     }
 }

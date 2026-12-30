@@ -28,13 +28,83 @@ import java.util.Map;
  */
 public class WsRuntime {
 
+    static {
+        disableReflectionInflation();
+    }
+
+    /**
+     * Oracle OJVM (JServer VM) throws "LinkageError: loader constraints violated" after
+     * reflection inflates a Method/Constructor to a generated accessor (~15 calls) for
+     * classes defined by our custom ClassLoader. Raising the inflation threshold keeps
+     * using the native accessor and avoids generated accessor classes entirely.
+     */
+    private static boolean isOracleJvm() {
+        String vm = System.getProperty("java.vm.name", "").toLowerCase();
+        String os = System.getProperty("os.name", "").toLowerCase();
+        return vm.indexOf("jserver") >= 0 || os.indexOf("unknown") >= 0;
+    }
+
+    private static void disableReflectionInflation() {
+        try {
+            if (!isOracleJvm()) {
+                return;
+            }
+            System.setProperty("sun.reflect.inflationThreshold", "2147483647");
+            Class<?> rf = Class.forName("sun.reflect.ReflectionFactory");
+            java.lang.reflect.Field f = rf.getDeclaredField("inflationThreshold");
+            f.setAccessible(true);
+            f.setInt(null, Integer.MAX_VALUE);
+        } catch (Throwable ignore) {
+        }
+    }
+
+    /**
+     * Oracle OJVM inflates a Method to a generated accessor after ~15 invokes and then
+     * fails with "LinkageError: loader constraints violated" while defining the accessor
+     * class for module classes loaded by our custom ClassLoader. Keep the native
+     * accessor by resetting NativeMethodAccessorImpl.numInvocations before each invoke.
+     */
+    private static void keepNativeAccessor(Method m) {
+        if (!isOracleJvm()) {
+            return;
+        }
+        try {
+            java.lang.reflect.Field rootF = Method.class.getDeclaredField("root");
+            rootF.setAccessible(true);
+            Object root = rootF.get(m);
+            if (root == null) {
+                root = m;
+            }
+            java.lang.reflect.Field accF = Method.class.getDeclaredField("methodAccessor");
+            accF.setAccessible(true);
+            Object acc = accF.get(root);
+            if (acc == null) {
+                return;
+            }
+            java.lang.reflect.Field delF = acc.getClass().getDeclaredField("delegate");
+            delF.setAccessible(true);
+            Object del = delF.get(acc);
+            if (del == null) {
+                return;
+            }
+            if (del.getClass().getName().equals("sun.reflect.NativeMethodAccessorImpl")) {
+                java.lang.reflect.Field nf = del.getClass().getDeclaredField("numInvocations");
+                nf.setAccessible(true);
+                nf.setInt(del, 0);
+            }
+        } catch (Throwable ignore) {
+        }
+    }
+
     public static final int PROTOCOL_VERSION = 1;
 
     private static final Map<String, Class<?>> MODULES = new LinkedHashMap<String, Class<?>>();
+    private static final Map<String, Object> MODULE_INSTANCES = new LinkedHashMap<String, Object>();
     private static final Map<String, byte[]> ASSETS = new LinkedHashMap<String, byte[]>();
     private static final Map<String, java.io.ByteArrayOutputStream> ASSET_PARTS =
             new LinkedHashMap<String, java.io.ByteArrayOutputStream>();
     private static final WsClassLoader LOADER = new WsClassLoader();
+
     private static Class<?> TOKEN_OWNER = null;
 
     public static final class WsClassLoader extends ClassLoader {
@@ -43,10 +113,11 @@ public class WsRuntime {
         }
 
         public Class<?> define(String name, byte[] bytes) {
+            java.security.ProtectionDomain domain = WsRuntime.class.getProtectionDomain();
             if (name == null || name.length() == 0) {
-                return defineClass(bytes, 0, bytes.length);
+                return defineClass(null, bytes, 0, bytes.length, domain);
             }
-            return defineClass(name, bytes, 0, bytes.length);
+            return defineClass(name, bytes, 0, bytes.length, domain);
         }
     }
 
@@ -306,10 +377,24 @@ public class WsRuntime {
                     TOKEN_OWNER = cls;
                 } catch (Throwable ignore) {
                 }
+                // Create the module singleton once: Oracle OJVM fails with a
+                // LinkageError if a reflected constructor is inflated (~15 calls).
+                Object inst = cls.getConstructor().newInstance();
                 MODULES.put(module, cls);
+                MODULE_INSTANCES.put(module, inst);
             }
         }
-        Object instance = cls.getDeclaredConstructor().newInstance();
+        Object instance;
+        synchronized (MODULES) {
+            instance = MODULE_INSTANCES.get(module);
+        }
+        if (instance == null) {
+            Object inst = cls.getConstructor().newInstance();
+            synchronized (MODULES) {
+                MODULE_INSTANCES.put(module, inst);
+                instance = inst;
+            }
+        }
         Class<?> tokenOwner = TOKEN_OWNER;
         boolean tokenEntered = false;
         if (tokenOwner != null && tokenOwner != cls) {
@@ -326,6 +411,7 @@ public class WsRuntime {
         try {
             try {
                 Method m = cls.getMethod(method, Map.class);
+                keepNativeAccessor(m);
                 result = m.invoke(instance, args);
             } catch (NoSuchMethodException nsme) {
                 result = invokeFlexible(instance, cls, method, args);

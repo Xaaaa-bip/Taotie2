@@ -99,8 +99,14 @@ fn conn_value(cfg: &DbConnConfig) -> Value {
                     .to_string();
                 // C# modules consume providerBase64/driverDllBase64, while the Java
                 // runtime loads JDBC drivers from driverJarBase64/driverJarName.
-                obj.insert("driverDllBase64".to_string(), Value::String(encoded.clone()));
-                obj.insert("driverDllName".to_string(), Value::String(file_name.clone()));
+                obj.insert(
+                    "driverDllBase64".to_string(),
+                    Value::String(encoded.clone()),
+                );
+                obj.insert(
+                    "driverDllName".to_string(),
+                    Value::String(file_name.clone()),
+                );
                 obj.insert("driverJarBase64".to_string(), Value::String(encoded));
                 obj.insert("driverJarName".to_string(), Value::String(file_name));
             }
