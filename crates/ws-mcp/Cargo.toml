@@ -1,0 +1,26 @@
+[package]
+name = "ws-mcp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-core = { workspace = true }
+ws-traffic = { workspace = true }
+ws-storage = { workspace = true }
+ws-shell = { workspace = true }
+ws-plugin = { workspace = true }
+ws-generator = { workspace = true }
+ws-server = { path = "../ws-server" }
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-stream = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+dashmap = { workspace = true }
+base64 = { workspace = true }
+
+[dev-dependencies]
+reqwest = { workspace = true }
+async-trait = { workspace = true }
+ws-transport = { workspace = true }

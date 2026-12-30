@@ -1,0 +1,22 @@
+[package]
+name = "ws-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ws-core = { workspace = true }
+ws-protocol = { workspace = true }
+ws-traffic = { workspace = true }
+ws-transport = { workspace = true }
+ws-family = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+flate2 = { workspace = true }
+hex = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tiberius = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -1,0 +1,52 @@
+[package]
+name = "Taotie2"
+version = "0.1.0"
+edition = "2021"
+description = "Genshin Impact pure Rust desktop console"
+
+[lib]
+name = "ws_next_desktop_lib"
+# Desktop-only build: rlib avoids mingw ld 16-bit export table overflow from cdylib.
+crate-type = ["rlib"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[dependencies]
+ws-core = { workspace = true }
+ws-protocol = { workspace = true }
+ws-traffic = { workspace = true }
+ws-transport = { workspace = true }
+ws-runtime = { workspace = true }
+ws-shell = { workspace = true }
+ws-plugin = { workspace = true }
+ws-storage = { workspace = true }
+ws-generator = { workspace = true }
+ws-family = { workspace = true }
+ws-server = { workspace = true }
+ws-mcp = { workspace = true }
+
+# Pure Rust CPU-rendered GUI (egui -> cpui migration)
+cpui = "0.4.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# Shared workspace dependencies
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+dashmap = "6"
+thiserror = "2"
+argon2 = "0.5"
+hmac = "0.12"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "http2", "json", "stream"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+async-trait = "0.1"
+flate2 = "1"
+

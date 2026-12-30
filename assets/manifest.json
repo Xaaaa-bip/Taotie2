@@ -1,0 +1,227 @@
+{
+  "$schema": "./schemas/assetpack-manifest.schema.json",
+  "schema_version": 1,
+  "generated_at": "2026-12-23T03:19:31Z",
+  "source": "assets/{runtime/java/classes,payloads,templates}",
+  "entry_count": 22,
+  "entries": [
+    {
+      "name": "payloads/lib/java/h2-1.3.176.jar",
+      "path": "assets/payloads/lib/java/h2-1.3.176.jar",
+      "size": 1659879,
+      "sha256": "6ae3cc11a8bbaa5bd1d8494e62bccea4d354eaf042da468eac3bc5009fd33b67",
+      "type": "lib",
+      "runtime": "java"
+    },
+    {
+      "name": "payloads/lib/java/mysql.jar",
+      "path": "assets/payloads/lib/java/mysql.jar",
+      "size": 972007,
+      "sha256": "7ba5290be5844b5bbdae3e4bee7e6a86b62b5feeacd224b60e66530df40a307a",
+      "type": "lib",
+      "runtime": "java"
+    },
+    {
+      "name": "payloads/lib/java/postgresql-42.7.3.jar",
+      "path": "assets/payloads/lib/java/postgresql-42.7.3.jar",
+      "size": 1089312,
+      "sha256": "a2644cbfba1baa145ff7e8c8ef582a6eed7a7ec4ca792f7f054122bdec756268",
+      "type": "lib",
+      "runtime": "java"
+    },
+    {
+      "name": "wsnext/Wb64.class",
+      "path": "assets/runtime/java/classes/wsnext/Wb64.class",
+      "size": 1872,
+      "sha256": "102fbbcb7f0f93f124f847221bf14c1f71f242180a87e0a23b1d310ab93ca79c",
+      "type": "runtime_loader",
+      "runtime": "java",
+      "class": "wsnext.Wb64"
+    },
+    {
+      "name": "wsnext/WsRuntime$Json.class",
+      "path": "assets/runtime/java/classes/wsnext/WsRuntime$Json.class",
+      "size": 5254,
+      "sha256": "3d85e6e8040444777bcaa237e471601e1b6f8b0e18741ff1da30e6a7e2b99554",
+      "type": "runtime_loader",
+      "runtime": "java",
+      "class": "wsnext.WsRuntime$Json"
+    },
+    {
+      "name": "wsnext/WsRuntime$WsClassLoader.class",
+      "path": "assets/runtime/java/classes/wsnext/WsRuntime$WsClassLoader.class",
+      "size": 550,
+      "sha256": "6fb0747a9cc0ab7aecbf5299c1a1f0e64c6f63a44a1f85a5abb0c8ee64122f25",
+      "type": "runtime_loader",
+      "runtime": "java",
+      "class": "wsnext.WsRuntime$WsClassLoader"
+    },
+    {
+      "name": "wsnext/WsRuntime.class",
+      "path": "assets/runtime/java/classes/wsnext/WsRuntime.class",
+      "size": 8762,
+      "sha256": "12dc9ec891795e28de85d2e699593439d0a1717e102fec1f4065cff5c7fed627",
+      "type": "runtime_loader",
+      "runtime": "java",
+      "class": "wsnext.WsRuntime"
+    },
+    {
+      "name": "wsnext/modules/BofModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/BofModule.class",
+      "size": 1852,
+      "sha256": "9b5bc5256281f3ab1d40f88a310c2fa900fa56cc22addf800ee56f149b608daa",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.BofModule",
+      "module": "bofmodule"
+    },
+    {
+      "name": "wsnext/modules/CmdExec.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/CmdExec.class",
+      "size": 4219,
+      "sha256": "79b7a3291fe7fed63b09772d53721c8423e40ed066a519617841dd63aa6db243",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.CmdExec",
+      "module": "cmdexec",
+      "actions": [
+        "exec"
+      ]
+    },
+    {
+      "name": "wsnext/modules/CodeRunner.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/CodeRunner.class",
+      "size": 5446,
+      "sha256": "5ed11b87c1d2fca6ee9d8daf81d4ebc7c650e1e7245d460f08be930c8c27bb33",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.CodeRunner",
+      "module": "coderunner"
+    },
+    {
+      "name": "wsnext/modules/DatabaseModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/DatabaseModule.class",
+      "size": 16147,
+      "sha256": "1ae69592a8b558cb5879ae231643eb35a7a40807ad5b55f94eb0714f5de9be0e",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.DatabaseModule",
+      "module": "databasemodule"
+    },
+    {
+      "name": "wsnext/modules/FileMan.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/FileMan.class",
+      "size": 8962,
+      "sha256": "85533413cdc086b452735ebdacc8db11cc40d5c1842126ce146d8b533e3ff05e",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.FileMan",
+      "module": "fileman",
+      "actions": [
+        "list",
+        "read",
+        "write",
+        "mkdir",
+        "delete"
+      ]
+    },
+    {
+      "name": "wsnext/modules/Info.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/Info.class",
+      "size": 4480,
+      "sha256": "ca29349d9a3d15cc00dcd62c748545b5c4ae46125ab5336395e5d7d4a86c00f1",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.Info",
+      "module": "info"
+    },
+    {
+      "name": "wsnext/modules/InteractiveShell.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/InteractiveShell.class",
+      "size": 7820,
+      "sha256": "a778c0bb7ec1b474fbbfc8dd4ee577cb441ad54da6dd91ae32f41640cb177d6a",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.InteractiveShell",
+      "module": "interactiveshell"
+    },
+    {
+      "name": "wsnext/modules/JvmProcess.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/JvmProcess.class",
+      "size": 9835,
+      "sha256": "212876c3f88bf373675fe97dd2590b6e5294a21c6d1a863e0c3f03dca87131e4",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.JvmProcess",
+      "module": "jvmprocess"
+    },
+    {
+      "name": "wsnext/modules/MemorySpider.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/MemorySpider.class",
+      "size": 17340,
+      "sha256": "3356b8fd6662c3763a312f0243a1750cfb1be4ea211db7e105fee8afb0e4d6a7",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.MemorySpider",
+      "module": "memoryspider"
+    },
+    {
+      "name": "wsnext/modules/MemshellModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/MemshellModule.class",
+      "size": 15961,
+      "sha256": "a3a55c02887d58a65c61468ef3e07511d5ca322cec93d8f6359f3d1a4dd9d447",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.MemshellModule",
+      "module": "memshellmodule"
+    },
+    {
+      "name": "wsnext/modules/ReflectiveDllModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/ReflectiveDllModule.class",
+      "size": 1485,
+      "sha256": "2051b62b2577f9ee6d3b88a387f64f211dbb7f612535181f1a46083263505009",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.ReflectiveDllModule",
+      "module": "reflectivedllmodule"
+    },
+    {
+      "name": "wsnext/modules/TaskManagerModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/TaskManagerModule.class",
+      "size": 12620,
+      "sha256": "faa798c722c2807a294cb10ba3b3b10d131b0948a3d1cf4b5226058600f44587",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.TaskManagerModule",
+      "module": "taskmanagermodule"
+    },
+    {
+      "name": "wsnext/modules/TcpProxy.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/TcpProxy.class",
+      "size": 4723,
+      "sha256": "bba18a356e4d71912115eb8c6a1972abf69caf7a75fd9078a3f7c9367bf8001d",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.TcpProxy",
+      "module": "tcpproxy"
+    },
+    {
+      "name": "wsnext/modules/ZipModule.class",
+      "path": "assets/runtime/java/classes/wsnext/modules/ZipModule.class",
+      "size": 4257,
+      "sha256": "d4c59dab3d0dbe31a9bcef6f4511ca073baa28a5abd751ab5ee1681826361d81",
+      "type": "runtime_module",
+      "runtime": "java",
+      "class": "wsnext.modules.ZipModule",
+      "module": "zipmodule"
+    },
+    {
+      "name": "templates/wsnext/java/payload.tpl",
+      "path": "assets/templates/wsnext/java/payload.tpl",
+      "size": 173,
+      "sha256": "f0a76251cba3e560f228d01413f819ef236f31b3097473fa611f34b5d5669af0",
+      "type": "template",
+      "runtime": "generic"
+    }
+  ]
+}

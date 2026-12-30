@@ -1,0 +1,148 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+          - name: Linux x64 + x86
+            os: ubuntu-latest
+            targets: x86_64-unknown-linux-gnu i686-unknown-linux-gnu
+          - name: macOS x64 + arm64
+            os: macos-latest
+            targets: x86_64-apple-darwin aarch64-apple-darwin
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Add Rust targets
+        shell: bash
+        run: rustup target add ${{ matrix.targets }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libwayland-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb1-dev \
+            pkg-config gcc-multilib g++-multilib libc6-dev-i386 lib32gcc-s1
+
+      - name: Format check (workspace)
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (workspace)
+        shell: bash
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test (workspace)
+        shell: bash
+        run: cargo test --workspace
+
+      - name: Build release targets
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          CC_i686_unknown_linux_gnu: gcc
+          CXX_i686_unknown_linux_gnu: g++
+          CFLAGS_i686_unknown_linux_gnu: -m32
+          CXXFLAGS_i686_unknown_linux_gnu: -m32
+          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER: gcc
+          CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_RUSTFLAGS: -C link-arg=-m32
+        run: |
+          for target in ${{ matrix.targets }}; do
+            echo "== building $target =="
+            cargo build --release --target "$target" -p taotie2
+          done
+
+      - name: Package release archives
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            CLI="target/$target/release/Taotie2"
+            case "$target" in
+              x86_64-pc-windows-*) platform=windows-x64 ;;
+              x86_64-unknown-linux-*) platform=linux-x64 ;;
+              i686-unknown-linux-*) platform=linux-x86 ;;
+              x86_64-apple-darwin) platform=macos-x64 ;;
+              aarch64-apple-darwin) platform=macos-arm64 ;;
+              *) echo "unknown target: $target"; exit 1 ;;
+            esac
+            rm -rf dist
+            mkdir -p dist
+            cp README.md dist/README.md
+            if [ "${{ runner.os }}" = "Windows" ]; then
+              cp "${CLI}.exe" dist/Taotie2.exe
+              powershell -NoProfile -Command "Compress-Archive -Path dist/* -DestinationPath 'Genshin-Impact-1.6-${platform}.zip' -Force"
+            else
+              cp "$CLI" dist/Taotie2
+              chmod +x dist/Taotie2
+              tar -C dist -czf "Genshin-Impact-1.6-${platform}.tar.gz" .
+            fi
+          done
+          ls -la Genshin-Impact-1.6-*
+
+      - name: Upload release artifacts
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: Genshin-Impact-1.6-*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release 1.6
+    needs: build
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release 1.6
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "1.6"
+          name: "Genshin Impact 1.6"
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: release-assets/*

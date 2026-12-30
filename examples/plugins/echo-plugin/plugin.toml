@@ -1,0 +1,32 @@
+# Example external plugin manifest (copy this folder into the plugins directory,
+# e.g. %APPDATA%\ws-next\plugins\echo-plugin).
+#
+# The sidecar entry is the reference implementation built from
+# crates/ws-plugin/src/bin/ws-sidecar-echo.rs. Either put ws-sidecar-echo(.exe)
+# on PATH or replace `command` with an absolute/relative path to the binary.
+id = "example.echo"
+name = "Echo Example Plugin"
+version = "0.1.0"
+api_version = 1
+families = ["java", "csharp", "net_core"]
+
+[entry]
+kind = "sidecar"
+command = ["ws-sidecar-echo"]
+
+[[tools]]
+id = "echo.echo"
+name = "Echo"
+category = "example"
+description = "Echo back the JSON arguments and context"
+access = "read_only"
+order = 200
+schema = { type = "object", properties = { text = { type = "string", description = "text to echo" } } }
+
+[[tools]]
+id = "echo.fail"
+name = "Fail"
+category = "example"
+description = "Always returns an error (useful to test plugin error handling)"
+access = "mutating"
+order = 210

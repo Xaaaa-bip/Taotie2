@@ -1,0 +1,38 @@
+# 老系统 SOAP/XML 订单查询接口（真实业务形态：POST text/xml，请求/响应都是 SOAP 信封）
+# 使用 xml 步骤生成 SOAP 包体，密文在 XML 数据区，适合对接遗留 ERP/政务接口。
+name: biz_soap_order_xml
+supportPayload:
+  - java
+requestEncryptionChain: "xor->gzip->base64->xml"
+responseDecryptionChain: "gzip->base64->xml"
+staticVars:
+  xorKey: "d2f6a8b4c0e91537"
+  bindKey: "SyncOrderRequest"
+basicConfig:
+  mergeBasicHeader: true
+  mergeResponseCookie: true
+  enabledBalanceUris: false
+  uris:
+    - /services/OrderService
+    - /ws/order/sync
+    - /api/soap/order/query
+request:
+  requestMethod: POST
+  requestBodyEnum: RAW
+  requestBody: "@@@CHANNEL"
+  requestHeaders:
+    User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    Accept: "text/xml,application/soap+xml,*/*;q=0.8"
+    Accept-Language: "zh-CN,zh;q=0.9"
+    Content-Type: "text/xml; charset=UTF-8"
+    SOAPAction: "\"http://tempuri.org/SyncOrder\""
+    Origin: "https://erp.example-corp.cn"
+    Referer: "https://erp.example-corp.cn/order/list"
+response:
+  responseBody: "@@@CHANNEL"
+  responseHeaders:
+    Content-Type: "text/xml; charset=UTF-8"
+  responseCode: 200
+coreConfig:
+  enabledErrRetry: true
+  errRetryNum: 5

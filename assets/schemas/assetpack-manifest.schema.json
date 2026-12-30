@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://ws-next.local/schemas/assetpack-manifest.schema.json",
+  "title": "ws-next AssetPack Manifest",
+  "description": "Schema for assets/manifest.json and GOFF/GPAK pack/extract manifests.",
+  "type": "object",
+  "required": ["entry_count", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "string"
+    },
+    "entry_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "decrypted": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "size", "sha256"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical asset or GPAK entry name (POSIX slash separated)."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Repository- or output-relative file path."
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "File size in bytes."
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "Lowercase hex SHA-256 digest of the raw file."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "runtime_loader",
+              "runtime_module",
+                            "template",
+                            "lib",
+              "font",
+              "data",
+              "other"
+            ],
+            "description": "Asset classification."
+          },
+          "runtime": {
+            "type": "string",
+            "enum": [
+              "java",
+                            "generic"
+            ],
+            "description": "Target runtime environment."
+          },
+          "module": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Protocol module identifier (for runtime/payload modules)."
+          },
+          "class": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Fully qualified runtime class or entry symbol."
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "Methods/actions exposed by this module."
+          }
+        }
+      }
+    }
+  }
+}
