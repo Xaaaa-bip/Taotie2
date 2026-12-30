@@ -17,6 +17,8 @@ hex = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tiberius = { workspace = true }
+
+[target.'cfg(target_pointer_width = "64")'.dependencies]
 oracledb = { workspace = true }
 
 [dev-dependencies]

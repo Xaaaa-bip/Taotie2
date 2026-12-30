@@ -86,6 +86,7 @@ Genshin Impact/
   - Linux：`x86_64`（64 位）、`i686`（32 位）
   - macOS：`x86_64`（Intel）、`aarch64`（Apple Silicon）
   - 说明：macOS 自 10.15 起已不支持 32 位应用，Rust 现代工具链也不再提供可用的 32 位 macOS 目标，因此 macOS 只发布 64 位（Intel / Apple Silicon）版本。
+  - 说明：Linux 32 位（i686）版本不包含 Oracle 数据库 Shell（官方 `oracledb` 驱动仅支持 64 位架构）；需要使用 Oracle 数据库 Shell 时请使用 64 位版本。
 - Linux 构建桌面端需要常见 X11/Wayland/OpenGL 开发库：
 
 ```bash

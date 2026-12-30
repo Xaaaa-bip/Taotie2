@@ -6,6 +6,7 @@ pub mod dotnet;
 pub mod json_driver;
 pub mod node;
 pub mod operation;
+#[cfg(target_pointer_width = "64")]
 pub mod oracle_dbshell;
 pub mod registry;
 pub mod traits;
@@ -16,6 +17,7 @@ pub use dotnet::{DotnetFlavor, DotnetWsDriver};
 pub use json_driver::JsonDriver;
 pub use node::NodeJsDriver;
 pub use operation::{BasicInfo, FileEntry, Operation, OperationResult};
+#[cfg(target_pointer_width = "64")]
 pub use oracle_dbshell::OracleDbChannel;
 pub use registry::{
     driver_for_profile, driver_for_runtime, driver_names, select_driver_kind, DriverKind,
