@@ -1,14 +1,14 @@
 # Genshin Impact
 
-纯 Rust 实现的 WebShell 管理与后渗透工作台，提供多语言（Java / C# / .NET Core / Node.js）载荷与运行时、C2Profile 流量加密链、载荷生成器、Java/C# 代码混淆、插件体系、后渗透模块，以及基于 `eframe` / `egui 0.31` 的原生桌面客户端。
+纯 Rust 实现的 WebShell 管理与后渗透工作台，提供多语言（Java / C# / .NET Core / Node.js）载荷与运行时、C2Profile 流量加密链、载荷生成器、Java/C# 代码混淆、插件体系、后渗透模块，以及基于 `cpui`（纯 Rust CPU 软件渲染）的原生桌面客户端。
 
-> 本项目仅用于获得明确授权的安全测试、教学靶场与自有资产运维场景。
+> 本项目仅用于获得明确授权的安全测试、教学靶场与自有资产运维场景。仅供非商业用途，采用 [MIT-NC](LICENSE) 许可协议。
 
 ## 功能特性
 
 - **原生桌面客户端（`crates/Taotie2`）**
-  - `eframe` + `egui` 纯 Rust 界面，支持暗色 / 亮色主题、多目标独立窗口、工作台标签页、日志抽屉、任务与审计面板。
-  - 无需 WebView、浏览器或额外运行时。
+  - `cpui` 纯 Rust CPU 软件渲染界面，支持暗色 / 亮色主题、多目标独立窗口、工作台标签页、日志抽屉、任务与审计面板。
+  - 无需 WebView、浏览器或额外运行时；Windows 下 GUI 可执行文件不弹控制台窗口。
 - **多运行时支持**
   - Java / JSP / JSPX：自研 `zq7kx` 运行时与模块，WSNP v1 协议；支持 Java 内存马注入（`filter` / `servlet` / `listener` / `valve` 等组件，含流量模板内存马）。
   - .NET Framework：`ASPX / ASHX / ASMX / SOAP` 动态加载器，`Kx7Qm` 核心与按需模块（`relay_core.dll` + `relay_m_*.dll`）。
@@ -30,15 +30,15 @@
   - 插件预设与通用后渗透编排；新增 OA 配置读取与 AES 解密插件 `oa.config.decrypt`（通过目标 shell 扫描配置、自动发现 AES key/iv 并解密字段或整份加密配置）。
 - **插件体系（运行时族 + 外部热加载）**
   - `ws-family` 运行时族注册表：每个族（`java` / `csharp` / `net_core` / `nodejs`）自带容器、加密链、运行时模块与工具清单；桌面侧栏/页签、生成器与运行时能力均按族自动过滤，不支持的模块不会出现。
-  - 外部插件热加载：插件目录 `%APPDATA%\ws-next\plugins\<id>\` 放入 `plugin.toml` 即可，支持 **sidecar**（任意语言，按行 JSON-RPC）与 **native cdylib**（`ws_plugin_call_v2` C ABI）两种入口；后台轮询目录变化并原子替换快照，支持启用/禁用、重载与插件管理页。
+  - 外部插件热加载：插件目录 `./plugins/<id>/`（当前工作目录）放入 `plugin.toml` 即可，支持 **sidecar**（任意语言，按行 JSON-RPC）与 **native cdylib**（`ws_plugin_call_v2` C ABI）两种入口；后台轮询目录变化并原子替换快照，支持启用/禁用、重载与插件管理页。
   - 外部插件可通过宿主回调 `host.shell`（sidecar）或 `WsHostApi::shell_exec`（native）在目标 Shell 会话上执行 `file_list` / `file_read` / `cmd` 等操作；示例见 `examples/plugins/oa-config-decrypt/`（热加载 native 插件，扫描并解密目标上的 OA 配置文件）。
 - **自动化接口与桌面增强**
   - 内置插件注册表与任务管理。
-  - CLI（`Taotie2 cli`）、REST + WebSocket 服务（`ws-server`）、MCP Streamable HTTP 服务（`ws-mcp`）。
+  - CLI（`Taotie2-cli`）、REST + WebSocket 服务（`ws-server`）、MCP Streamable HTTP 服务（`ws-mcp`）。
   - 桌面端内嵌 MCP 服务（Streamable HTTP / SSE），支持工具开关、Token 管理，并可一键生成 Claude Code / Codex 配置。
   - Shell 分享链接：主窗口选中目标 `Ctrl+C` 复制 `wsnext://shell/...` 链接，另一台客户端主窗口 `Ctrl+V` 直接导入预填新建目标；弹窗/目标窗口默认居中于主窗口。
-- **本地存储**
-  - SQLite 仓储（默认 `%APPDATA%\ws-next\data.db`）、敏感字段加密、审计日志与旧库迁移。
+- **本地存储（便携式布局）**
+  - SQLite 仓储（当前工作目录 `./data.db`）、敏感字段加密、审计日志与旧库迁移；插件目录与 MCP 配置同样落在当前目录（`./plugins/`、`./mcp-config.json`）。
 
 ## 仓库结构
 
@@ -58,8 +58,8 @@ Genshin Impact/
 │   ├── ws-storage/          # SQLite 仓储与审计
 │   ├── ws-server/           # REST + WebSocket 服务
 │   ├── ws-mcp/              # MCP 服务
-│   └── Taotie2/             # 原生桌面客户端（egui，workspace 成员）
-├── src/                     # 统一入口 Taotie2：默认启动桌面端，`cli` 子命令进入 CLI
+│   └── Taotie2/             # 原生桌面客户端（cpui，workspace 成员）
+├── src/                     # 两个启动器：`main.rs`（GUI，无控制台）+ `cli_main.rs`/`cli.rs`（CLI）
 ├── assets/                  # 模板、运行时模块与源码、业务流量配置、后渗透资源
 ├── examples/plugins/        # 外部插件示例（sidecar echo、热加载 native OA 配置解密）
 ├── Cargo.toml               # 工作区配置 + 根包（统一启动器）
@@ -91,16 +91,19 @@ sudo apt-get install -y libxkbcommon-dev libx11-dev libxi-dev libxcursor-dev   l
 仓库中已包含构建所需的运行时资源，可直接编译：
 
 ```bash
-# 全量构建（统一启动器 + 桌面端 + CLI + 全部核心库）
+# 全量构建（GUI + CLI + 全部核心库）
 cargo build --release --workspace
 ```
 
-产物位置：
+产物位置（两个可执行文件）：
 
-- Windows：`target/release/Taotie2.exe`
-- Linux / macOS：`target/release/Taotie2`
+- `Taotie2`：GUI 桌面客户端（Windows 下 `windows` 子系统，无控制台窗口）
+- `Taotie2-cli`：命令行工具（控制台子系统，无界面）
 
-统一启动器：无参数默认启动桌面客户端，`cli` 子命令进入命令行工具。
+- Windows：`target/release/Taotie2.exe` + `target/release/Taotie2-cli.exe`
+- Linux / macOS：`target/release/Taotie2` + `target/release/Taotie2-cli`
+
+数据便携式布局：首次启动会在**当前工作目录**创建 `data.db`、`plugins/` 与 `mcp-config.json`。
 
 ## 测试与检查
 
@@ -129,10 +132,9 @@ cargo test --workspace
 ### 桌面端
 
 ```bash
-cargo run
+cargo run            # GUI 桌面端（等价 cargo run --bin Taotie2）
+cargo run --bin Taotie2-cli -- list codecs   # CLI 工具
 ```
-
-（或 `cargo run -- desktop` 等价启动桌面端）
 
 首次启动默认账号：
 
@@ -145,19 +147,19 @@ cargo run
 
 ```bash
 # Java JSP（默认启用 JSP 混淆）
-Taotie2.exe cli gen wsnext --container jsp --profile assets/profiles/business/biz_json_log_report.yaml \
+Taotie2-cli.exe gen wsnext --container jsp --profile assets/profiles/business/biz_json_log_report.yaml \
   --key 0123456789abcdef --pass your-bind-password --filename shell.jsp -o shell.jsp
 
 # C# ASPX（默认启用 C# 混淆）
-Taotie2.exe cli gen wsnext --container aspx --profile assets/profiles/business/biz_json_log_report.yaml \
+Taotie2-cli.exe gen wsnext --container aspx --profile assets/profiles/business/biz_json_log_report.yaml \
   --key 0123456789abcdef --pass your-bind-password --filename shell.aspx -o shell.aspx
 
 # .NET Core (.cshtml)
-Taotie2.exe cli gen wsnext --container cshtml --profile assets/profiles/business/biz_json_log_report.yaml \
+Taotie2-cli.exe gen wsnext --container cshtml --profile assets/profiles/business/biz_json_log_report.yaml \
   --key 0123456789abcdef --pass your-bind-password --filename shell.cshtml -o shell.cshtml
 
 # 查看全部 C#/Java 模板
-Taotie2.exe cli gen list-templates
+Taotie2-cli.exe gen list-templates
 ```
 
 C# 混淆开关：
@@ -175,10 +177,10 @@ C# 混淆开关：
 
 ```bash
 # MCP Streamable HTTP
-Taotie2.exe cli mcp --db "%APPDATA%\ws-next\data.db" --bind 127.0.0.1 --port 9123
+Taotie2-cli.exe mcp --db ./data.db --bind 127.0.0.1 --port 9123
 
 # REST + WebSocket 服务
-Taotie2.exe cli serve --db "%APPDATA%\ws-next\data.db"
+Taotie2-cli.exe serve --db ./data.db
 ```
 
 ## GitHub Actions
@@ -277,3 +279,7 @@ Taotie2.exe cli serve --db "%APPDATA%\ws-next\data.db"
 ## 安全与合规
 
 本项目面向授权的安全测试、教学靶场与自有系统运维。使用者应自行确保对目标系统拥有明确授权，并遵守当地法律法规；作者不对任何未授权或非法用途负责。
+
+## 许可协议
+
+本项目采用 [MIT Non-Commercial License（MIT-NC）](LICENSE) 授权：允许自由使用、修改与分发，但**仅限非商业用途**；商业使用需事先获得作者书面许可。

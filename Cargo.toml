@@ -72,11 +72,22 @@ anyhow = "1"
 name = "taotie2"
 version.workspace = true
 edition.workspace = true
-description = "Taotie2 unified launcher: desktop client (default) + CLI"
+description = "Taotie2 launchers: GUI desktop client (Taotie2) + command line toolkit (Taotie2-cli)"
+license-file = "LICENSE"
 
+# Two binaries:
+# - Taotie2:      GUI desktop client, windowed subsystem (no console window)
+# - Taotie2-cli:  command line toolkit, console subsystem (no GUI)
 [[bin]]
 name = "Taotie2"
 path = "src/main.rs"
+
+[[bin]]
+name = "Taotie2-cli"
+path = "src/cli_main.rs"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [dependencies]
 Taotie2 = { path = "crates/Taotie2" }

@@ -107,12 +107,15 @@ jobs:
             rm -rf dist
             mkdir -p dist
             cp README.md dist/README.md
+            cp LICENSE dist/LICENSE
             if [ "${{ runner.os }}" = "Windows" ]; then
               cp "${CLI}.exe" dist/Taotie2.exe
+              cp "target/$target/release/Taotie2-cli.exe" dist/Taotie2-cli.exe
               powershell -NoProfile -Command "Compress-Archive -Path dist/* -DestinationPath 'Genshin-Impact-1.6-${platform}.zip' -Force"
             else
               cp "$CLI" dist/Taotie2
-              chmod +x dist/Taotie2
+              cp "target/$target/release/Taotie2-cli" dist/Taotie2-cli
+              chmod +x dist/Taotie2 dist/Taotie2-cli
               tar -C dist -czf "Genshin-Impact-1.6-${platform}.tar.gz" .
             fi
           done

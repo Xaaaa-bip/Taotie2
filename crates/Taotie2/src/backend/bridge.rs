@@ -66,12 +66,10 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Default data location: portable layout in the current working directory
+/// (`./data.db`, `./plugins/`, `./mcp-config.json`), so the app keeps its data next to the exe.
 pub fn default_data_dir() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ws-next")
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 /// Internal runtime state shared across Tokio worker tasks.
@@ -657,7 +655,7 @@ pub struct BackendHandle {
 }
 
 impl BackendHandle {
-    /// Open the default desktop data directory (`%APPDATA%\ws-next\data.db`).
+    /// Open the portable data directory in the current working directory (`./data.db`).
     pub fn new_default() -> BackendResult<Self> {
         Self::new_with_dir(default_data_dir())
     }

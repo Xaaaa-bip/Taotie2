@@ -10,16 +10,11 @@ const WINDOW_ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
 
 /// Launch the native desktop window; blocks until the window is closed.
 ///
-/// Exposed as a library entry so the unified `Taotie2` launcher (default
-/// mode) can start the desktop client without a dedicated binary.
-pub fn run() -> Result<(), cpui::Error> {
-    let backend = match BackendHandle::new_default() {
-        Ok(b) => b,
-        Err(err) => {
-            eprintln!("初始化后台服务失败: {err}");
-            std::process::exit(1);
-        }
-    };
+/// Failures are returned as a display-ready message so the GUI launcher can
+/// surface them (message box on the windowed subsystem, where stderr is gone).
+pub fn run() -> Result<(), String> {
+    let backend =
+        BackendHandle::new_default().map_err(|err| format!("初始化后台服务失败: {err}"))?;
 
     let app = DesktopApp::new(backend);
 
@@ -31,5 +26,5 @@ pub fn run() -> Result<(), cpui::Error> {
         options = options.icon(icon);
     }
 
-    cpui::run(options, app)
+    cpui::run(options, app).map_err(|err| err.to_string())
 }

@@ -3,6 +3,7 @@ name = "Taotie2"
 version = "0.1.0"
 edition = "2021"
 description = "Genshin Impact pure Rust desktop console"
+license-file = "../../LICENSE"
 
 [lib]
 name = "ws_next_desktop_lib"

@@ -7,6 +7,14 @@
 *.idb
 .DS_Store
 
+# Portable data created when running from the repo root (./data.db, ./plugins, ...)
+/data.db
+/data.db-journal
+/data.db-wal
+/data.db-shm
+/plugins/
+/mcp-config.json
+
 # Local-only development folders (not published)
 /scripts
 /docs

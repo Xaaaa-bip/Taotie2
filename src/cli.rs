@@ -493,12 +493,10 @@ async fn run_mcp(
         .with_context(|| format!("serve mcp on {bind}:{port}"))
 }
 
-/// Entry point for the `Taotie2 cli <COMMAND>` subcommand tree.
-///
-/// `args` holds everything after the leading `cli` token.
+/// CLI entry point for the `Taotie2-cli` binary (`gen` / `storage` / `serve` / `mcp` / `list`).
 pub fn run(args: &[String]) -> Result<()> {
     let cli =
-        Cli::try_parse_from(std::iter::once("Taotie2 cli").chain(args.iter().map(String::as_str)))
+        Cli::try_parse_from(std::iter::once("Taotie2-cli").chain(args.iter().map(String::as_str)))
             .unwrap_or_else(|e| e.exit());
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
