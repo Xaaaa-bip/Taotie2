@@ -68,7 +68,7 @@ fn format_font_summary(report: &FontLoadReport) -> (String, String) {
 }
 
 /// Middle-truncate a long path for display: keeps the head and the tail (`C:\Users\...\db.sqlite`).
-fn middle_truncate_path(path: &str, max_chars: usize) -> String {
+pub(crate) fn middle_truncate_path(path: &str, max_chars: usize) -> String {
     let total = path.chars().count();
     if total <= max_chars || max_chars < 12 {
         return path.to_string();

@@ -3,6 +3,7 @@
 pub mod about;
 pub mod home;
 pub mod plugins;
+pub mod settings;
 
 use cpui::Ui;
 
@@ -16,6 +17,7 @@ pub fn render(ui: &mut Ui<'_>, page: PageKind, state: &mut DesktopAppState) {
         PageKind::Home => home::render(ui, state),
         PageKind::About => about::render(ui, state),
         PageKind::Plugins => plugins::render(ui, state),
+        PageKind::Settings => settings::render(ui, state),
         _ => migration_placeholder(ui, state, page_title(page)),
     }
 }
@@ -24,6 +26,10 @@ pub fn render(ui: &mut Ui<'_>, page: PageKind, state: &mut DesktopAppState) {
 pub fn render_tool_window(ui: &mut Ui<'_>, state: &mut DesktopAppState, kind: ToolWindowKind) {
     if kind == ToolWindowKind::Tasks {
         tasks_drawer::render(ui, state);
+        return;
+    }
+    if let Some(page) = kind.to_page() {
+        render(ui, page, state);
         return;
     }
     migration_placeholder(ui, state, kind.title());
