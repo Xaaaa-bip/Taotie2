@@ -293,13 +293,22 @@ fn singleline_enter_submits_cmd_exec_despite_surrender_focus() {
     });
 
     // Poll backend error (in-memory backend is unauthenticated, so pending completes with error)
-    // and verify a second frame confirms the command was submitted.
-    std::thread::sleep(std::time::Duration::from_millis(25));
-    let _ = ctx.run(Default::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            cmd_exec::render(ui, "enter-shell", &mut state);
+    // and verify a later frame confirms the command was submitted. Poll with a deadline so
+    // loaded CI runners do not race the in-memory backend worker thread.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline
+        && !state
+            .logs
+            .iter()
+            .any(|l| l.message.contains("命令执行失败"))
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                cmd_exec::render(ui, "enter-shell", &mut state);
+            });
         });
-    });
+    }
     assert!(
         state
             .logs
