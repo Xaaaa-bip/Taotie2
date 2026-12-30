@@ -584,14 +584,19 @@ pub fn render_window(ui: &mut Ui<'_>, state: &mut DesktopAppState, modal: &mut S
     }
 
     ui.column().fill().children(|ui| {
-        // Body: bg_surface, 14px horizontal / 10px vertical padding, scrollable.
+        // Tab strip sits flush at the top (no top padding), full width — egui used
+        // TAB_H_SUB = 26 here; cpui's tabs are 32 (control_height), so the strip must
+        // not also sit inside the body's py(10) padding or it looks far too tall.
+        render_tabs(ui, &palette, modal);
+        // Body: bg_surface, 14px horizontal / 10px vertical padding (tabs excluded),
+        // scrollable.
         ui.column()
             .fill()
             .bg(palette.bg_surface)
             .px(14)
-            .py(10)
+            .pt(2)
+            .pb(10)
             .children(|ui| {
-                render_tabs(ui, &palette, modal);
                 ui.scroll().fill().children(|ui| {
                     if modal.db_mode {
                         render_db_form(ui, &palette, state, modal);
@@ -636,8 +641,9 @@ fn render_tabs(ui: &mut Ui<'_>, palette: &Palette, modal: &mut ShellFormModal) {
             }
         });
     }
+    // The line tabs already draw their underline; a full hairline right under the
+    // strip matches the egui layout (hline immediately below the tab bar).
     components::hline(ui, palette);
-    ui.column().h(6).w_fill();
 }
 
 /// Database Shell form (single 基础配置 grid).

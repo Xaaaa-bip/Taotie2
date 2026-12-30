@@ -1,5 +1,6 @@
 //! Global (non-target) pages for `crates/Taotie2` (cpui port).
 
+pub mod about;
 pub mod home;
 
 use cpui::Ui;
@@ -12,6 +13,7 @@ use crate::ui::next::tasks_drawer;
 pub fn render(ui: &mut Ui<'_>, page: PageKind, state: &mut DesktopAppState) {
     match page {
         PageKind::Home => home::render(ui, state),
+        PageKind::About => about::render(ui, state),
         _ => migration_placeholder(ui, state, page_title(page)),
     }
 }
